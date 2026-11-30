@@ -29,6 +29,9 @@ Was eingerichtet wird: Programm in `C:\Kanzlei-Zeiterfassung\programm`, Daten in
 
 **Aktualisieren:** neue Version entpacken, Skript erneut ausführen. Daten bleiben erhalten;
 die Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht.
+Prüfen: `http://<Server>:8080/api/health` zeigt die laufende Version (auch unter „Mein Konto“
+unten). Zeigt sie noch die alte Nummer, läuft der alte Server-Prozess noch – Server-Rechner
+neu starten. Im Browser danach einmal **Strg+F5** drücken.
 
 ## Variante B: Linux oder Windows mit Docker
 

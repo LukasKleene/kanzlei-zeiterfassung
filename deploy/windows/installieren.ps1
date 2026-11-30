@@ -44,6 +44,16 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
 }
+# Stop-ScheduledTask beendet nur cmd.exe; der Python-Server kann weiterlaufen und würde
+# dann die alte Version weiter ausliefern. Deshalb alle Server-Prozesse aus <Ziel>\venv beenden.
+$venvPfad = (Join-Path $Ziel 'venv').ToLower()
+Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith($venvPfad) } |
+    ForEach-Object {
+        Write-Host "Beende alten Server-Prozess $($_.ProcessId) ..."
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+Start-Sleep -Seconds 1
 
 Remove-Item -Recurse -Force "$Ziel\programm\zeiterfassung" -ErrorAction SilentlyContinue
 Copy-Item -Recurse -Force "$Quelle\zeiterfassung" "$Ziel\programm\"

@@ -88,6 +88,10 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
                          "frame-ancestors 'none'")
         if request.url.path.startswith("/api/"):
             h.setdefault("Cache-Control", "no-store")
+        else:
+            # Oberfläche: Browser muss bei jedem Laden nachfragen, ob es eine neue Version gibt
+            # (sonst zeigt er nach einem Update u. U. tagelang die alte Oberfläche).
+            h["Cache-Control"] = "no-cache"
         return response
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,

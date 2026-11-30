@@ -178,6 +178,7 @@ async function boot() {
     const data = await api("GET", "/api/me");
     state.me = data.user;
     state.kanzlei = data.kanzlei_name;
+    state.version = data.version;
     route();
   } catch (e) {
     if (e.status !== 401) app.innerHTML = `<div class="error">${esc(e.message)}</div>`;
@@ -209,6 +210,8 @@ window.addEventListener("hashchange", route);
 function renderLogin() {
   clearInterval(state.timer);
   $("#topbar").hidden = true;
+  $("#nav").innerHTML = "";
+  $("#whoami").textContent = "";
   app.innerHTML = `
     <div class="card login">
       <span class="logo-big" aria-hidden="true"></span>
@@ -667,7 +670,8 @@ async function viewAccount() {
         „Zum Startbildschirm hinzufügen“ wählen.</p>
       <p><code>${esc(location.origin)}</code></p>
     </div>
-    <button id="logout">Abmelden</button>`;
+    <button id="logout">Abmelden</button>
+    <p class="muted small">Programmversion ${esc(state.version || "?")}</p>`;
   bindPasswordForm("pw", () => viewAccount());
   $("#logout").onclick = async () => {
     await api("POST", "/api/auth/logout").catch(() => {});
