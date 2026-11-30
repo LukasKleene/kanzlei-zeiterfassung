@@ -226,11 +226,12 @@ function Ensure-Login {
     return $false
 }
 
-function Do-Clock([string]$action, [string]$okText) {
+function Do-Clock([string]$action, [string]$okText, [bool]$feierabend = $true) {
     if (-not (Ensure-Login)) { return }
     try {
         $body = $null
         if ($action -eq 'start') { $body = @{ source = 'tray' } }
+        if ($action -eq 'stop') { $body = @{ feierabend = [bool]$feierabend } }
         $script:Status = Invoke-Api 'POST' "/api/clock/$action" $body
         Update-Ui
         Show-Balloon $okText
@@ -242,7 +243,7 @@ function Do-Clock([string]$action, [string]$okText) {
 
 # --------------------------------------------------------------- Aktionen
 $miStart.Add_Click({ Do-Clock 'start' 'Arbeitszeit läuft.' })
-$miPause.Add_Click({ Do-Clock 'stop' 'Pause – gute Erholung!' })
+$miPause.Add_Click({ Do-Clock 'stop' 'Pause – gute Erholung!' $false })
 $miStop.Add_Click({ Do-Clock 'stop' 'Feierabend gebucht. Schönen Abend!' })
 $miOpen.Add_Click({ Start-Process $script:Server })
 $tray.Add_DoubleClick({ Start-Process $script:Server })

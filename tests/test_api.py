@@ -283,3 +283,44 @@ def test_backfill_with_break_creates_gap(make_user):
     assert log["new"]["pause_min"] == 60 and log["new"]["ende"] == f"{day}T17:00"
     assert mia.post("/api/entries", {"start": f"{day}T18:00", "end": f"{day}T18:30",
                                      "break_minutes": 30}).status_code == 400
+
+
+def test_pc_minutes_added_on_first_clock_in_and_feierabend(app, make_user, admin_api):
+    from datetime import datetime
+    from zeiterfassung.config import TZ
+    now = datetime.now(TZ)
+    if now.hour < 1 or now.hour >= 23:
+        return
+    mia, _ = make_user()
+    day = now.date().isoformat()
+
+    def entries(api):
+        return api.get(f"/api/entries?von={day}&bis={day}").json()
+
+    def mins(a, b):
+        return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() / 60
+
+    stamp = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M")
+    assert mia.post("/api/clock/start").status_code == 200
+    e = entries(mia)[0]
+    assert 0 <= mins(e["start"], stamp) - 1 <= 1                     # 1 Minute früher
+    assert mia.post("/api/clock/stop", {"feierabend": False}).status_code == 200
+    e = entries(mia)[0]
+    assert 0 <= mins(e["start"], e["end"]) - 1 <= 1                  # Pause: kein Zuschlag
+    assert mia.post("/api/clock/start").status_code == 200           # nach Pause: kein Zuschlag
+    e2 = entries(mia)[1]
+    assert e2["start"] >= e["end"]
+    assert mia.post("/api/clock/stop").status_code == 200            # Feierabend: +1 Minute
+    e2 = entries(mia)[1]
+    assert 0 <= mins(datetime.now(TZ).strftime("%Y-%m-%dT%H:%M"), e2["end"]) - 1 <= 1
+
+    # in den Einstellungen abschaltbar
+    s = admin_api.get("/api/admin/settings").json()
+    s.update(rechner_minuten_start=0, rechner_minuten_ende=0)
+    assert admin_api.put("/api/admin/settings", s).status_code == 200, s
+    otto, _ = make_user("otto")
+    stamp = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M")
+    otto.post("/api/clock/start")
+    otto.post("/api/clock/stop")
+    e = entries(otto)[0]
+    assert 0 <= mins(stamp, e["start"]) <= 1 and 0 <= mins(e["start"], e["end"]) <= 1

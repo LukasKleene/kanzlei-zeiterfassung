@@ -137,3 +137,11 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 45. **Die gesetzlichen Hinweise (Pausen, 10 Stunden, Ruhezeit) bleiben tagesbezogen**, weil das
     Arbeitszeitgesetz so rechnet.
 46. Ältere Sollzeit-Modelle mit Stunden je Wochentag bleiben gültig und werden als Wochensumme angezeigt.
+
+### Stempeln: Zeit für Hoch- und Herunterfahren des Rechners
+47. **Beim ersten Einstempeln des Tages wird 1 Minute fürs Hochfahren und beim Feierabend 1 Minute
+    fürs Herunterfahren dazugerechnet** (Stempeluhr und Tray-Programm). Nicht bei „Pause“ und beim
+    Weiterarbeiten nach einer Pause, nicht beim Nachtragen und nicht, wenn beim Einstempeln ein
+    früherer Beginn von Hand eingegeben wird. Beide Werte sind unter Verwaltung › Einstellungen
+    einstellbar (0–15 Minuten, 0 = aus). Der Zuschlag steht direkt in Beginn bzw. Ende des Eintrags,
+    ist dort also sichtbar.

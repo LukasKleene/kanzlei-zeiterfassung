@@ -87,6 +87,8 @@ class SpecialDayIn(BaseModel):
 class SettingsIn(BaseModel):
     kanzlei_name: str = Field(..., min_length=1, max_length=100)
     standard_arbeitsbeginn: str = Field("08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    rechner_minuten_start: int = Field(1, ge=0, le=15)
+    rechner_minuten_ende: int = Field(1, ge=0, le=15)
     pausen_automatisch_abziehen: bool
     # Verfall des Resturlaubs aus dem Vorjahr, "MM-TT" (z. B. "03-31"); leer = kein Verfall
     urlaub_verfall_stichtag: str = Field("03-31", pattern=r"^(\d{2}-\d{2})?$")
@@ -318,6 +320,8 @@ def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_
         s = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}
     return {"kanzlei_name": s.get("kanzlei_name", DEFAULT_SETTINGS["kanzlei_name"]),
             "standard_arbeitsbeginn": s.get("standard_arbeitsbeginn", "08:00"),
+            "rechner_minuten_start": int(s.get("rechner_minuten_start", "1")),
+            "rechner_minuten_ende": int(s.get("rechner_minuten_ende", "1")),
             "pausen_automatisch_abziehen": s.get("pausen_automatisch_abziehen") == "1",
             "urlaub_verfall_stichtag": s.get("urlaub_verfall_stichtag",
                                              DEFAULT_SETTINGS["urlaub_verfall_stichtag"])}
@@ -335,6 +339,8 @@ def put_settings(data: SettingsIn, user: CurrentUser = Depends(admin),
             raise HTTPException(400, "Der 29.02. ist als Stichtag nicht möglich.")
     new = {"kanzlei_name": data.kanzlei_name,
            "standard_arbeitsbeginn": data.standard_arbeitsbeginn,
+           "rechner_minuten_start": str(data.rechner_minuten_start),
+           "rechner_minuten_ende": str(data.rechner_minuten_ende),
            "pausen_automatisch_abziehen": "1" if data.pausen_automatisch_abziehen else "0",
            "urlaub_verfall_stichtag": data.urlaub_verfall_stichtag}
     with db.tx() as c:

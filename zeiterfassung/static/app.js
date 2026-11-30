@@ -309,8 +309,8 @@ async function viewClock() {
       <div class="muted small" style="margin:-.9rem 0 1rem">heute gearbeitet</div>
       <div class="buttons">
         ${st.running
-          ? `<button class="btn-xl" data-act="stop" data-msg="Pause – gute Erholung!">Pause</button>
-             <button class="btn-xl stop" data-act="stop" data-msg="Feierabend gebucht. Schönen Abend!">Feierabend</button>`
+          ? `<button class="btn-xl" data-act="stop" data-end="0" data-msg="Pause – gute Erholung!">Pause</button>
+             <button class="btn-xl stop" data-act="stop" data-end="1" data-msg="Feierabend gebucht. Schönen Abend!">Feierabend</button>`
           : `<label class="start-at"><span class="muted small">${hadWorkToday ? "Weiter ab" : "Beginn"}</span>
                <input type="time" id="startAt" value="${nowHM}" aria-label="Startzeit"></label>
              <button class="btn-xl go" data-act="start">Starten</button>`}
@@ -336,6 +336,8 @@ async function viewClock() {
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
         Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
+        Beim ersten Einstempeln des Tages und beim Feierabend rechnet das Programm automatisch die Zeit
+        fürs Hoch- bzw. Herunterfahren des Rechners dazu.
         Jede Korrektur wird protokolliert.</p>
     </div>`;
   const startAt = $("#startAt");
@@ -363,7 +365,7 @@ async function viewClock() {
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop"); toast(b.dataset.msg); } catch (e) { toast(e.message); }
+    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -561,7 +563,8 @@ const FIELD_LABELS = {
   thu: "Do", fri: "Fr", sat: "Sa", sun: "So", vacation_days_per_year: "Urlaubstage/Jahr", note: "Notiz",
   pause_min: "Pause (Min.)", date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
   target_factor: "Sollzeit-Anteil", kanzlei_name: "Kanzleiname",
-  pausen_automatisch_abziehen: "Pause automatisch abziehen", hinweis: "Hinweis",
+  pausen_automatisch_abziehen: "Pause automatisch abziehen", rechner_minuten_start: "Zuschlag Hochfahren (Min.)",
+  rechner_minuten_ende: "Zuschlag Herunterfahren (Min.)", hinweis: "Hinweis",
   art: "Art", von: "von", bis: "bis", halb_beginn: "erster Tag halb", halb_ende: "letzter Tag halb", status: "Status",
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
@@ -929,6 +932,11 @@ async function viewAdminSettings() {
     <form class="card" id="set" style="max-width:640px">
       <label>Name der Kanzlei (Anzeige)<input name="kanzlei_name" value="${esc(s.kanzlei_name)}" required></label>
       <label>Üblicher Arbeitsbeginn (Vorbelegung beim Nachtragen)<input type="time" name="beginn" value="${esc(s.standard_arbeitsbeginn)}" required></label>
+      <div class="form-grid">
+        <label>Zuschlag Hochfahren beim ersten Einstempeln (Min.)<input type="number" name="pcstart" min="0" max="15" value="${esc(s.rechner_minuten_start)}"></label>
+        <label>Zuschlag Herunterfahren bei Feierabend (Min.)<input type="number" name="pcend" min="0" max="15" value="${esc(s.rechner_minuten_ende)}"></label>
+      </div>
+      <p class="muted small">Wird nur beim Stempeln mit der aktuellen Uhrzeit dazugerechnet, nicht bei Pausen und nicht bei von Hand eingetragenen Zeiten.</p>
       <label class="check"><input type="checkbox" name="auto" ${s.pausen_automatisch_abziehen ? "checked" : ""}>
         Fehlende gesetzliche Pause automatisch von der Arbeitszeit abziehen</label>
       <p class="muted small">Aus: Es wird nur ein Hinweis angezeigt (Standard). Ein: Die fehlende Pause wird abgezogen,
@@ -950,7 +958,9 @@ async function viewAdminSettings() {
         if (!m) throw new Error("Bitte den Stichtag als TT.MM. angeben, z. B. 31.03.");
         verfall = `${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
       }
-      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), standard_arbeitsbeginn: f.beginn.value, pausen_automatisch_abziehen: f.auto.checked,
+      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), standard_arbeitsbeginn: f.beginn.value,
+        rechner_minuten_start: parseInt(f.pcstart.value || "0", 10), rechner_minuten_ende: parseInt(f.pcend.value || "0", 10),
+        pausen_automatisch_abziehen: f.auto.checked,
         urlaub_verfall_stichtag: verfall });
       state.kanzlei = f.kanzlei_name.value.trim();
       renderNav();

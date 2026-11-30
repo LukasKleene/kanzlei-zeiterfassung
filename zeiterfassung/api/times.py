@@ -31,6 +31,18 @@ class ClockIn(BaseModel):
     start: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
+class ClockOut(BaseModel):
+    # True = Feierabend (Zuschlag fürs Herunterfahren), False = Pause
+    feierabend: bool = True
+
+
+def _pc_minutes(c, key: str) -> int:
+    try:
+        return max(0, int(get_setting(c, key) or "0"))
+    except ValueError:
+        return 0
+
+
 class EntryIn(BaseModel):
     start: str                      # Ortszeit, z. B. "2026-11-30T07:30"
     end: str | None = None          # None nur bei laufendem Eintrag
@@ -128,6 +140,22 @@ def clock_start(data: ClockIn = Body(default_factory=ClockIn),
                 raise HTTPException(400, "Der Beginn darf nicht in der Zukunft liegen.")
             start = min(start, now)
             backdated = now - start > FUTURE_TOLERANCE
+        else:
+            # Annahme: Beim ersten Einstempeln des Tages wird die Zeit fürs Hochfahren des
+            # Rechners dazugerechnet (Einstellung, Standard 1 Minute) – nicht nach einer Pause
+            # und nicht, wenn der Beginn von Hand eingegeben wurde.
+            lo, _ = day_bounds_utc(local_today())
+            first_today = not c.execute(
+                "SELECT 1 FROM time_entries WHERE user_id = ? AND deleted_at IS NULL "
+                "AND COALESCE(end_utc, start_utc) > ?", (user.id, to_db(lo))).fetchone()
+            extra = _pc_minutes(c, "rechner_minuten_start")
+            if first_today and extra:
+                start = max(now - timedelta(minutes=extra), lo)
+        # nie in einen vorherigen Abschnitt hinein
+        last = c.execute("SELECT MAX(end_utc) FROM time_entries WHERE user_id = ? "
+                         "AND deleted_at IS NULL", (user.id,)).fetchone()[0]
+        if last and from_db(last) > start and not data.start:
+            start = from_db(last)
         _check_locked(c, start)
         _validate(c, user.id, start, None, None)
         cur = c.execute(
@@ -145,8 +173,10 @@ def clock_start(data: ClockIn = Body(default_factory=ClockIn),
 
 
 @router.post("/clock/stop")
-def clock_stop(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
-    """Stopp – gleichermaßen für "Pause" und "Feierabend"."""
+def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
+               user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Stopp für "Pause" und "Feierabend". Bei Feierabend wird die Zeit fürs Herunterfahren
+    des Rechners dazugerechnet (Einstellung, Standard 1 Minute)."""
     now = now_utc()
     with db.tx() as c:
         row = c.execute("SELECT * FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
@@ -154,6 +184,8 @@ def clock_stop(user: CurrentUser = Depends(current_user), db: Database = Depends
         if row is None:
             raise HTTPException(409, "Die Zeiterfassung läuft gerade nicht.")
         end = max(now, from_db(row["start_utc"]))
+        if data.feierabend:
+            end += timedelta(minutes=_pc_minutes(c, "rechner_minuten_ende"))
         if end - from_db(row["start_utc"]) > timedelta(hours=MAX_ENTRY_HOURS):
             raise HTTPException(409, "Der laufende Abschnitt ist länger als 24 Stunden. Bitte das "
                                      "Ende unter „Meine Zeiten“ von Hand eintragen.")

@@ -23,7 +23,7 @@
 
 ## 2. Täglich (alle)
 
-- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“.
+- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“. Beim ersten Einstempeln des Tages und bei „Feierabend“ wird je 1 Minute fürs Hoch- bzw. Herunterfahren des Rechners dazugerechnet (einstellbar).
   Oder über das Uhr-Symbol unten rechts in der Taskleiste (Tray-Programm).
 - **Vor dem Rechnerstart gearbeitet / Stempeln vergessen?** „Zeit nachtragen“ (die übliche
   Arbeitszeit ist vorausgefüllt; für heute genügt der echte Beginn, „Bis“ leer lassen) oder bei einem
