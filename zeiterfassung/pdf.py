@@ -1,0 +1,201 @@
+"""Einseitiger Arbeitszeitnachweis als PDF – ohne Zusatzbibliotheken.
+
+Erzeugt ein schlichtes A4-Hochformat-PDF mit den Standardschriften Helvetica /
+Helvetica-Bold (in jedem PDF-Betrachter vorhanden, Umlaute über WinAnsiEncoding).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from .config import TZ
+
+W, H = 595.28, 841.89          # A4 in Punkt
+MARGIN = 40
+
+# Zeichenbreiten von Helvetica (1/1000 em) für die häufigsten Zeichen; Rest geschätzt.
+_WIDTHS = {**{c: 556 for c in "0123456789"}, " ": 278, ":": 278, ".": 278, ",": 278,
+           "-": 333, "+": 584, "–": 556, "(": 333, ")": 333, "/": 278, "*": 389,
+           "i": 222, "l": 222, "j": 222, "f": 278, "t": 278, "r": 333, "I": 278,
+           "m": 833, "w": 722, "M": 833, "W": 944}
+
+
+def text_width(s: str, size: float, bold: bool = False) -> float:
+    w = sum(_WIDTHS.get(ch, 500 if ch.islower() else 667) for ch in s)
+    return w * size / 1000 * (1.05 if bold else 1.0)
+
+
+def fit(s: str, size: float, max_width: float) -> str:
+    if text_width(s, size) <= max_width:
+        return s
+    while s and text_width(s + "…", size) > max_width:
+        s = s[:-1]
+    return s + "…"
+
+
+def _esc(s: str) -> bytes:
+    b = s.encode("cp1252", errors="replace")
+    return b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+
+
+class OnePagePdf:
+    def __init__(self) -> None:
+        self.ops: list[bytes] = []
+
+    def text(self, x: float, y: float, s: str, size: float = 9, bold: bool = False,
+             align: str = "left", gray: float = 0.0) -> None:
+        if align == "right":
+            x -= text_width(s, size, bold)
+        elif align == "center":
+            x -= text_width(s, size, bold) / 2
+        font = b"/F2" if bold else b"/F1"
+        self.ops.append(b"%.3f g BT " % gray + font + b" %.1f Tf %.2f %.2f Td (" % (size, x, y)
+                        + _esc(s) + b") Tj ET 0 g")
+
+    def line(self, x1: float, y1: float, x2: float, y2: float, width: float = 0.5,
+             gray: float = 0.0) -> None:
+        self.ops.append(b"%.3f G %.2f w %.2f %.2f m %.2f %.2f l S 0 G"
+                        % (gray, width, x1, y1, x2, y2))
+
+    def rect(self, x: float, y: float, w: float, h: float, gray: float) -> None:
+        self.ops.append(b"%.3f g %.2f %.2f %.2f %.2f re f 0 g" % (gray, x, y, w, h))
+
+    def render(self, title: str = "") -> bytes:
+        content = b"\n".join(self.ops)
+        objs = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] " % (W, H)
+            + b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+            b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            b"<< /Title (" + _esc(title) + b") /Producer (Kanzlei-Zeiterfassung) >>",
+        ]
+        out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+        offsets = []
+        for i, o in enumerate(objs, start=1):
+            offsets.append(len(out))
+            out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+        xref = len(out)
+        out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+        for off in offsets:
+            out += b"%010d 00000 n \n" % off
+        out += (b"trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+                % (len(objs) + 1, len(objs), xref))
+        return bytes(out)
+
+
+def _hm(m: int | None, signed: bool = False) -> str:
+    if m is None:
+        return ""
+    sign = "-" if m < 0 else ("+" if signed and m > 0 else "")
+    m = abs(m)
+    return f"{sign}{m // 60}:{m % 60:02d}"
+
+
+MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
+          "Oktober", "November", "Dezember"]
+
+
+def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
+    """rep: Ergebnis von /api/report/month."""
+    pdf = OnePagePdf()
+    y_m, m_m = (int(x) for x in rep["month"].split("-"))
+    title = f"Arbeitszeitnachweis {MONTHS[m_m - 1]} {y_m}"
+    top = H - MARGIN
+    pdf.text(MARGIN, top - 14, title, 16, bold=True)
+    pdf.text(MARGIN, top - 32, rep["user"]["display_name"], 11)
+    pdf.text(W - MARGIN, top - 14, kanzlei, 10, align="right", gray=0.35)
+    if rep.get("locked"):
+        pdf.text(W - MARGIN, top - 32, "Monat abgeschlossen", 9, align="right", gray=0.35)
+
+    # Spalten: (Überschrift, rechte/linke Kante, Ausrichtung)
+    x0 = MARGIN
+    cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 300, "soll": x0 + 345,
+            "ist": x0 + 390, "diff": x0 + 440, "info": x0 + 452}
+    y = top - 62
+    pdf.rect(x0, y - 4, W - 2 * MARGIN, 16, 0.92)
+    for label, key, align in [("Tag", "tag", "left"), ("Zeiten", "zeiten", "left"),
+                              ("Pause", "pause", "right"), ("Soll", "soll", "right"),
+                              ("Ist", "ist", "right"), ("+/-", "diff", "right"),
+                              ("Hinweis", "info", "left")]:
+        pdf.text(cols[key], y, label, 8, bold=True, align=align)
+
+    days = rep["days"]
+    row_h = min(18.0, (y - MARGIN - 150) / max(len(days), 1))
+    size = 8 if row_h >= 15 else 7.5
+    today = datetime.now(TZ).date().isoformat()
+    hint_days = []
+    y -= row_h
+    for d in days:
+        off = not d["target"] and not d["worked"]
+        if off:
+            pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0.965)
+        g = 0.45 if off else 0.0
+        pdf.text(cols["tag"], y, f"{d['weekday']} {d['date'][8:10]}.{d['date'][5:7]}.", size, gray=g)
+        spans = ", ".join(f"{e['start'][11:16]}–{e['end'][11:16] if e['end'] else 'läuft'}"
+                          for e in d["entries"])
+        if not spans:
+            spans = d["holiday"] or d["special"] or (d["absence"] or {}).get("label") or ""
+        pdf.text(cols["zeiten"], y, fit(spans, size, cols["pause"] - cols["zeiten"] - 40), size,
+                 gray=g)
+        if d["breaks"]:
+            pdf.text(cols["pause"], y, _hm(d["breaks"]), size, align="right")
+        if d["target"]:
+            pdf.text(cols["soll"], y, _hm(d["target"]), size, align="right")
+        if d["worked"] or d["credited"]:
+            pdf.text(cols["ist"], y, _hm(d["net"] + d["credited"]), size, align="right")
+        if d["date"] <= today and d["counts"] and (d["target"] or d["worked"]):
+            pdf.text(cols["diff"], y, _hm(d["diff"], signed=True), size, align="right")
+        info = []
+        if d["entries"] and (d["holiday"] or d["special"]):
+            info.append(d["holiday"] or d["special"])
+        if d["hints"]:
+            hint_days.append(d)
+            info.append(f"ArbZG ({len(hint_days)})")
+        if info:
+            pdf.text(cols["info"], y, fit(", ".join(info), 7, W - MARGIN - cols["info"]), 7,
+                     gray=0.3)
+        pdf.line(x0, y - row_h / 2 + 3, W - MARGIN, y - row_h / 2 + 3, 0.3, gray=0.8)
+        y -= row_h
+
+    # Summen
+    t = rep["totals"]
+    y -= 4
+    pdf.line(x0, y + row_h / 2 + 1, W - MARGIN, y + row_h / 2 + 1, 0.8)
+    pdf.text(cols["tag"], y, "Summe (bis heute)", 8.5, bold=True)
+    pdf.text(cols["soll"], y, _hm(t["target"]), 8.5, bold=True, align="right")
+    pdf.text(cols["ist"], y, _hm(t["worked"] + t["credited"]), 8.5, bold=True, align="right")
+    pdf.text(cols["diff"], y, _hm(t["diff"], signed=True), 8.5, bold=True, align="right")
+    y -= 16
+    if rep.get("balance"):
+        b = rep["balance"]
+        d = b["until"]
+        pdf.text(cols["tag"], y, f"Überstundenkonto, Stand {d[8:10]}.{d[5:7]}.{d[0:4]}: "
+                 f"{_hm(b['total'], signed=True)} h", 8.5, bold=True)
+        y -= 14
+
+    # ArbZG-Hinweise kurz aufführen (höchstens so viele, wie auf die Seite passen)
+    if hint_days:
+        y -= 4
+        pdf.text(cols["tag"], y, "Hinweise nach dem Arbeitszeitgesetz:", 7.5, bold=True)
+        y -= 10
+        for i, d in enumerate(hint_days, start=1):
+            if y < MARGIN + 60:
+                pdf.text(cols["tag"], y, f"… und {len(hint_days) - i + 1} weitere Tage", 7, gray=0.3)
+                y -= 9
+                break
+            line = f"({i}) {d['date'][8:10]}.{d['date'][5:7]}.: " + " ".join(d["hints"])
+            pdf.text(cols["tag"], y, fit(line, 7, W - 2 * MARGIN - 8), 7, gray=0.3)
+            y -= 9
+
+    # Unterschriften und Fußzeile
+    sy = MARGIN + 28
+    pdf.line(x0, sy, x0 + 200, sy, 0.5)
+    pdf.line(W - MARGIN - 200, sy, W - MARGIN, sy, 0.5)
+    pdf.text(x0, sy - 10, "Datum, Unterschrift Mitarbeiter/in", 7, gray=0.35)
+    pdf.text(W - MARGIN - 200, sy - 10, "Datum, Unterschrift Kanzlei", 7, gray=0.35)
+    pdf.text(W / 2, MARGIN - 14, f"Erstellt am {datetime.now(TZ):%d.%m.%Y %H:%M} · "
+             "Kanzlei-Zeiterfassung", 6.5, align="center", gray=0.5)
+    return pdf.render(f"{title} – {rep['user']['display_name']}")

@@ -314,7 +314,7 @@ async function viewClock() {
             <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
-        Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen – mit kurzer Begründung.
+        Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
         Jede Korrektur wird protokolliert.</p>
     </div>`;
   paint();
@@ -350,18 +350,21 @@ function entryDialog({ entry, date, userId, onDone }) {
         <label>Datum<input type="date" name="date" value="${esc(d)}" required></label>
         <label>Von<input type="time" name="from" value="${esc(entry ? timeOf(entry.start) : "")}" required></label>
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
-                  : `<label>Bis<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" required></label>`}
+                  : `<label>Bis${isNew ? " (leer = läuft weiter)" : ""}<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" ${isNew ? "" : "required"}></label>`}
       </div>
-      <label>Begründung (wird protokolliert, für Partner sichtbar)
-        <input name="reason" required minlength="3" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
+      ${isNew ? `<p class="muted small" data-suggest>Vorbelegt mit der üblichen Arbeitszeit – bitte bestätigen oder ändern.
+        Für heute genügt der tatsächliche Beginn; „Bis“ leer lassen, dann läuft die Erfassung weiter.</p>` : ""}
+      <label>Begründung (freiwillig)
+        <input name="reason" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
+      <p class="muted small">Die Änderung wird mit altem und neuem Wert protokolliert und ist für die Partner sichtbar.</p>
       <p class="muted small">Liegt „Bis“ vor „Von“, wird das Ende am Folgetag angenommen.</p>
       ${!isNew ? `<p><button type="button" class="link danger" data-del>Diesen Abschnitt löschen …</button></p>` : ""}`,
     onSubmit: async (f) => {
-      if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen (mind. 3 Zeichen).");
-      if (!f.date.value || !f.from.value || (!running && !f.to.value)) throw new Error("Bitte Datum, Von und Bis angeben.");
+      if (!f.date.value || !f.from.value) throw new Error("Bitte Datum und Beginn angeben.");
+      if (!isNew && !running && !f.to.value) throw new Error("Bitte auch das Ende angeben.");
       const start = `${f.date.value}T${f.from.value}`;
       let end = null;
-      if (!running) {
+      if (!running && f.to.value) {
         const endDate = f.to.value <= f.from.value ? addDays(f.date.value, 1) : f.date.value;
         end = `${endDate}T${f.to.value}`;
       }
@@ -369,7 +372,7 @@ function entryDialog({ entry, date, userId, onDone }) {
       if (isNew) {
         if (forOther) body.user_id = userId;
         await api("POST", "/api/entries", body);
-        toast("Zeit nachgetragen.");
+        toast(end ? "Zeit nachgetragen." : "Beginn erfasst – die Zeiterfassung läuft.");
       } else {
         await api("PUT", `/api/entries/${entry.id}`, body);
         toast("Korrektur gespeichert.");
@@ -377,16 +380,36 @@ function entryDialog({ entry, date, userId, onDone }) {
       onDone();
     },
   });
+  if (isNew) {
+    // Vorbelegung mit der üblichen Arbeitszeit des gewählten Tages
+    const form = $("#dialog form");
+    // Selbst eingetragene Zeiten werden nie vom Vorschlag überschrieben
+    let touched = false;
+    form.from.addEventListener("input", () => { touched = true; });
+    form.to.addEventListener("input", () => { touched = true; });
+    const suggest = async () => {
+      try {
+        const q = forOther ? `&user_id=${userId}` : "";
+        const v = await api("GET", `/api/entries/vorschlag?datum=${form.date.value}${q}`);
+        if (touched || !$("#dialog").open) return;
+        form.from.value = timeOf(v.start);
+        // Heute: nur den Beginn vorschlagen, das Ende ist noch offen
+        form.to.value = form.date.value < todayIso() && v.end ? timeOf(v.end) : "";
+      } catch { /* ohne Vorschlag weiter */ }
+    };
+    form.date.addEventListener("change", suggest);
+    suggest();
+  }
   const del = $("#dialog [data-del]");
   if (del) del.onclick = () => {
     $("#dialog").close();
     openDialog({
       title: "Abschnitt löschen",
       body: `<p>${esc(fmtDate(entry.start))}, ${esc(timeOf(entry.start))} – ${entry.running ? "läuft" : esc(timeOf(entry.end))}</p>
-             <label>Begründung (wird protokolliert)<input name="reason" required minlength="3"></label>`,
+             <label>Begründung (freiwillig)<input name="reason" maxlength="500"></label>
+             <p class="muted small">Das Löschen wird protokolliert.</p>`,
       submitLabel: "Löschen", danger: true,
       onSubmit: async (f) => {
-        if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen.");
         await api("DELETE", `/api/entries/${entry.id}`, { reason: f.reason.value.trim() });
         toast("Abschnitt gelöscht.");
         onDone();
@@ -446,7 +469,7 @@ async function viewMonth() {
       <a class="btn" href="${link(today.slice(0, 7))}">Heute</a>
       <span class="spacer"></span>
       ${rep.locked ? `<span class="badge warn">Monat abgeschlossen</span>` : ""}
-      <button id="print">Drucken</button>
+      <a class="btn" href="/api/report/month.pdf?monat=${month}${uid !== state.me.id ? `&user_id=${uid}` : ""}" download>PDF herunterladen</a>
     </div>
     <div class="grid">
       <div class="card stat"><div class="label">Soll bis heute</div><div class="value">${fmtMin(rep.totals.target)}</div>
@@ -464,7 +487,6 @@ async function viewMonth() {
         <tbody>${rows}</tbody>
       </table>
     </div>`;
-  $("#print").onclick = () => window.print();
   const who = $("#who");
   if (who) who.onchange = () => { location.hash = link(month, +who.value); };
   const reload = () => viewMonth();
@@ -847,6 +869,7 @@ async function viewAdminSettings() {
     <h1>Verwaltung</h1>${adminTabs("einstellungen")}
     <form class="card" id="set" style="max-width:640px">
       <label>Name der Kanzlei (Anzeige)<input name="kanzlei_name" value="${esc(s.kanzlei_name)}" required></label>
+      <label>Üblicher Arbeitsbeginn (Vorbelegung beim Nachtragen)<input type="time" name="beginn" value="${esc(s.standard_arbeitsbeginn)}" required></label>
       <label class="check"><input type="checkbox" name="auto" ${s.pausen_automatisch_abziehen ? "checked" : ""}>
         Fehlende gesetzliche Pause automatisch von der Arbeitszeit abziehen</label>
       <p class="muted small">Aus: Es wird nur ein Hinweis angezeigt (Standard). Ein: Die fehlende Pause wird abgezogen,
@@ -858,7 +881,7 @@ async function viewAdminSettings() {
     e.preventDefault();
     const f = e.target;
     try {
-      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), pausen_automatisch_abziehen: f.auto.checked });
+      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), standard_arbeitsbeginn: f.beginn.value, pausen_automatisch_abziehen: f.auto.checked });
       state.kanzlei = f.kanzlei_name.value.trim();
       renderNav();
       toast("Gespeichert.");

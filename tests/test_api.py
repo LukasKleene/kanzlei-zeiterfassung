@@ -58,9 +58,14 @@ def test_correction_is_logged_and_visible_to_partners(app, make_user):
     other, _ = make_user("otto")
     day = (local_today() - timedelta(days=1)).isoformat()
 
-    # Nachtragen ohne Grund geht nicht
-    r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00", "reason": ""})
-    assert r.status_code == 422
+    # Nachtragen ohne Grund ist erlaubt (Begründung freiwillig), wird aber protokolliert
+    r = mia.post("/api/entries", {"start": f"{day}T05:00", "end": f"{day}T05:30"})
+    assert r.status_code == 200, r.text
+    first = r.json()["id"]
+    assert mia.delete(f"/api/entries/{first}").status_code == 200
+    log = partner.get(f"/api/audit?user_id={mia_id}").json()
+    assert [e["action"] for e in log[:2]] == ["geloescht", "nachgetragen"]
+    assert log[1]["reason"] is None and log[1]["new"]["beginn"] == f"{day}T05:00"
     r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00",
                                   "reason": "Akte zu Hause bearbeitet"})
     assert r.status_code == 200, r.text
@@ -152,3 +157,49 @@ def test_status_shows_fresh_running_entry_and_todays_booking(admin_api, make_use
                     "reason": "Übernahme"})
     st2 = mia.get("/api/clock/status").json()
     assert st2["balance_until_yesterday"] - st["balance_until_yesterday"] == 120
+
+
+def test_backfill_only_start(app, make_user):
+    from datetime import datetime
+    from zeiterfassung.config import TZ
+    mia, _ = make_user()
+    now = datetime.now(TZ)
+    if now.hour < 1:   # kurz nach Mitternacht nicht sinnvoll prüfbar
+        return
+    today = now.date().isoformat()
+    t0 = (now - timedelta(minutes=50)).strftime("%H:%M")
+    t1 = (now - timedelta(minutes=20)).strftime("%H:%M")
+    # Erfassung läuft nicht: nur Beginn -> Erfassung läuft ab diesem Zeitpunkt
+    r = mia.post("/api/entries", {"start": f"{today}T{t1}"})
+    assert r.status_code == 200, r.text
+    assert r.json()["running"] is True
+    # Erfassung läuft: früherer Beginn füllt die Lücke bis zum laufenden Abschnitt
+    r = mia.post("/api/entries", {"start": f"{today}T{t0}"})
+    assert r.status_code == 200, r.text
+    assert r.json()["end"] == f"{today}T{t1}"
+    # Beginn nach dem laufenden Abschnitt geht nicht
+    assert mia.post("/api/entries", {"start": f"{today}T{t1}"}).status_code == 409
+    # Für zurückliegende Tage ist ein Ende nötig
+    old = (now.date() - timedelta(days=3)).isoformat()
+    assert mia.post("/api/entries", {"start": f"{old}T08:00"}).status_code == 400
+
+
+def test_entry_suggestion(make_user):
+    mia, _ = make_user()
+    r = mia.get("/api/entries/vorschlag?datum=2026-11-30").json()   # Montag, 8 h Soll
+    assert r == {"start": "2026-11-30T08:00", "end": "2026-11-30T16:30", "target": 480}
+    r = mia.get("/api/entries/vorschlag?datum=2026-11-29").json()   # Sonntag
+    assert r["end"] is None
+
+
+def test_month_pdf(admin_api, make_user):
+    mia, mia_id = make_user("mia")
+    day = (local_today() - timedelta(days=1)).isoformat()
+    mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T15:00"})
+    month = local_today().strftime("%Y-%m")
+    r = mia.get(f"/api/report/month.pdf?monat={month}")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF-1.4")
+    assert r.content.count(b"/Type /Page ") == 1                      # genau eine Seite
+    assert "Arbeitszeit_" in r.headers["content-disposition"]
+    other, _ = make_user("otto")
+    assert other.get(f"/api/report/month.pdf?monat={month}&user_id={mia_id}").status_code == 403

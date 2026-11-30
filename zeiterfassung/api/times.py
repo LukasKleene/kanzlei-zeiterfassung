@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..calc import Calculator, month_range
-from ..db import Database
+from ..calc import Calculator, month_range, required_break
+from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db
 from ..holidays import nrw_holidays
+from ..pdf import month_report_pdf
 from ..timeutil import (day_bounds_utc, from_db, local_today, now_utc, parse_local, to_db,
                         to_local_str)
 from ..config import TZ
@@ -31,12 +33,17 @@ class EntryIn(BaseModel):
     start: str                      # Ortszeit, z. B. "2026-11-30T07:30"
     end: str | None = None          # None nur bei laufendem Eintrag
     note: str | None = None
-    reason: str = Field(..., min_length=3, max_length=500)
+    reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
     user_id: int | None = None      # nur Verwaltung: für andere Person anlegen
 
 
 class ReasonIn(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=500)
+    reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
+
+
+def _reason(text: str | None) -> str | None:
+    text = (text or "").strip()
+    return text or None
 
 
 def entry_public(row) -> dict:
@@ -161,30 +168,63 @@ def list_entries(von: date = Query(...), bis: date = Query(...), user_id: int | 
     return [entry_public(r) for r in rows]
 
 
+@router.get("/entries/vorschlag")
+def entry_suggestion(datum: date = Query(...), user_id: int | None = None,
+                     user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Vorbelegung für das Nachtragen: üblicher Arbeitsbeginn der Kanzlei und
+    Ende = Beginn + Sollzeit des Tages + gesetzliche Pause."""
+    uid = user_id or user.id
+    if not user.can_view(uid):
+        raise HTTPException(403, "Keine Berechtigung.")
+    with db.conn() as c:
+        begin = get_setting(c, "standard_arbeitsbeginn") or "08:00"
+        try:
+            target = Calculator(c, uid).days(datum, datum)[0].target
+        except ValueError:
+            raise HTTPException(404, "Unbekannte Person.")
+    start = datetime.combine(datum, time.fromisoformat(begin))
+    end = start + timedelta(minutes=target + required_break(target)) if target else None
+    return {"start": start.isoformat(timespec="minutes"),
+            "end": end.isoformat(timespec="minutes") if end else None,
+            "target": target}
+
+
 @router.post("/entries")
 def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
                  db: Database = Depends(get_db)):
     uid = data.user_id or user.id
     if not user.can_edit_times_of(uid):
         raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
-    if data.end is None:
-        raise HTTPException(400, "Bitte Beginn und Ende angeben.")
-    start, end = parse_local(data.start), parse_local(data.end)
+    start = parse_local(data.start)
+    end = parse_local(data.end) if data.end else None
     now = now_utc()
     with db.tx() as c:
         if not c.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
             raise HTTPException(404, "Unbekannte Person.")
+        if end is None:
+            # Nur Beginn angegeben (z. B. Arbeit vor dem Rechnerstart):
+            # Läuft die Erfassung schon, wird die Lücke bis zu deren Beginn gefüllt,
+            # sonst startet die Erfassung ab dem angegebenen Beginn.
+            running = c.execute("SELECT start_utc FROM time_entries WHERE user_id = ? AND "
+                                "end_utc IS NULL AND deleted_at IS NULL", (uid,)).fetchone()
+            if running is not None:
+                if start >= from_db(running["start_utc"]):
+                    raise HTTPException(409, "Die Zeiterfassung läuft bereits seit "
+                                        f"{to_local_str(from_db(running['start_utc']))[11:]} Uhr.")
+                end = from_db(running["start_utc"])
+            elif now - start > timedelta(hours=MAX_ENTRY_HOURS):
+                raise HTTPException(400, "Für zurückliegende Tage bitte auch das Ende angeben.")
         _check_locked(c, start, end)
         _validate(c, uid, start, end, None)
         cur = c.execute(
             """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
                                          updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
-            (uid, to_db(start), to_db(end), data.note, to_db(now), to_db(now)),
+            (uid, to_db(start), to_db(end) if end else None, data.note, to_db(now), to_db(now)),
         )
         row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="zeiteintrag",
                   entity_id=row["id"], action="nachgetragen", new=_audit_view(row),
-                  reason=data.reason.strip())
+                  reason=_reason(data.reason))
     return entry_public(row)
 
 
@@ -212,12 +252,13 @@ def update_entry(entry_id: int, data: EntryIn, user: CurrentUser = Depends(curre
         if _audit_view(old) != _audit_view(new):
             audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
                       entity_id=entry_id, action="geaendert", old=_audit_view(old),
-                      new=_audit_view(new), reason=data.reason.strip())
+                      new=_audit_view(new), reason=_reason(data.reason))
     return entry_public(new)
 
 
 @router.delete("/entries/{entry_id}")
-def delete_entry(entry_id: int, data: ReasonIn, user: CurrentUser = Depends(current_user),
+def delete_entry(entry_id: int, data: ReasonIn = Body(default_factory=ReasonIn),
+                 user: CurrentUser = Depends(current_user),
                  db: Database = Depends(get_db)):
     now = now_utc()
     with db.tx() as c:
@@ -232,7 +273,7 @@ def delete_entry(entry_id: int, data: ReasonIn, user: CurrentUser = Depends(curr
                   (to_db(now), to_db(now), entry_id))
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
                   entity_id=entry_id, action="geloescht", old=_audit_view(old),
-                  reason=data.reason.strip())
+                  reason=_reason(data.reason))
     return {"ok": True}
 
 
@@ -270,6 +311,23 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         },
         "balance": balance_end,
     }
+
+
+@router.get("/report/month.pdf")
+def month_report_download(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
+                          user_id: int | None = None,
+                          user: CurrentUser = Depends(current_user),
+                          db: Database = Depends(get_db)):
+    """Monatsnachweis als einseitiges PDF zum Herunterladen."""
+    rep = month_report(monat=monat, user_id=user_id, user=user, db=db)
+    with db.conn() as c:
+        kanzlei = get_setting(c, "kanzlei_name") or "Kanzlei"
+    name = re.sub(r"[^A-Za-z0-9]+", "_", rep["user"]["display_name"]
+                  .translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae",
+                                            "Ö": "Oe", "Ü": "Ue", "ß": "ss"}))).strip("_")
+    return Response(month_report_pdf(rep, kanzlei), media_type="application/pdf",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="Arbeitszeit_{monat}_{name}.pdf"'})
 
 
 @router.get("/holidays")

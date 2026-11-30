@@ -17,7 +17,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ## Rechte
 7. **Partner sehen alles** (Übersicht, Monatsansichten, Protokoll aller Personen), **korrigieren
    aber keine fremden Zeiten**. Fremde Zeiten korrigieren darf nur, wer das Recht „Verwaltung“
-   hat – ebenfalls mit Begründung und Protokoll.
+   hat – ebenfalls mit Protokoll.
 8. **Mitarbeitende sehen ihr eigenes Protokoll** (Transparenz), nicht das anderer.
 9. **Partner sehen, wer gerade eingestempelt ist** („Jetzt“-Spalte). Falls das aus
    Datenschutzsicht oder für den Betriebsfrieden nicht gewünscht ist, lässt sich die Spalte
@@ -46,3 +46,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     **nicht** automatisch ausgestempelt.
 19. Das Tray-Programm konnte in der Entwicklungsumgebung nicht unter Windows ausprobiert
     werden – bitte beim ersten Test besonders darauf achten.
+
+## Ergänzungen (30.11.2026)
+20. **Vorbelegung beim Nachtragen**: Es gibt noch keine vertraglichen Uhrzeiten je Person,
+    nur Stunden je Wochentag. Vorausgefüllt wird daher ein **kanzleiweiter üblicher
+    Arbeitsbeginn** (Verwaltung › Einstellungen, Standard 08:00); das Ende ergibt sich aus
+    Beginn + Sollzeit des Tages + gesetzlicher Pause. Eigene Uhrzeiten je Person lassen sich
+    später ergänzen.
+21. **Nur Beginn nachtragen** geht für heute bzw. die letzten 24 Stunden. Läuft die Erfassung
+    schon (z. B. seit dem Rechnerstart), wird die Zeit vom nachgetragenen Beginn bis dorthin ergänzt.
