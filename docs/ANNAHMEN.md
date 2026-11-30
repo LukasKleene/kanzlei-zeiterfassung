@@ -17,7 +17,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ## Rechte
 7. **Partner sehen alles** (Übersicht, Monatsansichten, Protokoll aller Personen), **korrigieren
    aber keine fremden Zeiten**. Fremde Zeiten korrigieren darf nur, wer das Recht „Verwaltung“
-   hat – ebenfalls mit Begründung und Protokoll.
+   hat – ebenfalls mit Protokoll.
 8. **Mitarbeitende sehen ihr eigenes Protokoll** (Transparenz), nicht das anderer.
 9. **Partner sehen, wer gerade eingestempelt ist** („Jetzt“-Spalte). Falls das aus
    Datenschutzsicht oder für den Betriebsfrieden nicht gewünscht ist, lässt sich die Spalte
@@ -47,72 +47,81 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 19. Das Tray-Programm konnte in der Entwicklungsumgebung nicht unter Windows ausprobiert
     werden – bitte beim ersten Test besonders darauf achten.
 
+## Ergänzungen (30.11.2026)
+20. **Vorbelegung beim Nachtragen**: Es gibt noch keine vertraglichen Uhrzeiten je Person,
+    nur Stunden je Wochentag. Vorausgefüllt wird daher ein **kanzleiweiter üblicher
+    Arbeitsbeginn** (Verwaltung › Einstellungen, Standard 08:00); das Ende ergibt sich aus
+    Beginn + Sollzeit des Tages + gesetzlicher Pause. Eigene Uhrzeiten je Person lassen sich
+    später ergänzen.
+21. **Nur Beginn nachtragen** geht für heute bzw. die letzten 24 Stunden. Läuft die Erfassung
+    schon (z. B. seit dem Rechnerstart), wird die Zeit vom nachgetragenen Beginn bis dorthin ergänzt.
+
 ## Urlaub und Abwesenheiten (Etappe 2)
 
 ### Urlaubsanspruch
-20. **Urlaubstage werden in Arbeitstagen der jeweiligen Person gezählt.** Bei einer
+22. **Urlaubstage werden in Arbeitstagen der jeweiligen Person gezählt.** Bei einer
     3-Tage-Woche kostet eine Woche Urlaub 3 Tage. Der Jahresanspruch wird im Sollzeit-Modell
     ebenfalls in Arbeitstagen dieser Person eingetragen (z. B. 18 statt 30 Tage). Ein Tag zählt
     als ganzer Urlaubstag, egal wie viele Stunden an diesem Tag zu arbeiten wären.
-21. **Anspruch anteilig**: Je vollem Kalendermonat der Beschäftigung 1/12 des Jahresanspruchs
+23. **Anspruch anteilig**: Je vollem Kalendermonat der Beschäftigung 1/12 des Jahresanspruchs
     des dann gültigen Sollzeit-Modells, auf halbe Tage aufgerundet. Bei einem Wechsel in Teilzeit
     während des Jahres wird also anteilig gerechnet; bereits erworbene Tage werden nicht umgerechnet.
     Sonderfälle (z. B. voller Anspruch bei Austritt in der zweiten Jahreshälfte, § 5 BUrlG;
     Zusatzurlaub bei Schwerbehinderung) trägt man als **Abweichung** am Urlaubskonto ein.
-22. **Feiertage NRW und freie Sondertage** zählen nicht als Urlaubstag; ein **halber Sondertag**
+24. **Feiertage NRW und freie Sondertage** zählen nicht als Urlaubstag; ein **halber Sondertag**
     (z. B. Heiligabend) zählt als halber Urlaubstag.
-23. **Das Urlaubskonto beginnt mit dem Jahr von „Überstundenkonto ab“.** Resturlaub aus der Zeit
+25. **Das Urlaubskonto beginnt mit dem Jahr von „Überstundenkonto ab“.** Resturlaub aus der Zeit
     davor und vor der Einführung schon genommene Tage werden einmalig als Abweichung eingetragen.
 
 ### Übertrag und Verfall
-24. **Resturlaub wird automatisch ins Folgejahr übertragen** und dort zuerst verbraucht.
-25. **Verfall am 31.03. des Folgejahres** (einstellbar unter Verwaltung › Einstellungen; leer =
+26. **Resturlaub wird automatisch ins Folgejahr übertragen** und dort zuerst verbraucht.
+27. **Verfall am 31.03. des Folgejahres** (einstellbar unter Verwaltung › Einstellungen; leer =
     kein Verfall). Bitte rechtlich prüfen: Nach der Rechtsprechung des BAG verfällt Urlaub nur,
     wenn die Kanzlei rechtzeitig auf den drohenden Verfall hingewiesen hat. Das Programm zeigt den
     drohenden Verfall an, ersetzt diesen Hinweis aber nicht. (Ein automatischer Hinweis per
     Benachrichtigung ist eine mögliche Erweiterung.)
-26. **Überzogener Urlaub** (Rest unter 0) mindert den Anspruch des Folgejahres.
+28. **Überzogener Urlaub** (Rest unter 0) mindert den Anspruch des Folgejahres.
 
 ### Antrag und Entscheidung
-27. **Problempunkte verhindern keinen Antrag** – die Partner entscheiden. Harte Fehler sind nur:
+29. **Problempunkte verhindern keinen Antrag** – die Partner entscheiden. Harte Fehler sind nur:
     keine Arbeitstage im Zeitraum oder Überschneidung mit einer eigenen Abwesenheit.
-28. **Ein Partner genügt** für die Entscheidung. Über eigene Anträge eines Partners entscheidet
+30. **Ein Partner genügt** für die Entscheidung. Über eigene Anträge eines Partners entscheidet
     ein anderer Partner. Personen nur mit Verwaltungsrecht (ohne Partnerrolle) sehen die Anträge,
     entscheiden aber nicht.
-29. **Ablehnung nur mit Begründung**, Genehmigung mit optionalem Kommentar.
-30. **Krankheit und „Kind krank“ brauchen keine Genehmigung**, sie werden nur erfasst; die
+31. **Ablehnung nur mit Begründung**, Genehmigung mit optionalem Kommentar.
+32. **Krankheit und „Kind krank“ brauchen keine Genehmigung**, sie werden nur erfasst; die
     Partner erhalten bei einer Krankmeldung eine Benachrichtigung. Sonderurlaub, Fortbildung und
     Überstundenabbau brauchen eine Genehmigung wie Urlaub. Ein ärztliches Attest wird nicht im
     Programm verwaltet.
-31. **Krankheit während des Urlaubs**: Die Krankheitstage werden nicht als Urlaub gezählt
+33. **Krankheit während des Urlaubs**: Die Krankheitstage werden nicht als Urlaub gezählt
     (§ 9 BUrlG). Krankheit darf deshalb über einen eingetragenen Urlaub gelegt werden.
-32. **Partner und Verwaltung dürfen für andere eintragen** (z. B. telefonische Krankmeldung).
+34. **Partner und Verwaltung dürfen für andere eintragen** (z. B. telefonische Krankmeldung).
     Trägt ein Partner ein, gilt der Eintrag sofort als genehmigt; trägt die Verwaltung (ohne
     Partnerrolle) genehmigungspflichtige Abwesenheit ein, geht sie den Partnern zur Entscheidung zu.
     Die betroffene Person wird benachrichtigt; alles steht im Änderungsprotokoll.
-33. **Zurückziehen/Stornieren**: Offene Anträge kann die Person jederzeit zurückziehen; genehmigte
+35. **Zurückziehen/Stornieren**: Offene Anträge kann die Person jederzeit zurückziehen; genehmigte
     Abwesenheiten selbst stornieren, solange sie noch nicht begonnen haben (die Partner werden
     informiert). Danach nur durch Partner/Verwaltung. Abgelehnte Anträge bleiben sichtbar.
-34. **Nachträge für die Vergangenheit** sind möglich und werden als Hinweis gekennzeichnet.
+36. **Nachträge für die Vergangenheit** sind möglich und werden als Hinweis gekennzeichnet.
     In abgeschlossenen Monaten (Etappe 3) sind keine Änderungen möglich.
 
 ### Stellen und Vertretungsgruppen
-35. **Ohne eingetragene Grenze ist jede Überschneidung** mit einer anderen Person derselben
+37. **Ohne eingetragene Grenze ist jede Überschneidung** mit einer anderen Person derselben
     Gruppe ein Problempunkt. Mit „höchstens N gleichzeitig abwesend“ (einschließlich der
     antragstellenden Person) bzw. „mindestens N anwesend“ erst bei Überschreitung; darunter
     erscheint nur ein Hinweis.
-36. **Für die Überschneidung zählen alle Abwesenheitsarten** (auch Krankheit) sowie offene Anträge
+38. **Für die Überschneidung zählen alle Abwesenheitsarten** (auch Krankheit) sowie offene Anträge
     anderer, und zwar an den Arbeitstagen der antragstellenden Person.
-37. **Gruppen und Regeln pflegen Partner und Verwaltung.** Eine Person kann mehreren Gruppen angehören.
+39. **Gruppen und Regeln pflegen Partner und Verwaltung.** Eine Person kann mehreren Gruppen angehören.
 
 ### Datenschutz
-38. **Mitarbeitende sehen im Kalender** sich selbst und die Personen ihrer Gruppen – bei anderen nur
+40. **Mitarbeitende sehen im Kalender** sich selbst und die Personen ihrer Gruppen – bei anderen nur
     „Urlaub“ oder „abwesend“ (ohne Grund) und nur Genehmigtes. Auch in den Problempunkten wird
     bei anderen Personen Krankheit nur als „abwesend“ bezeichnet. Partner und Verwaltung sehen alles.
-39. **Partner sehen die Zahl der Krankheitstage** je Person in der Jahresübersicht.
+41. **Partner sehen die Zahl der Krankheitstage** je Person in der Jahresübersicht.
 
 ### Benachrichtigungen
-40. **Zunächst nur im Programm** (Glocke oben rechts). Benachrichtigt werden: alle Partner bei
+42. **Zunächst nur im Programm** (Glocke oben rechts). Benachrichtigt werden: alle Partner bei
     neuem Antrag, Krankmeldung und Stornierung; die Person bei Entscheidung und bei Einträgen durch
     andere. Für den späteren E-Mail-Versand ist alles vorbereitet (E-Mail-Adresse je Person,
     Versandvermerk je Nachricht); eine E-Mail enthält dann bewusst nur einen kurzen Hinweis.
