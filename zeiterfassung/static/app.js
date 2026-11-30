@@ -267,6 +267,8 @@ async function viewClock() {
   const t = st.today;
   const loadedAt = Date.now();
   const hadWorkToday = t.entries.length > 0;
+  const _n = new Date();
+  const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const paint = () => {
     const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
@@ -297,6 +299,9 @@ async function viewClock() {
              <button class="btn-xl stop" data-act="stop" data-msg="Feierabend gebucht. Schönen Abend!">Feierabend</button>`
           : `<button class="btn-xl go" data-act="start">${hadWorkToday ? "Weiterarbeiten" : "Arbeit beginnen"}</button>`}
       </div>
+      ${st.running ? "" : `<label class="start-at">Beginn um
+        <input type="time" id="startAt" value="${nowHM}"> Uhr</label>
+        <div class="muted small">Schon früher angefangen? Uhrzeit ändern, dann auf „${hadWorkToday ? "Weiterarbeiten" : "Arbeit beginnen"}“.</div>`}
     </div>
     <div class="grid">
       <div class="card stat"><div class="label">Sollzeit heute</div><div class="value">${t.target ? fmtMin(t.target) : "–"}</div></div>
@@ -321,7 +326,13 @@ async function viewClock() {
   state.timer = setInterval(paint, 15000);
   $$("[data-act=start]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
-    try { await api("POST", "/api/clock/start", { source: "web" }); toast("Arbeitszeit läuft."); } catch (e) { toast(e.message); }
+    const at = $("#startAt");
+    const body = { source: "web" };
+    if (at && at.value && at.value !== nowHM) body.start = at.value;   // geänderter Beginn
+    try {
+      await api("POST", "/api/clock/start", body);
+      toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
+    } catch (e) { toast(e.message); }
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
