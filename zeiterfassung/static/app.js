@@ -297,11 +297,11 @@ async function viewClock() {
         ${st.running
           ? `<button class="btn-xl" data-act="stop" data-msg="Pause – gute Erholung!">Pause</button>
              <button class="btn-xl stop" data-act="stop" data-msg="Feierabend gebucht. Schönen Abend!">Feierabend</button>`
-          : `<button class="btn-xl go" data-act="start">${hadWorkToday ? "Weiterarbeiten" : "Arbeit beginnen"}</button>`}
+          : `<label class="start-at"><span class="muted small">${hadWorkToday ? "Weiter ab" : "Beginn"}</span>
+               <input type="time" id="startAt" value="${nowHM}" aria-label="Startzeit"></label>
+             <button class="btn-xl go" data-act="start">Starten</button>`}
       </div>
-      ${st.running ? "" : `<label class="start-at">Beginn um
-        <input type="time" id="startAt" value="${nowHM}"> Uhr</label>
-        <div class="muted small">Schon früher angefangen? Uhrzeit ändern, dann auf „${hadWorkToday ? "Weiterarbeiten" : "Arbeit beginnen"}“.</div>`}
+      ${st.running ? "" : `<div class="muted small" style="margin-top:.6rem">Schon früher angefangen? Uhrzeit ändern, dann „Starten“.</div>`}
     </div>
     <div class="grid">
       <div class="card stat"><div class="label">Sollzeit heute</div><div class="value">${t.target ? fmtMin(t.target) : "–"}</div></div>
@@ -322,13 +322,23 @@ async function viewClock() {
         Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
         Jede Korrektur wird protokolliert.</p>
     </div>`;
+  const startAt = $("#startAt");
+  let startEdited = false;
+  if (startAt) startAt.addEventListener("input", () => { startEdited = true; });
+  const tick = () => {
+    paint();
+    if (startAt && !startEdited) {
+      const d = new Date();
+      startAt.value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+  };
   paint();
-  state.timer = setInterval(paint, 15000);
+  state.timer = setInterval(tick, 15000);
   $$("[data-act=start]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     const at = $("#startAt");
     const body = { source: "web" };
-    if (at && at.value && at.value !== nowHM) body.start = at.value;   // geänderter Beginn
+    if (at && at.value && startEdited) body.start = at.value;   // geänderter Beginn
     try {
       await api("POST", "/api/clock/start", body);
       toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
