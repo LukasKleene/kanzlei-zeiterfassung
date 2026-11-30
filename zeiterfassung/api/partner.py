@@ -1,0 +1,104 @@
+"""Übersicht für Partner und Änderungsprotokoll."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from ..calc import Calculator, month_range
+from ..db import Database
+from ..deps import CurrentUser, current_user, get_db, partner_or_admin
+from ..timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
+
+router = APIRouter(prefix="/api", tags=["Partner"])
+
+
+@router.get("/partner/overview")
+def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    today = local_today()
+    first, _ = month_range(today.strftime("%Y-%m"))
+    out = []
+    with db.conn() as c:
+        users = c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall()
+        for u in users:
+            calc = Calculator(c, u["id"])
+            st = calc.status()
+            month_days = calc.days(first, today)
+            sched = calc.schedule_for(today)
+            out.append({
+                "id": u["id"],
+                "display_name": calc.user["display_name"],
+                "role": calc.user["role"],
+                "is_admin": bool(calc.user["is_admin"]),
+                "has_schedule": sched is not None,
+                "running": st["running"],
+                "running_since": st["running_since"],
+                "today_worked": st["today"]["net"],
+                "today_target": st["today"]["target"],
+                "today_hints": st["today"]["hints"],
+                "month_diff": sum(d.diff for d in month_days if d.counts),
+                "balance": st["balance_until_yesterday"],
+                "open_hints": sum(len(d.hints) for d in month_days),
+            })
+    return out
+
+
+@router.get("/audit")
+def audit_log(user_id: int | None = None, von: date | None = None, bis: date | None = None,
+              limit: int = Query(200, ge=1, le=2000),
+              user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Änderungsprotokoll. Partner/Verwaltung sehen alles, alle anderen nur das eigene."""
+    if not (user.is_partner or user.is_admin):
+        if user_id not in (None, user.id):
+            raise HTTPException(403, "Keine Berechtigung.")
+        user_id = user.id
+    where, params = [], []
+    if user_id:
+        where.append("a.target_user_id = ?")
+        params.append(user_id)
+    if von:
+        where.append("a.created_at >= ?")
+        params.append(to_db(day_bounds_utc(von)[0]))
+    if bis:
+        where.append("a.created_at < ?")
+        params.append(to_db(day_bounds_utc(bis)[1]))
+    sql = """SELECT a.*, ua.display_name AS actor_name, ut.display_name AS target_name
+             FROM audit_log a
+             LEFT JOIN users ua ON ua.id = a.actor_id
+             LEFT JOIN users ut ON ut.id = a.target_user_id"""
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY a.id DESC LIMIT ?"
+    params.append(limit)
+    with db.conn() as c:
+        rows = c.execute(sql, params).fetchall()
+    return [{
+        "id": r["id"],
+        "created_at": to_local_str(from_db(r["created_at"])),
+        "actor": r["actor_name"], "actor_id": r["actor_id"],
+        "target": r["target_name"], "target_user_id": r["target_user_id"],
+        "entity": r["entity"], "entity_id": r["entity_id"], "action": r["action"],
+        "old": json.loads(r["old_json"]) if r["old_json"] else None,
+        "new": json.loads(r["new_json"]) if r["new_json"] else None,
+        "reason": r["reason"],
+    } for r in rows]
+
+
+@router.get("/notifications")
+def notifications(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        rows = c.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50",
+                         (user.id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@router.post("/notifications/{nid}/read")
+def notification_read(nid: int, user: CurrentUser = Depends(current_user),
+                      db: Database = Depends(get_db)):
+    with db.tx() as c:
+        c.execute("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? "
+                  "AND read_at IS NULL", (to_db(now_utc()), nid, user.id))
+    return {"ok": True}
+
