@@ -188,7 +188,7 @@ function Update-Ui {
         return
     }
     $worked = Format-Min $st.today.net
-    $bal = Format-Min $st.balance_including_today
+    $bal = Format-Min $st.balance_until_last_week
     if ($st.running) {
         $since = $st.running_since.Substring(11, 5)
         $miStatus.Text = "Läuft seit $since Uhr · heute $worked h"

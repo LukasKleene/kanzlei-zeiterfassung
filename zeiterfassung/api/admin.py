@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import audit
 from ..db import DEFAULT_SETTINGS, Database
@@ -29,6 +29,22 @@ class ScheduleIn(BaseModel):
     sun: int = Field(0, ge=0, le=720)
     vacation_days_per_year: float | None = Field(None, ge=0, le=60)
     note: str | None = None
+    # Eingabe: Wochenarbeitszeit in Minuten. Abgerechnet wird je Woche (Ist gegen Soll); wann in
+    # der Woche gearbeitet wird, ist egal. Intern wird das Wochensoll rechnerisch auf Mo–Fr
+    # verteilt – nur damit Feiertage, Urlaub und Krankheit das Wochensoll anteilig mindern
+    # (je Tag 1/5).
+    weekly_minutes: int | None = Field(None, ge=0, le=60 * 60)
+
+    @model_validator(mode="after")
+    def _distribute(self):
+        if self.weekly_minutes is None:
+            return self
+        base, rest = divmod(self.weekly_minutes, 5)
+        for d in DAYS:
+            setattr(self, d, 0)
+        for i, d in enumerate(DAYS[:5]):      # Restminuten auf die ersten Tage
+            setattr(self, d, base + (1 if i < rest else 0))
+        return self
 
 
 class UserCreate(BaseModel):

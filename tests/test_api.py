@@ -187,7 +187,8 @@ def test_backfill_only_start(app, make_user):
 def test_entry_suggestion(make_user):
     mia, _ = make_user()
     r = mia.get("/api/entries/vorschlag?datum=2026-11-30").json()   # Montag, 8 h Soll
-    assert r == {"start": "2026-11-30T08:00", "end": "2026-11-30T16:30", "target": 480}
+    assert r == {"start": "2026-11-30T08:00", "end": "2026-11-30T16:30", "target": 480,
+                 "pause": 30}
     r = mia.get("/api/entries/vorschlag?datum=2026-11-29").json()   # Sonntag
     assert r["end"] is None
 
@@ -233,3 +234,52 @@ def test_ui_is_revalidated_and_version_reported(app, make_user):
     mia, _ = make_user()
     from zeiterfassung import __version__
     assert mia.get("/api/me").json()["version"] == __version__
+
+
+def test_schedule_from_weekly_hours(admin_api, make_user):
+    _, uid = make_user()
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",
+                       {"valid_from": "2026-07-01", "weekly_minutes": 2310})   # 38,5 Std.
+    assert r.status_code == 200, r.text
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",
+                       {"valid_from": "2026-09-01", "weekly_minutes": 1202})
+    s = {x["valid_from"]: x for x in admin_api.get(f"/api/admin/users/{uid}/schedules").json()}
+    a = s["2026-07-01"]
+    assert [a[d] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")] == [462] * 5 + [0, 0]
+    assert sum(s["2026-09-01"][d] for d in ("mon", "tue", "wed", "thu", "fri")) == 1202
+
+
+def test_weekly_accounting_ignores_distribution(app, make_user):
+    """Es zählt nur die Wochensumme: 4 lange Tage statt 5 normale = Woche ausgeglichen."""
+    from datetime import date
+    from tests.test_calc import add, calc
+    _, uid = make_user()
+    for d in (16, 17, 18, 19):                       # Mo–Do je 10 Std., Fr frei
+        add(app.state.db, uid, f"2026-11-{d}T07:00", f"2026-11-{d}T12:00")
+        add(app.state.db, uid, f"2026-11-{d}T12:30", f"2026-11-{d}T17:30")
+    wk = calc(app, uid).weeks(date(2026, 11, 16), date(2026, 11, 16), today=date(2026, 11, 30))[0]
+    assert wk["target"] == 2400 and wk["worked"] == 2400 and wk["diff"] == 0 and wk["complete"]
+    # Feiertag (1. Mai 2026, Fr) mindert das Wochensoll um 1/5
+    wk = calc(app, uid).weeks(date(2026, 4, 27), date(2026, 4, 27), today=date(2026, 11, 30))[0]
+    assert wk["target"] == 4 * 480
+
+
+def test_backfill_with_break_creates_gap(make_user):
+    mia, mia_id = make_user()
+    day = (local_today() - timedelta(days=1)).isoformat()
+    v = mia.get(f"/api/entries/vorschlag?datum={day}").json()
+    assert "pause" in v
+    r = mia.post("/api/entries", {"start": f"{day}T08:00", "end": f"{day}T17:00",
+                                  "break_minutes": 60})
+    assert r.status_code == 200, r.text
+    entries = mia.get(f"/api/entries?von={day}&bis={day}").json()
+    assert [(e["start"][11:], e["end"][11:]) for e in entries] == [("08:00", "12:00"),
+                                                                   ("13:00", "17:00")]
+    month = day[:7]
+    d = next(x for x in mia.get(f"/api/report/month?monat={month}").json()["days"]
+             if x["date"] == day)
+    assert d["worked"] == 480 and d["breaks"] == 60 and d["missing_break"] == 0
+    log = mia.get("/api/audit").json()[0]
+    assert log["new"]["pause_min"] == 60 and log["new"]["ende"] == f"{day}T17:00"
+    assert mia.post("/api/entries", {"start": f"{day}T18:00", "end": f"{day}T18:30",
+                                     "break_minutes": 30}).status_code == 400

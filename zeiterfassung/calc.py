@@ -320,6 +320,34 @@ class Calculator:
         return {"until": until.isoformat(), "days": days_total, "bookings": bookings,
                 "total": days_total + bookings}
 
+    def weeks(self, first: date, last: date, today: date | None = None) -> list[dict]:
+        """Wochenabrechnung (Mo–So) für alle Wochen, die [first, last] berühren.
+
+        Es zählt nur die Summe der Woche: Ist (Arbeit + Gutschriften) gegen Wochensoll.
+        """
+        today = today or local_today()
+        start = first - timedelta(days=first.weekday())
+        end = last + timedelta(days=6 - last.weekday())
+        days = self.days(start, end)
+        out = []
+        for i in range(0, len(days), 7):
+            wk = days[i:i + 7]
+            counted = [d for d in wk if d.counts]
+            target = sum(d.target for d in counted)
+            worked = sum(d.net + d.credited for d in counted if d.date <= today)
+            complete = wk[-1].date < today
+            started = wk[0].date <= today
+            out.append({
+                "week": wk[0].date.isocalendar()[1],
+                "start": wk[0].date.isoformat(), "end": wk[-1].date.isoformat(),
+                "target": target, "worked": worked if started else 0,
+                "credited": sum(d.credited for d in counted if d.date <= today),
+                "complete": complete, "started": started,
+                "diff": worked - target if complete else None,
+                "open": max(0, target - worked) if started and not complete else None,
+            })
+        return out
+
     def status(self) -> dict:
         """Kompakte Übersicht für Stempeluhr und Tray-Client."""
         today = local_today()
@@ -330,7 +358,12 @@ class Calculator:
         day = self.days(today, today)[0]
         # Tageswerte bis gestern, Buchungen (z. B. heute eingetragener Startsaldo) bis heute
         bal = self.balance(today - timedelta(days=1), bookings_until=today)
+        week = self.weeks(today, today, today)[0]
+        last_sunday = today - timedelta(days=today.weekday() + 1)
+        bal_week = self.balance(last_sunday, bookings_until=today)
         return {
+            "week": week,
+            "balance_until_last_week": bal_week["total"],
             "running": running is not None,
             "running_since": to_local_str(from_db(running["start_utc"])) if running else None,
             "today": day.to_dict(),

@@ -19,7 +19,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Eine Begründung ist freiwillig. Jede Korrektur landet mit altem und neuem Wert, Zeitpunkt und
   Urheber im **Änderungsprotokoll**. Das Protokoll ist für alle Partner einsehbar und kann
   technisch weder geändert noch gelöscht werden.
-- **Sollzeiten** je Person und Wochentag (Teilzeit), mit Gültigkeit ab einem Datum.
+- **Sollzeiten** je Person als Wochenarbeitszeit (Abrechnung je Woche), mit Gültigkeit ab einem Datum.
 - **Feiertage NRW** automatisch, zusätzlich kanzleiweite Sondertage (z. B. Heiligabend halber Tag).
 - **Arbeitszeitgesetz**: Hinweise bei fehlender Pause (§ 4), mehr als 6 Stunden am Stück,
   mehr als 10 Stunden am Tag (§ 3), weniger als 11 Stunden Ruhezeit (§ 5), Sonn-/Feiertagsarbeit.

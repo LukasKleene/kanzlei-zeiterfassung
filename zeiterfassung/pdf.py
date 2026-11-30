@@ -126,23 +126,23 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
 
     # Spalten: (Überschrift, rechte/linke Kante, Ausrichtung)
     x0 = MARGIN
-    cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 300, "soll": x0 + 345,
-            "ist": x0 + 390, "diff": x0 + 440, "info": x0 + 452}
+    cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 330, "soll": x0 + 345,
+            "ist": x0 + 395, "diff": x0 + 440, "info": x0 + 452}
     y = top - 62
     pdf.rect(x0, y - 4, W - 2 * MARGIN, 16, 0, rgb=BEIGE_LIGHT)
     for label, key, align in [("Tag", "tag", "left"), ("Zeiten", "zeiten", "left"),
-                              ("Pause", "pause", "right"), ("Soll", "soll", "right"),
-                              ("Ist", "ist", "right"), ("+/-", "diff", "right"),
+                              ("Pause", "pause", "right"), ("Ist", "ist", "right"),
                               ("Hinweis", "info", "left")]:
         pdf.text(cols[key], y, label, 8, bold=True, align=align)
 
     days = rep["days"]
-    row_h = min(18.0, (y - MARGIN - 150) / max(len(days), 1))
+    weeks = rep.get("weeks") or []
+    n_rows = len(days) + len(weeks)
+    row_h = min(18.0, (y - MARGIN - 150) / max(n_rows, 1))
     size = 8 if row_h >= 15 else 7.5
-    today = datetime.now(TZ).date().isoformat()
     hint_days = []
     y -= row_h
-    for d in days:
+    for i, d in enumerate(days):
         off = not d["target"] and not d["worked"]
         if off:
             pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0.965)
@@ -156,12 +156,8 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                  gray=g)
         if d["breaks"]:
             pdf.text(cols["pause"], y, _hm(d["breaks"]), size, align="right")
-        if d["target"]:
-            pdf.text(cols["soll"], y, _hm(d["target"]), size, align="right")
         if d["worked"] or d["credited"]:
             pdf.text(cols["ist"], y, _hm(d["net"] + d["credited"]), size, align="right")
-        if d["date"] <= today and d["counts"] and (d["target"] or d["worked"]):
-            pdf.text(cols["diff"], y, _hm(d["diff"], signed=True), size, align="right")
         info = []
         if d["entries"] and (d["holiday"] or d["special"]):
             info.append(d["holiday"] or d["special"])
@@ -173,15 +169,29 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                      gray=0.3)
         pdf.line(x0, y - row_h / 2 + 3, W - MARGIN, y - row_h / 2 + 3, 0.3, gray=0.8)
         y -= row_h
+        # Wochensumme nach jedem Sonntag und am Monatsende
+        if d["weekday"] == "So" or i == len(days) - 1:
+            w = next((w for w in weeks if w["start"] <= d["date"] <= w["end"]), None)
+            if w:
+                pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
+                txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
+                       f"{w['end'][5:7]}. · Soll {_hm(w['target'])}")
+                if w["complete"]:
+                    txt += f" · {_hm(w['diff'], signed=True)}"
+                elif w["started"]:
+                    txt += f" · noch offen {_hm(w['open'])}"
+                pdf.text(cols["tag"], y, txt, size, bold=True)
+                if w["started"]:
+                    pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")
+                y -= row_h
 
     # Summen
     t = rep["totals"]
     y -= 4
     pdf.line(x0, y + row_h / 2 + 1, W - MARGIN, y + row_h / 2 + 1, 0.8)
-    pdf.text(cols["tag"], y, "Summe (bis heute)", 8.5, bold=True)
-    pdf.text(cols["soll"], y, _hm(t["target"]), 8.5, bold=True, align="right")
+    pdf.text(cols["tag"], y, f"Monat: Soll {_hm(t['target_full_month'])} · gearbeitet (bis heute)",
+             8.5, bold=True)
     pdf.text(cols["ist"], y, _hm(t["worked"] + t["credited"]), 8.5, bold=True, align="right")
-    pdf.text(cols["diff"], y, _hm(t["diff"], signed=True), 8.5, bold=True, align="right")
     y -= 16
     if rep.get("balance"):
         b = rep["balance"]

@@ -289,13 +289,10 @@ async function viewClock() {
   const paint = () => {
     const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
-    const remaining = Math.max(0, t.target - worked);
-    const bal = st.balance_including_today + extra;
+    const weekWorked = st.week.worked + extra;
     $("#worked").textContent = fmtMin(worked);
-    $("#remaining").textContent = t.target ? fmtMin(remaining) : "–";
-    const b = $("#balance");
-    b.textContent = fmtSigned(bal);
-    b.className = "value " + signClass(bal);
+    $("#weekWorked").textContent = fmtMin(weekWorked);
+    $("#remaining").textContent = st.week.target ? fmtMin(Math.max(0, st.week.target - weekWorked)) : "–";
   };
   let dayInfo = "";
   if (t.holiday) dayInfo = `<span class="badge">${esc(t.holiday)}</span>`;
@@ -321,11 +318,13 @@ async function viewClock() {
       ${st.running ? "" : `<div class="muted small" style="margin-top:.6rem">Schon früher angefangen? Uhrzeit ändern, dann „Starten“.</div>`}
     </div>
     <div class="grid">
-      <div class="card stat"><div class="label">Sollzeit heute</div><div class="value">${t.target ? fmtMin(t.target) : "–"}</div></div>
-      <div class="card stat"><div class="label">Noch offen heute</div><div class="value" id="remaining">–</div></div>
+      <div class="card stat"><div class="label">Diese Woche gearbeitet</div><div class="value" id="weekWorked">–</div>
+        <div class="muted small">Soll diese Woche: ${st.week.target ? fmtMin(st.week.target) : "–"}</div></div>
+      <div class="card stat"><div class="label">Noch offen diese Woche</div><div class="value" id="remaining">–</div></div>
       <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div></div>
-      <div class="card stat"><div class="label">Überstundenkonto</div><div class="value" id="balance">–</div>
-        <div class="muted small">einschließlich heute</div></div>
+      <div class="card stat"><div class="label">Überstundenkonto</div>
+        <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
+        <div class="muted small">Stand Ende letzter Woche</div></div>
     </div>
     ${t.hints.map((h) => `<div class="hint">⚠ ${esc(h)}</div>`).join("")}
     <div class="card">
@@ -389,6 +388,7 @@ function entryDialog({ entry, date, userId, onDone }) {
         <label>Von<input type="time" name="from" value="${esc(entry ? timeOf(entry.start) : "")}" required></label>
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
                   : `<label>Bis${isNew ? " (leer = läuft weiter)" : ""}<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" ${isNew ? "" : "required"}></label>`}
+        ${isNew ? `<label>Pause (Minuten)<input type="number" name="pause" min="0" max="600" step="5" value="0" inputmode="numeric"></label>` : ""}
       </div>
       ${isNew ? `<p class="muted small" data-suggest>Vorbelegt mit der üblichen Arbeitszeit – bitte bestätigen oder ändern.
         Für heute genügt der tatsächliche Beginn; „Bis“ leer lassen, dann läuft die Erfassung weiter.</p>` : ""}
@@ -409,6 +409,10 @@ function entryDialog({ entry, date, userId, onDone }) {
       const body = { start, end, reason: f.reason.value.trim(), note: entry ? entry.note : null };
       if (isNew) {
         if (forOther) body.user_id = userId;
+        const pause = parseInt(f.pause.value || "0", 10);
+        if (Number.isNaN(pause) || pause < 0) throw new Error("Bitte die Pause in Minuten angeben.");
+        if (pause && !end) throw new Error("Eine Pause bitte nur zusammen mit „Bis“ eintragen.");
+        body.break_minutes = pause;
         await api("POST", "/api/entries", body);
         toast(end ? "Zeit nachgetragen." : "Beginn erfasst – die Zeiterfassung läuft.");
       } else {
@@ -425,6 +429,7 @@ function entryDialog({ entry, date, userId, onDone }) {
     let touched = false;
     form.from.addEventListener("input", () => { touched = true; });
     form.to.addEventListener("input", () => { touched = true; });
+    form.pause.addEventListener("input", () => { touched = true; });
     const suggest = async () => {
       try {
         const q = forOther ? `&user_id=${userId}` : "";
@@ -432,7 +437,9 @@ function entryDialog({ entry, date, userId, onDone }) {
         if (touched || !$("#dialog").open) return;
         form.from.value = timeOf(v.start);
         // Heute: nur den Beginn vorschlagen, das Ende ist noch offen
-        form.to.value = form.date.value < todayIso() && v.end ? timeOf(v.end) : "";
+        const past = form.date.value < todayIso() && v.end;
+        form.to.value = past ? timeOf(v.end) : "";
+        form.pause.value = past ? String(v.pause || 0) : "0";
       } catch { /* ohne Vorschlag weiter */ }
     };
     form.date.addEventListener("change", suggest);
@@ -476,8 +483,14 @@ async function viewMonth() {
   const canEdit = (uid === state.me.id || state.me.is_admin) && !rep.locked;
   const today = todayIso();
   const link = (m, u = uid) => `#/zeiten?monat=${m}${u !== state.me.id ? `&user=${u}` : ""}`;
-  const rows = rep.days.map((d) => {
+  const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
+  const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
+      · Soll ${fmtMin(w.target)}${w.complete ? ` · <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>`
+        : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}</td>
+      <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>`;
+  const rows = rep.days.map((d, i) => {
     const off = !d.target && !d.worked;
+    const lastOfWeek = d.weekday === "So" || i === rep.days.length - 1;
     const label = d.holiday || d.special || (d.absence && d.absence.label) || "";
     return `<tr class="${off ? "off" : ""} ${d.date === today ? "today" : ""}">
       <td style="white-space:nowrap"><b>${d.weekday}</b> ${esc(fmtDate(d.date).slice(0, 6))}
@@ -488,10 +501,8 @@ async function viewMonth() {
         ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
       <td class="num hide-sm">${d.breaks ? fmtMin(d.breaks) : ""}</td>
-      <td class="num">${d.target ? fmtMin(d.target) : ""}</td>
       <td class="num">${d.worked || d.credited ? fmtMin(d.net + d.credited) : ""}</td>
-      <td class="num ${signClass(d.diff)}">${d.date <= today && d.counts && (d.target || d.worked) ? fmtSigned(d.diff) : ""}</td>
-    </tr>`;
+    </tr>${lastOfWeek ? weekRow(weekOf(d.date)) : ""}`;
   }).join("");
   app.innerHTML = `
     <div class="row">
@@ -510,18 +521,16 @@ async function viewMonth() {
       <a class="btn" href="/api/report/month.pdf?monat=${month}${uid !== state.me.id ? `&user_id=${uid}` : ""}" download>PDF herunterladen</a>
     </div>
     <div class="grid">
-      <div class="card stat"><div class="label">Soll bis heute</div><div class="value">${fmtMin(rep.totals.target)}</div>
-        <div class="muted small">ganzer Monat: ${fmtMin(rep.totals.target_full_month)}</div></div>
-      <div class="card stat"><div class="label">Ist bis heute</div><div class="value">${fmtMin(rep.totals.worked + rep.totals.credited)}</div>
-        ${rep.totals.credited ? `<div class="muted small">davon Abwesenheit: ${fmtMin(rep.totals.credited)}</div>` : ""}</div>
-      <div class="card stat"><div class="label">Differenz im Monat</div><div class="value ${signClass(rep.totals.diff)}">${fmtSigned(rep.totals.diff)}</div></div>
+      <div class="card stat"><div class="label">Soll im Monat</div><div class="value">${fmtMin(rep.totals.target_full_month)}</div></div>
+      <div class="card stat"><div class="label">Gearbeitet im Monat</div><div class="value">${fmtMin(rep.totals.worked + rep.totals.credited)}</div>
+        ${rep.totals.credited ? `<div class="muted small">davon Urlaub/Krankheit u. Ä.: ${fmtMin(rep.totals.credited)}</div>` : ""}</div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(rep.balance?.total)}">${rep.balance ? fmtSigned(rep.balance.total) : "–"}</div>
-        <div class="muted small">${rep.balance ? `Stand ${fmtDate(rep.balance.until)}` : ""}</div></div>
+        <div class="muted small">${rep.balance ? `Stand Ende der Woche bis ${fmtDate(rep.balance.until)}` : ""}</div></div>
     </div>
     <div class="card table-wrap">
       <table>
-        <thead><tr><th>Tag</th><th>Zeiten</th><th class="num hide-sm">Pause</th><th class="num">Soll</th><th class="num">Ist</th><th class="num">±</th></tr></thead>
+        <thead><tr><th>Tag</th><th>Zeiten</th><th class="num hide-sm">Pause</th><th class="num">Ist</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -550,15 +559,15 @@ const FIELD_LABELS = {
   active: "aktiv", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab",
   must_change_password: "Erstanmeldung offen", valid_from: "gültig ab", mon: "Mo", tue: "Di", wed: "Mi",
   thu: "Do", fri: "Fr", sat: "Sa", sun: "So", vacation_days_per_year: "Urlaubstage/Jahr", note: "Notiz",
-  date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
+  pause_min: "Pause (Min.)", date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
   target_factor: "Sollzeit-Anteil", kanzlei_name: "Kanzleiname",
   pausen_automatisch_abziehen: "Pause automatisch abziehen", hinweis: "Hinweis",
   art: "Art", von: "von", bis: "bis", halb_beginn: "erster Tag halb", halb_ende: "letzter Tag halb", status: "Status",
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
-  min_present: "mindestens anwesend", rule_type: "Regel", group_id: "Gruppe", text: "Text",
+  min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
   urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)",
 };
-const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes"]);
+const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
 function isoDateLike(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v); }
 function fmtVal(v, k) {
@@ -633,20 +642,20 @@ async function viewPartner() {
     <h1>Übersicht</h1>
     <div class="card table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>Jetzt</th><th class="num">Heute</th><th class="num hide-sm">Monat ±</th>
+        <thead><tr><th>Name</th><th>Jetzt</th><th class="num">Diese Woche</th><th class="num hide-sm">Heute</th>
           <th class="num">Überstunden</th><th class="hide-sm">Hinweise (Monat)</th></tr></thead>
         <tbody>${list.map((u) => `
           <tr class="clickable" data-user="${u.id}">
             <td><b>${esc(u.display_name)}</b> ${u.role === "partner" ? `<span class="badge">Partner</span>` : ""}
               ${!u.has_schedule ? `<span class="badge warn" title="Ohne Sollzeit-Modell wird kein Soll gerechnet">keine Sollzeit</span>` : ""}</td>
             <td>${u.running ? `<span class="dot on"></span>seit ${esc(timeOf(u.running_since))}` : `<span class="dot"></span><span class="muted">–</span>`}</td>
-            <td class="num">${fmtMin(u.today_worked)}${u.today_target ? ` <span class="muted small">/ ${fmtMin(u.today_target)}</span>` : ""}</td>
-            <td class="num hide-sm ${signClass(u.month_diff)}">${fmtSigned(u.month_diff)}</td>
+            <td class="num">${fmtMin(u.week_worked)}${u.week_target ? ` <span class="muted small">/ ${fmtMin(u.week_target)}</span>` : ""}</td>
+            <td class="num hide-sm">${fmtMin(u.today_worked)}</td>
             <td class="num ${signClass(u.balance)}">${fmtSigned(u.balance)}</td>
             <td class="hide-sm">${u.open_hints ? `<span class="badge warn">${u.open_hints} ArbZG-Hinweis${u.open_hints > 1 ? "e" : ""}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table>
-      <p class="muted small">Überstundenkonto: Stand Ende gestern. Klick auf eine Zeile öffnet die Monatsansicht.</p>
+      <p class="muted small">Überstundenkonto: Stand Ende letzter Woche. Klick auf eine Zeile öffnet die Monatsansicht.</p>
     </div>
     <p><a href="#/protokoll">→ Änderungsprotokoll aller Personen</a></p>`;
   $$("[data-user]").forEach((tr) => tr.onclick = () => {
@@ -685,15 +694,17 @@ async function viewAccount() {
 /* ------------------------------------------------------------- Verwaltung */
 const DAYKEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAYNAMES = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+/** Eingabe der Sollzeit: nur Wochenstunden. */
 function weekInputs(values = {}) {
-  return `<div class="week">${DAYKEYS.map((k, i) => `<label>${DAYNAMES[i]}<input name="${k}" inputmode="decimal"
-    value="${values[k] ? esc(fmtMin(values[k])) : ""}" placeholder="0"></label>`).join("")}</div>
-    <p class="muted small">Stunden je Wochentag, z. B. 8 oder 7:30 oder 7,5.</p>`;
+  const weekly = DAYKEYS.reduce((a, k) => a + (values[k] || 0), 0);
+  return `<label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
+      value="${weekly ? esc(fmtMin(weekly).replace(/:00$/, "")) : ""}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
+    <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>`;
 }
 function readWeek(f) {
-  const out = {};
-  DAYKEYS.forEach((k) => { out[k] = parseHours(f[k].value); });
-  return out;
+  const weekly = parseHours(f.weekly.value);
+  if (weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
+  return { weekly_minutes: weekly };
 }
 function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/sondertage", "Sondertage", "sondertage"],
@@ -743,7 +754,7 @@ async function viewAdmin(parts) {
       <label class="check"><input type="checkbox" name="is_admin"> darf Personen und Einstellungen verwalten</label>
       <h2>Sollzeit</h2>
       ${weekInputs({ mon: 480, tue: 480, wed: 480, thu: 480, fri: 480 })}
-      <label>Urlaubstage pro Jahr (bei Teilzeit in Arbeitstagen der Person, z. B. 3-Tage-Woche: 18)<input name="vacation" inputmode="decimal" value="30"></label>`,
+      <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="30"></label>`,
     submitLabel: "Anlegen",
     onSubmit: async (f) => {
       const week = readWeek(f);
@@ -799,11 +810,11 @@ async function viewAdminPerson(id) {
     <div class="card">
       <div class="row"><h2 style="margin:0">Sollzeit-Modelle</h2><span class="spacer"></span><button id="addsched">+ Neues Modell ab Datum</button></div>
       <p class="muted small">Bei Änderung der Arbeitszeit (z. B. Wechsel in Teilzeit) ein neues Modell mit Gültigkeitsdatum anlegen. Frühere Monate bleiben unverändert.</p>
-      ${schedules.length ? `<div class="table-wrap"><table><thead><tr><th>gültig ab</th>${DAYNAMES.map((d) => `<th class="num">${d}</th>`).join("")}<th class="num">Woche</th><th class="num">Urlaub</th><th></th></tr></thead>
+      ${schedules.length ? `<div class="table-wrap"><table><thead><tr><th>gültig ab</th><th class="num">Std./Woche</th><th class="num">Urlaubstage</th><th class="hide-sm">Notiz</th><th></th></tr></thead>
         <tbody>${schedules.map((s) => `<tr><td>${esc(fmtDate(s.valid_from))}</td>
-          ${DAYKEYS.map((k) => `<td class="num">${s[k] ? fmtMin(s[k]) : "–"}</td>`).join("")}
           <td class="num"><b>${fmtMin(DAYKEYS.reduce((a, k) => a + s[k], 0))}</b></td>
           <td class="num">${s.vacation_days_per_year ?? "–"}</td>
+          <td class="hide-sm muted small">${esc(s.note || "")}</td>
           <td><button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
         : `<div class="hint">Noch keine Sollzeit hinterlegt – es wird kein Soll berechnet.</div>`}
     </div>

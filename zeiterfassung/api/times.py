@@ -37,6 +37,7 @@ class EntryIn(BaseModel):
     note: str | None = None
     reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
     user_id: int | None = None      # nur Verwaltung: für andere Person anlegen
+    break_minutes: int = Field(0, ge=0, le=600)   # nur beim Nachtragen: Pause dazwischen
 
 
 class ReasonIn(BaseModel):
@@ -198,7 +199,7 @@ def entry_suggestion(datum: date = Query(...), user_id: int | None = None,
     end = start + timedelta(minutes=target + required_break(target)) if target else None
     return {"start": start.isoformat(timespec="minutes"),
             "end": end.isoformat(timespec="minutes") if end else None,
-            "target": target}
+            "target": target, "pause": required_break(target) if target else 0}
 
 
 @router.post("/entries")
@@ -228,16 +229,36 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
                 raise HTTPException(400, "Für zurückliegende Tage bitte auch das Ende angeben.")
         _check_locked(c, start, end)
         _validate(c, uid, start, end, None)
-        cur = c.execute(
-            """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
-                                         updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
-            (uid, to_db(start), to_db(end) if end else None, data.note, to_db(now), to_db(now)),
-        )
-        row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+        # Pause: Annahme – sie wird in die Mitte des Zeitraums gelegt, damit sie wie eine
+        # gestempelte Pause zählt (auch für § 4 ArbZG). Es entstehen zwei Abschnitte.
+        parts = [(start, end)]
+        if data.break_minutes:
+            if end is None:
+                raise HTTPException(400, "Eine Pause kann nur zusammen mit dem Ende eingetragen "
+                                         "werden.")
+            total = int((end - start).total_seconds() // 60)
+            if data.break_minutes >= total:
+                raise HTTPException(400, "Die Pause ist länger als der ganze Zeitraum.")
+            first_end = start + timedelta(minutes=(total - data.break_minutes) // 2)
+            parts = [(start, first_end),
+                     (first_end + timedelta(minutes=data.break_minutes), end)]
+        rows = []
+        for s_, e_ in parts:
+            cur = c.execute(
+                """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
+                                             updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
+                (uid, to_db(s_), to_db(e_) if e_ else None, data.note, to_db(now), to_db(now)),
+            )
+            rows.append(c.execute("SELECT * FROM time_entries WHERE id = ?",
+                                  (cur.lastrowid,)).fetchone())
+        new = _audit_view(rows[0])
+        if len(rows) > 1:
+            new["ende"] = to_local_str(end)
+            new["pause_min"] = data.break_minutes
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="zeiteintrag",
-                  entity_id=row["id"], action="nachgetragen", new=_audit_view(row),
+                  entity_id=rows[0]["id"], action="nachgetragen", new=new,
                   reason=_reason(data.reason))
-    return entry_public(row)
+    return entry_public(rows[0])
 
 
 @router.put("/entries/{entry_id}")
@@ -304,9 +325,13 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         except ValueError:
             raise HTTPException(404, "Unbekannte Person.")
         days = calc.days(first, last)
+        weeks = calc.weeks(first, last, today)
         # Zukünftige Tage zählen noch nicht zur Monatsdifferenz
         past = [d for d in days if d.date <= today]
-        balance_end = calc.balance(min(last, today)) if first <= today else None
+        # Überstundenkonto: Stand Ende der letzten abgeschlossenen Woche (So) im Monat
+        cut = min(last, today - timedelta(days=1))
+        cut -= timedelta(days=(cut.weekday() + 1) % 7)
+        balance_end = calc.balance(cut) if cut >= first - timedelta(days=6) else None
         locked = bool(c.execute("SELECT 1 FROM period_locks WHERE month = ?", (monat,)).fetchone())
         u = calc.user
     return {
@@ -314,6 +339,7 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         "user": {"id": u["id"], "display_name": u["display_name"]},
         "locked": locked,
         "days": [d.to_dict() for d in days],
+        "weeks": weeks,
         "totals": {
             "target": sum(d.target for d in past if d.counts),
             "worked": sum(d.net for d in past if d.counts),
