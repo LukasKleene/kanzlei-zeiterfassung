@@ -1,0 +1,197 @@
+"""Stellen/Vertretungsgruppen und Prüfregeln (konfigurierbar durch Partner und Verwaltung)."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from .. import audit
+from ..checks import RULE_TYPES
+from ..db import Database
+from ..deps import CurrentUser, get_db, partner_or_admin
+
+router = APIRouter(prefix="/api", tags=["Stellen und Regeln"])
+
+
+class GroupIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    kind: str = Field("vertretung", pattern="^(stelle|vertretung|team)$")
+    max_absent: int | None = Field(None, ge=0, le=100)
+    min_present: int | None = Field(None, ge=0, le=100)
+    note: str | None = Field(None, max_length=500)
+    member_ids: list[int] = []
+
+
+class RuleIn(BaseModel):
+    rule_type: str
+    user_id: int | None = None
+    group_id: int | None = None
+    params: dict = {}
+    note: str | None = Field(None, max_length=500)
+    active: bool = True
+
+
+@router.get("/people")
+def people(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, display_name, role, active FROM users ORDER BY active DESC, display_name")]
+
+
+def _group(c, gid: int) -> dict:
+    g = c.execute("SELECT * FROM org_groups WHERE id = ?", (gid,)).fetchone()
+    if g is None:
+        raise HTTPException(404, "Gruppe nicht gefunden.")
+    d = dict(g)
+    d["members"] = [dict(r) for r in c.execute(
+        """SELECT u.id, u.display_name, u.active FROM org_group_members m
+           JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY u.display_name""", (gid,))]
+    return d
+
+
+@router.get("/org-groups")
+def list_groups(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        return [_group(c, r["id"]) for r in c.execute("SELECT id FROM org_groups ORDER BY name")]
+
+
+def _save_members(c, gid: int, member_ids: list[int]) -> None:
+    ids = sorted(set(member_ids))
+    if ids:
+        found = c.execute(f"SELECT COUNT(*) FROM users WHERE id IN ({','.join('?' * len(ids))})",
+                          ids).fetchone()[0]
+        if found != len(ids):
+            raise HTTPException(400, "Unbekannte Person in der Mitgliederliste.")
+    c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
+    for uid in ids:
+        c.execute("INSERT INTO org_group_members (group_id, user_id) VALUES (?, ?)", (gid, uid))
+
+
+def _audit_group(g: dict) -> dict:
+    return {"name": g["name"], "kind": g["kind"], "max_absent": g["max_absent"],
+            "min_present": g["min_present"], "note": g["note"],
+            "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
+
+
+@router.post("/org-groups")
+def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
+                 db: Database = Depends(get_db)):
+    with db.tx() as c:
+        if c.execute("SELECT 1 FROM org_groups WHERE name = ?", (data.name.strip(),)).fetchone():
+            raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
+        cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note))
+        _save_members(c, cur.lastrowid, data.member_ids)
+        g = _group(c, cur.lastrowid)
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=g["id"],
+                  action="angelegt", new=_audit_group(g))
+    return g
+
+
+@router.put("/org-groups/{gid}")
+def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
+                 db: Database = Depends(get_db)):
+    with db.tx() as c:
+        old = _group(c, gid)
+        if c.execute("SELECT 1 FROM org_groups WHERE name = ? AND id != ?",
+                     (data.name.strip(), gid)).fetchone():
+            raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
+        c.execute("UPDATE org_groups SET name = ?, kind = ?, min_present = ?, max_absent = ?, "
+                  "note = ? WHERE id = ?",
+                  (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note, gid))
+        _save_members(c, gid, data.member_ids)
+        new = _group(c, gid)
+        if _audit_group(old) != _audit_group(new):
+            audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
+                      action="geaendert", old=_audit_group(old), new=_audit_group(new))
+    return new
+
+
+@router.delete("/org-groups/{gid}")
+def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
+                 db: Database = Depends(get_db)):
+    with db.tx() as c:
+        old = _group(c, gid)
+        c.execute("DELETE FROM check_rules WHERE group_id = ?", (gid,))
+        c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
+        c.execute("DELETE FROM org_groups WHERE id = ?", (gid,))
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
+                  action="geloescht", old=_audit_group(old))
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------- Prüfregeln
+@router.get("/check-rules/types")
+def rule_types(user: CurrentUser = Depends(partner_or_admin)):
+    return [{"code": k, "label": v["label"], "params": v["params"]} for k, v in RULE_TYPES.items()]
+
+
+@router.get("/check-rules")
+def list_rules(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        rows = c.execute(
+            """SELECT r.*, u.display_name AS user_name, g.name AS group_name FROM check_rules r
+               LEFT JOIN users u ON u.id = r.user_id LEFT JOIN org_groups g ON g.id = r.group_id
+               ORDER BY r.id""").fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["params"] = json.loads(r["params"] or "{}")
+        d["active"] = bool(r["active"])
+        d["type_label"] = RULE_TYPES.get(r["rule_type"], {}).get("label", r["rule_type"])
+        out.append(d)
+    return out
+
+
+def _validate_rule(data: RuleIn) -> dict:
+    spec = RULE_TYPES.get(data.rule_type)
+    if spec is None:
+        raise HTTPException(400, "Unbekannte Regelart.")
+    if data.user_id and data.group_id:
+        raise HTTPException(400, "Eine Regel gilt entweder für eine Person oder für eine Gruppe.")
+    params = {k: str(v).strip() for k, v in data.params.items() if k in spec["params"] and v}
+    if data.rule_type == "sperrzeit":
+        try:
+            von, bis = date.fromisoformat(params["von"]), date.fromisoformat(params["bis"])
+        except (KeyError, ValueError):
+            raise HTTPException(400, "Bitte „von“ und „bis“ als Datum angeben.")
+        if bis < von:
+            raise HTTPException(400, "„bis“ liegt vor „von“.")
+    return params
+
+
+@router.post("/check-rules")
+def create_rule(data: RuleIn, user: CurrentUser = Depends(partner_or_admin),
+                db: Database = Depends(get_db)):
+    from ..timeutil import now_utc, to_db
+    params = _validate_rule(data)
+    with db.tx() as c:
+        cur = c.execute(
+            """INSERT INTO check_rules (user_id, group_id, rule_type, params, active, note,
+                   created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (data.user_id, data.group_id, data.rule_type, json.dumps(params, ensure_ascii=False),
+             int(data.active), data.note, to_db(now_utc()), user.id))
+        audit.log(c, actor_id=user.id, target_user_id=data.user_id, entity="pruefregel",
+                  entity_id=cur.lastrowid, action="angelegt",
+                  new={"rule_type": data.rule_type, "group_id": data.group_id, **params,
+                       "note": data.note})
+    return {"id": cur.lastrowid}
+
+
+@router.delete("/check-rules/{rid}")
+def delete_rule(rid: int, user: CurrentUser = Depends(partner_or_admin),
+                db: Database = Depends(get_db)):
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM check_rules WHERE id = ?", (rid,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Nicht gefunden.")
+        c.execute("DELETE FROM check_rules WHERE id = ?", (rid,))
+        audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="pruefregel",
+                  entity_id=rid, action="geloescht",
+                  old={"rule_type": old["rule_type"], "group_id": old["group_id"],
+                       **json.loads(old["params"] or "{}"), "note": old["note"]})
+    return {"ok": True}

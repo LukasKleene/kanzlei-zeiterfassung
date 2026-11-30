@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
-from .api import admin, auth, partner, times
+from .api import absences, admin, auth, org, partner, times
 from .backup import BackupThread
 from .config import Config, load_config
 from .db import Database
@@ -90,7 +90,8 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
             h.setdefault("Cache-Control", "no-store")
         return response
 
-    for r in (auth.router, times.router, partner.router, admin.router):
+    for r in (auth.router, times.router, partner.router, admin.router, absences.router,
+              org.router):
         app.include_router(r)
 
     @app.get("/api/health")

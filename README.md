@@ -1,13 +1,13 @@
 # Kanzlei-Zeiterfassung
 
-Zeiterfassung und (ab Etappe 2) Urlaubsplanung für die Kanzlei. Läuft ausschließlich im
+Zeiterfassung und Urlaubsplanung für die Kanzlei. Läuft ausschließlich im
 Kanzleinetz auf einem eigenen Server – keine Cloud, keine externen Dienste, keine
 Inhalte aus dem Internet zur Laufzeit.
 
 | Teil | Wofür | Ort |
 |---|---|---|
 | Server | Datenbank, Regeln, Web-Oberfläche | `zeiterfassung/` |
-| Web-Oberfläche (PWA) | Stempeluhr, Monatsübersicht, Protokoll, Verwaltung – im Browser und auf dem Handy im Kanzlei-WLAN | `zeiterfassung/static/` |
+| Web-Oberfläche (PWA) | Stempeluhr, Monatsübersicht, Urlaub, Protokoll, Verwaltung – im Browser und auf dem Handy im Kanzlei-WLAN | `zeiterfassung/static/` |
 | Tray-Programm | Uhr-Symbol in der Windows-Taskleiste: Arbeit beginnen / Pause / Feierabend | `tray-client/` |
 
 ## Stand: Etappe 1
@@ -29,9 +29,29 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Monatsnachweis als PDF** (eine Seite, mit Unterschriftszeilen) zum Herunterladen.
 - **Tägliche Datensicherung** in den Datenordner (30 Tage aufbewahrt).
 
-Das Datenmodell enthält schon die Tabellen für Etappe 2 (Urlaub, Krankheit, Sonderurlaub,
-Urlaubskonten mit Übertrag, Stellen/Vertretungsgruppen, Prüfregeln, Benachrichtigungen) und
-Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL.md](docs/DATENMODELL.md).
+## Stand: Etappe 2 (Urlaubsplanung)
+
+- **Urlaubsantrag** im Programm (auch halbe Tage). Schon beim Ausfüllen zeigt das Programm die
+  Zahl der Arbeitstage, den Resturlaub danach und die **Problempunkte** der automatischen Prüfung:
+  - Urlaubsanspruch reicht nicht,
+  - Überschneidung mit Personen derselben **Stelle/Vertretungsgruppe** (mit einstellbarer Grenze
+    „höchstens … gleichzeitig abwesend“ bzw. „mindestens … anwesend“),
+  - weitere **Prüfregeln** kanzleiweit, je Gruppe oder je Person (zunächst: Sperrzeiten; weitere
+    Regelarten lassen sich ergänzen).
+- **Entscheidung durch die Partner**: genehmigen oder ablehnen mit Kommentar; das Ergebnis geht
+  an die antragstellende Person zurück. Über eigene Anträge entscheidet ein anderer Partner.
+- **Benachrichtigungen** im Programm (Glocke oben rechts). E-Mail ist vorbereitet, aber noch nicht aktiv.
+- **Urlaubskonto** je Person und Jahr: Anspruch aus dem Sollzeit-Modell (Teilzeit, Wechsel im
+  Jahr, Ein-/Austritt anteilig), **Übertrag** des Resturlaubs mit einstellbarem Verfall-Stichtag,
+  Abweichungen (Resturlaub bei Einführung, Zusatzurlaub, Korrekturen).
+- **Krankheit, Kind krank, Sonderurlaub, Fortbildung, Überstundenabbau** erfassen. Krankheit im
+  Urlaub wird nicht als Urlaub gezählt (§ 9 BUrlG).
+- Urlaub, Krankheit usw. **erfüllen die Sollzeit** im Überstundenkonto; Überstundenabbau mindert das Konto.
+- **Partner-Ansichten**: offene Anträge, Jahresübersicht aller Personen (Anspruch, Übertrag,
+  genommen, geplant, beantragt, Rest, Krankheitstage), Abwesenheitskalender je Monat.
+- Feiertage NRW und Sondertage zählen nicht als Urlaubstage (Heiligabend als halber Tag = ½ Urlaubstag).
+
+Vorbereitet für Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL.md](docs/DATENMODELL.md).
 
 ## Dokumentation
 

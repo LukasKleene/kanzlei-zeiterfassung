@@ -238,6 +238,40 @@ MIGRATIONS: list[str] = [
         checksum    TEXT
     );
     """,
+    # ------------------------------------------------------------------ 2
+    # Etappe 2: Urlaubsplanung.
+    # vacation_accounts wurde in Etappe 1 nie befüllt. Der Urlaubsanspruch wird jetzt aus den
+    # Sollzeit-Modellen berechnet, der Übertrag aus dem Vorjahr ebenfalls; von Hand gepflegt
+    # werden nur noch Abweichungen (vacation_adjustments).
+    """
+    DROP TABLE vacation_accounts;
+
+    -- Abweichungen am Urlaubskonto, z. B. Resturlaub bei Einführung des Programms,
+    -- vor Einführung bereits genommene Tage, Zusatzurlaub, Korrekturen.
+    CREATE TABLE vacation_adjustments (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        year       INTEGER NOT NULL,
+        kind       TEXT NOT NULL CHECK (kind IN ('startbestand','bereits_genommen','zusatz','korrektur')),
+        days       REAL NOT NULL,
+        reason     TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id)
+    );
+    CREATE INDEX vacation_adjustments_user ON vacation_adjustments(user_id, year);
+
+    -- Höchstzahl gleichzeitig abwesender Personen einer Stelle/Vertretungsgruppe.
+    ALTER TABLE org_groups ADD COLUMN max_absent INTEGER;
+
+    -- Für die spätere E-Mail-Benachrichtigung: wann die Nachricht per E-Mail rausging.
+    ALTER TABLE notifications ADD COLUMN emailed_at TEXT;
+
+    ALTER TABLE check_rules ADD COLUMN created_at TEXT;
+    ALTER TABLE check_rules ADD COLUMN created_by INTEGER REFERENCES users(id);
+
+    CREATE INDEX absences_dates ON absences(start_date, end_date);
+    CREATE INDEX absences_status ON absences(status);
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -246,6 +280,8 @@ DEFAULT_SETTINGS = {
     "standard_arbeitsbeginn": "08:00",
     # Annahme: fehlende gesetzliche Pause wird nur angezeigt, nicht automatisch abgezogen.
     "pausen_automatisch_abziehen": "0",
+    # Annahme: Resturlaub aus dem Vorjahr verfällt am 31.03. (MM-TT). Leer = verfällt nicht.
+    "urlaub_verfall_stichtag": "03-31",
 }
 
 
