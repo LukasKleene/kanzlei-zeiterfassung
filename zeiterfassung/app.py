@@ -22,7 +22,7 @@ log = logging.getLogger("zeiterfassung")
 STATIC = Path(__file__).parent / "static"
 
 
-def ensure_first_admin(db: Database, data_dir: Path) -> str | None:
+def ensure_first_admin(db: Database, data_dir: Path, port: int = 8080) -> str | None:
     """Legt beim allerersten Start ein Verwaltungskonto 'admin' an."""
     with db.tx() as c:
         if c.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
@@ -39,12 +39,15 @@ def ensure_first_admin(db: Database, data_dir: Path) -> str | None:
                   new={"username": "admin", "hinweis": "Erstes Verwaltungskonto"})
     f = data_dir / "ERSTES-ADMIN-PASSWORT.txt"
     f.write_text(
-        "Erste Anmeldung an der Zeiterfassung\n"
-        "====================================\n\n"
-        f"Benutzername: admin\nPasswort:     {pw}\n\n"
-        "Das Programm verlangt bei der ersten Anmeldung ein neues Passwort.\n"
-        "Bitte diese Datei danach löschen.\n",
-        encoding="utf-8",
+        "Erste Anmeldung an der Zeiterfassung\r\n"
+        "====================================\r\n\r\n"
+        "1. Im Browser die Adresse des Servers öffnen:\r\n"
+        f"     auf dem Server selbst:   http://localhost:{port}\r\n"
+        f"     von anderen Rechnern:    http://<Servername>:{port}\r\n\r\n"
+        f"2. Anmelden mit  Benutzername: admin   Passwort: {pw}\r\n\r\n"
+        "3. Das Programm verlangt sofort ein neues, eigenes Passwort.\r\n\r\n"
+        "4. Danach diese Datei löschen.\r\n",
+        encoding="utf-8-sig",   # mit BOM, damit Windows die Umlaute richtig anzeigt
     )
     log.warning("Erstes Verwaltungskonto angelegt. Zugangsdaten in: %s", f)
     return pw
@@ -54,7 +57,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
     config = config or load_config()
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
-    ensure_first_admin(db, config.data_dir)
+    ensure_first_admin(db, config.data_dir, config.port)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
