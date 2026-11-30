@@ -1,12 +1,20 @@
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/inter-400.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600 700; font-display: swap; src: url(fonts/inter-600.woff2) format("woff2"); }
 :root {
-  --bg: #f4f6f9;
+  /* Farben aus dem Corporate Design der Kanzlei:
+     Moosgrün RGB 47/74/61, Grau-Beige RGB 174/165/147, Senfgelb RGB 236/185/0 */
+  --moss: #2f4a3d;
+  --moss-2: #3e6150;
+  --beige: #aea593;
+  --mustard: #ecb900;
+  --bg: #f6f4ef;
   --card: #ffffff;
-  --text: #1c2430;
-  --muted: #5d6b7e;
-  --line: #dde3ea;
-  --brand: #1f3a5f;
-  --brand-2: #2c5282;
-  --accent: #e8b04b;
+  --text: #1c2420;
+  --muted: #6b6558;
+  --line: #e2ddd3;
+  --brand: var(--moss);
+  --brand-2: var(--moss-2);
+  --accent: var(--mustard);
   --ok: #1f7a4d;
   --ok-bg: #e5f4ec;
   --warn: #8a5a00;
@@ -15,13 +23,13 @@
   --bad-bg: #fdecea;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
-  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12171f; --card: #1b222d; --text: #e6ebf2; --muted: #9aa7b8; --line: #2c3644;
-    --brand: #8fb3e3; --brand-2: #a9c6ee; --ok: #6fcf97; --ok-bg: #173226; --warn: #f2c66d;
+    --bg: #151a17; --card: #1e2621; --text: #ebe8e1; --muted: #b3ab9b; --line: #34403a;
+    --brand: #a9c4b4; --brand-2: #c2d8cb; --ok: #6fcf97; --ok-bg: #173226; --warn: #f2c66d;
     --warn-bg: #3a2f17; --bad: #f28b82; --bad-bg: #3b1d1b;
     --shadow: none; color-scheme: dark;
   }
@@ -41,13 +49,14 @@ h2 { font-size: 1.1rem; margin: 1.4rem 0 .6rem; }
 /* Kopfzeile */
 .topbar {
   display: flex; align-items: center; gap: 1rem; padding: .55rem 1rem;
-  background: #1f3a5f; color: #fff; position: sticky; top: 0; z-index: 10; flex-wrap: wrap;
+  background: var(--moss); color: #fff; position: sticky; top: 0; z-index: 10; flex-wrap: wrap;
+  border-bottom: 3px solid var(--mustard);
 }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
 .logo { width: 22px; height: 22px; border-radius: 6px; background: url(icons/icon.svg) center/cover; }
 #nav { display: flex; gap: .2rem; flex: 1; flex-wrap: wrap; }
 #nav a, .who a {
-  color: #dbe6f5; text-decoration: none; padding: .35rem .65rem; border-radius: 6px; font-size: .95rem;
+  color: #d9e3dc; text-decoration: none; padding: .35rem .65rem; border-radius: 6px; font-size: .95rem;
 }
 #nav a.active, #nav a:hover, .who a:hover { background: rgba(255,255,255,.14); color: #fff; }
 
@@ -82,10 +91,11 @@ button, .btn {
   padding: .5rem .95rem; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-block;
 }
 button:hover, .btn:hover { border-color: var(--brand-2); }
-button.primary { background: #1f3a5f; border-color: #1f3a5f; color: #fff; }
-button.primary:hover { background: #2c5282; }
-button.go { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
-button.stop { background: #b42318; border-color: #b42318; color: #fff; }
+button.primary { background: var(--moss); border-color: var(--moss); color: #fff; }
+button.primary:hover { background: var(--moss-2); }
+button.go { background: var(--moss); border-color: var(--moss); color: #fff; box-shadow: inset 0 -3px 0 var(--mustard); }
+button.go:hover { background: var(--moss-2); }
+button.stop { background: #9b2c1f; border-color: #9b2c1f; color: #fff; }
 button.link { border: none; background: none; color: var(--brand-2); padding: .2rem .3rem; }
 button.danger { color: var(--bad); }
 button:disabled { opacity: .55; cursor: default; }
@@ -144,7 +154,7 @@ dialog::backdrop { background: rgba(15, 23, 42, .45); }
 dialog .dlg-head { padding: 1rem 1.2rem .2rem; font-weight: 600; font-size: 1.1rem; }
 dialog .dlg-body { padding: .6rem 1.2rem; }
 dialog .dlg-foot { padding: .8rem 1.2rem 1.1rem; display: flex; gap: .6rem; justify-content: flex-end; }
-#toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: #1c2430; color: #fff;
+#toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--moss); color: #fff;
          padding: .65rem 1.1rem; border-radius: 8px; box-shadow: var(--shadow); z-index: 50; max-width: 92vw; }
 .tabs { display: flex; gap: .3rem; border-bottom: 1px solid var(--line); margin-bottom: 1rem; flex-wrap: wrap; }
 .tabs a { padding: .5rem .8rem; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; }
@@ -187,15 +197,15 @@ table.cal td.name { text-align: left; white-space: nowrap; padding: .2rem .5rem;
 table.cal .we { background: color-mix(in srgb, var(--muted) 14%, transparent); }
 table.cal .today { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cal-cell { display: inline-block; min-width: 1.45rem; padding: .05rem .15rem; border-radius: 4px; font-weight: 600; font-size: .75rem; }
-.c-urlaub { background: #d6e6fb; color: #1f3a5f; }
+.c-urlaub { background: #dde8e1; color: #2f4a3d; }
 .c-krank  { background: #fbdcd9; color: #8c1d13; }
 .c-sonder { background: #e7dcf7; color: #4b2a7b; }
 .c-fortb  { background: #fdf0cf; color: #7a5200; }
 .c-gleit  { background: #d9f0e3; color: #1f6040; }
-.c-abw    { background: #e3e7ec; color: #3b4656; }
+.c-abw    { background: #ebe7df; color: #4f493d; }
 .cal-cell.pending { background: transparent; border: 1.5px dashed currentColor; }
 @media (prefers-color-scheme: dark) {
-  .c-urlaub { background: #22395a; color: #cfe0f7; } .c-krank { background: #4a2420; color: #f6c9c4; }
+  .c-urlaub { background: #2a4237; color: #d3e3d9; } .c-krank { background: #4a2420; color: #f6c9c4; }
   .c-sonder { background: #3a2d55; color: #e2d4f7; } .c-fortb { background: #463715; color: #f6e0a8; }
   .c-gleit { background: #1d3d2c; color: #bfe8d0; } .c-abw { background: #2c3644; color: #d0d8e3; }
 }
