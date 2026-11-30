@@ -242,6 +242,8 @@ MIGRATIONS: list[str] = [
 
 DEFAULT_SETTINGS = {
     "kanzlei_name": "Kanzlei",
+    # Vorbelegung beim Nachtragen (Annahme: kanzleiweit, noch nicht je Person)
+    "standard_arbeitsbeginn": "08:00",
     # Annahme: fehlende gesetzliche Pause wird nur angezeigt, nicht automatisch abgezogen.
     "pausen_automatisch_abziehen": "0",
 }

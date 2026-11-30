@@ -70,6 +70,7 @@ class SpecialDayIn(BaseModel):
 
 class SettingsIn(BaseModel):
     kanzlei_name: str = Field(..., min_length=1, max_length=100)
+    standard_arbeitsbeginn: str = Field("08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     pausen_automatisch_abziehen: bool
 
 
@@ -298,6 +299,7 @@ def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_
     with db.conn() as c:
         s = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}
     return {"kanzlei_name": s.get("kanzlei_name", DEFAULT_SETTINGS["kanzlei_name"]),
+            "standard_arbeitsbeginn": s.get("standard_arbeitsbeginn", "08:00"),
             "pausen_automatisch_abziehen": s.get("pausen_automatisch_abziehen") == "1"}
 
 
@@ -305,6 +307,7 @@ def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_
 def put_settings(data: SettingsIn, user: CurrentUser = Depends(admin),
                  db: Database = Depends(get_db)):
     new = {"kanzlei_name": data.kanzlei_name,
+           "standard_arbeitsbeginn": data.standard_arbeitsbeginn,
            "pausen_automatisch_abziehen": "1" if data.pausen_automatisch_abziehen else "0"}
     with db.tx() as c:
         old = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}

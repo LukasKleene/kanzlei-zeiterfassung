@@ -46,3 +46,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     **nicht** automatisch ausgestempelt.
 19. Das Tray-Programm konnte in der Entwicklungsumgebung nicht unter Windows ausprobiert
     werden – bitte beim ersten Test besonders darauf achten.
+
+## Ergänzungen (30.11.2026)
+20. **Vorbelegung beim Nachtragen**: Es gibt noch keine vertraglichen Uhrzeiten je Person,
+    nur Stunden je Wochentag. Vorausgefüllt wird daher ein **kanzleiweiter üblicher
+    Arbeitsbeginn** (Verwaltung › Einstellungen, Standard 08:00); das Ende ergibt sich aus
+    Beginn + Sollzeit des Tages + gesetzlicher Pause. Eigene Uhrzeiten je Person lassen sich
+    später ergänzen.
+21. **Nur Beginn nachtragen** geht für heute bzw. die letzten 24 Stunden. Läuft die Erfassung
+    schon (z. B. seit dem Rechnerstart), wird die Zeit vom nachgetragenen Beginn bis dorthin ergänzt.

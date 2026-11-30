@@ -26,6 +26,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Wahlweise automatischer Abzug fehlender Pausen.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
 - **Partner-Übersicht**: wer arbeitet gerade, Tages- und Monatswerte, Überstundenstand, Hinweise.
+- **Monatsnachweis als PDF** (eine Seite, mit Unterschriftszeilen) zum Herunterladen.
 - **Tägliche Datensicherung** in den Datenordner (30 Tage aufbewahrt).
 
 Das Datenmodell enthält schon die Tabellen für Etappe 2 (Urlaub, Krankheit, Sonderurlaub,
