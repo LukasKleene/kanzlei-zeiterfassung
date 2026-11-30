@@ -225,3 +225,11 @@ def test_clock_start_with_earlier_time(app, make_user):
     fut = (now + timedelta(hours=1)).strftime("%H:%M") if now.hour < 23 else None
     if fut:
         assert mia.post("/api/clock/start", {"start": fut}).status_code == 400
+
+
+def test_ui_is_revalidated_and_version_reported(app, make_user):
+    r = Api(app).get("/app.js")
+    assert r.headers["cache-control"] == "no-cache"
+    mia, _ = make_user()
+    from zeiterfassung import __version__
+    assert mia.get("/api/me").json()["version"] == __version__

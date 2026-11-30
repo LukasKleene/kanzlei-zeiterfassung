@@ -7,7 +7,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from .. import audit
+from .. import __version__, audit
 from ..db import Database
 from ..deps import (DEVICE_SESSION_DAYS, SESSION_COOKIE, WEB_SESSION_DAYS, CurrentUser,
                     any_user, get_db)
@@ -94,7 +94,8 @@ def me(user: CurrentUser = Depends(any_user), db: Database = Depends(get_db)):
     with db.conn() as c:
         u = c.execute("SELECT * FROM users WHERE id = ?", (user.id,)).fetchone()
         name = c.execute("SELECT value FROM settings WHERE key = 'kanzlei_name'").fetchone()
-    return {"user": user_public(u), "kanzlei_name": name[0] if name else "Kanzlei"}
+    return {"user": user_public(u), "kanzlei_name": name[0] if name else "Kanzlei",
+            "version": __version__}
 
 
 @router.post("/me/password")

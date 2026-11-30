@@ -35,6 +35,8 @@
   }
 }
 * { box-sizing: border-box; }
+/* „hidden“ muss immer gewinnen, auch gegen display:flex (z. B. Kopfzeile nach dem Abmelden) */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.45; }
 a { color: var(--brand-2); }
 h1 { font-size: 1.45rem; margin: 0 0 .9rem; }

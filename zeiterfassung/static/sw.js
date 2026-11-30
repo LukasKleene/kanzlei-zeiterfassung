@@ -1,5 +1,5 @@
 // Service Worker: hält nur die Programmoberfläche vor, niemals personenbezogene Daten.
-const CACHE = "kz-v2";
+const CACHE = "kz-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icons/icon.svg",
                "icons/icon-192.png"];
 
