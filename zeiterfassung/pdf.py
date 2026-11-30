@@ -57,8 +57,16 @@ class OnePagePdf:
         self.ops.append(b"%.3f G %.2f w %.2f %.2f m %.2f %.2f l S 0 G"
                         % (gray, width, x1, y1, x2, y2))
 
-    def rect(self, x: float, y: float, w: float, h: float, gray: float) -> None:
-        self.ops.append(b"%.3f g %.2f %.2f %.2f %.2f re f 0 g" % (gray, x, y, w, h))
+    def rect(self, x: float, y: float, w: float, h: float, gray: float,
+             rgb: tuple[int, int, int] | None = None) -> None:
+        fill = (b"%.3f %.3f %.3f rg" % tuple(c / 255 for c in rgb)) if rgb else b"%.3f g" % gray
+        self.ops.append(fill + b" %.2f %.2f %.2f %.2f re f 0 g" % (x, y, w, h))
+
+    def text_rgb(self, x: float, y: float, s: str, size: float, rgb: tuple[int, int, int],
+                 bold: bool = False) -> None:
+        font = b"/F2" if bold else b"/F1"
+        self.ops.append(b"%.3f %.3f %.3f rg BT " % tuple(c / 255 for c in rgb) + font
+                        + b" %.1f Tf %.2f %.2f Td (" % (size, x, y) + _esc(s) + b") Tj ET 0 g")
 
     def render(self, title: str = "") -> bytes:
         content = b"\n".join(self.ops)
@@ -94,6 +102,11 @@ def _hm(m: int | None, signed: bool = False) -> str:
     return f"{sign}{m // 60}:{m % 60:02d}"
 
 
+# Farben aus dem Corporate Design der Kanzlei
+MOSS = (47, 74, 61)
+MUSTARD = (236, 185, 0)
+BEIGE_LIGHT = (233, 229, 220)   # Grau-Beige, aufgehellt
+
 MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
           "Oktober", "November", "Dezember"]
 
@@ -104,8 +117,9 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     y_m, m_m = (int(x) for x in rep["month"].split("-"))
     title = f"Arbeitszeitnachweis {MONTHS[m_m - 1]} {y_m}"
     top = H - MARGIN
-    pdf.text(MARGIN, top - 14, title, 16, bold=True)
-    pdf.text(MARGIN, top - 32, rep["user"]["display_name"], 11)
+    pdf.text_rgb(MARGIN, top - 14, title, 16, MOSS, bold=True)
+    pdf.rect(MARGIN, top - 40, 60, 2, 0, rgb=MUSTARD)
+    pdf.text(MARGIN, top - 30, rep["user"]["display_name"], 11)
     pdf.text(W - MARGIN, top - 14, kanzlei, 10, align="right", gray=0.35)
     if rep.get("locked"):
         pdf.text(W - MARGIN, top - 32, "Monat abgeschlossen", 9, align="right", gray=0.35)
@@ -115,7 +129,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 300, "soll": x0 + 345,
             "ist": x0 + 390, "diff": x0 + 440, "info": x0 + 452}
     y = top - 62
-    pdf.rect(x0, y - 4, W - 2 * MARGIN, 16, 0.92)
+    pdf.rect(x0, y - 4, W - 2 * MARGIN, 16, 0, rgb=BEIGE_LIGHT)
     for label, key, align in [("Tag", "tag", "left"), ("Zeiten", "zeiten", "left"),
                               ("Pause", "pause", "right"), ("Soll", "soll", "right"),
                               ("Ist", "ist", "right"), ("+/-", "diff", "right"),
