@@ -1,0 +1,517 @@
+"""Urlaub und Abwesenheiten: Antrag, Prüfung, Entscheidung, Urlaubskonto, Übersichten."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .. import audit
+from ..calc import month_range
+from ..checks import public_label, run_checks
+from ..db import Database
+from ..deps import CurrentUser, current_user, get_db, partner_or_admin
+from ..holidays import holiday_name
+from ..notify import notify, partner_ids
+from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
+from ..vacation import ADJUSTMENT_KINDS, Person, Request, absence_fraction, fmt_d, fmt_days, \
+    iter_dates, user_groups
+
+router = APIRouter(prefix="/api", tags=["Urlaub"])
+
+
+class AbsenceIn(BaseModel):
+    type_code: str
+    start_date: date
+    end_date: date
+    start_half: bool = False
+    end_half: bool = False
+    comment: str | None = Field(None, max_length=1000)
+    user_id: int | None = None          # Partner/Verwaltung: für eine andere Person eintragen
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+    note: str | None = Field(None, max_length=1000)
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class AdjustmentIn(BaseModel):
+    user_id: int
+    year: int = Field(..., ge=2000, le=2100)
+    kind: str = Field(..., pattern="^(startbestand|bereits_genommen|zusatz|korrektur)$")
+    days: float = Field(..., ge=-366, le=366)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+# ------------------------------------------------------------------- Hilfen
+def _can_enter_for_others(user: CurrentUser) -> bool:
+    # Annahme: Partner und Verwaltung dürfen Abwesenheiten für andere eintragen
+    # (z. B. telefonische Krankmeldung). Alles wird protokolliert.
+    return user.is_partner or user.is_admin
+
+
+def _check_locked(c: sqlite3.Connection, start: date, end: date) -> None:
+    months = {d.strftime("%Y-%m") for d in (start, end)}
+    y, m = start.year, start.month
+    while (y, m) < (end.year, end.month):
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+        months.add(f"{y}-{m:02d}")
+    for month in sorted(months):
+        if c.execute("SELECT 1 FROM period_locks WHERE month = ?", (month,)).fetchone():
+            raise HTTPException(409, f"Der Monat {month} ist abgeschlossen und kann nicht mehr "
+                                     "geändert werden.")
+
+
+class _People:
+    """Zwischenspeicher für Person-Objekte innerhalb einer Anfrage."""
+
+    def __init__(self, conn):
+        self.conn, self.cache = conn, {}
+
+    def __call__(self, uid: int) -> Person:
+        if uid not in self.cache:
+            self.cache[uid] = Person(self.conn, uid)
+        return self.cache[uid]
+
+
+ABSENCE_SQL = """SELECT a.*, t.label AS type_label, t.counts_vacation, t.needs_approval,
+                        t.credits_target, u.display_name AS user_name,
+                        cb.display_name AS created_by_name, db.display_name AS decided_by_name
+                 FROM absences a
+                 JOIN absence_types t ON t.code = a.type_code
+                 JOIN users u ON u.id = a.user_id
+                 LEFT JOIN users cb ON cb.id = a.created_by
+                 LEFT JOIN users db ON db.id = a.decided_by"""
+
+
+def _public(row, people: _People, *, checks: dict | None = None) -> dict:
+    p = people(row["user_id"])
+    days = p.days_of(row, exclude_sick=bool(row["counts_vacation"]))
+    stored = json.loads(row["check_result"]) if row["check_result"] else None
+    return {
+        "id": row["id"], "user_id": row["user_id"], "user_name": row["user_name"],
+        "type_code": row["type_code"], "type_label": row["type_label"],
+        "counts_vacation": bool(row["counts_vacation"]),
+        "start_date": row["start_date"], "end_date": row["end_date"],
+        "start_half": bool(row["start_half"]), "end_half": bool(row["end_half"]),
+        "days": sum(days.values()),
+        "status": row["status"], "comment": row["comment"],
+        "problems": (checks or stored or {}).get("problems", []),
+        "created_at": to_local_str(from_db(row["created_at"])),
+        "created_by": row["created_by"], "created_by_name": row["created_by_name"],
+        "decided_at": to_local_str(from_db(row["decided_at"])),
+        "decided_by_name": row["decided_by_name"], "decision_note": row["decision_note"],
+    }
+
+
+def _audit_view(row) -> dict:
+    return {"art": row["type_code"], "von": row["start_date"], "bis": row["end_date"],
+            "halb_beginn": bool(row["start_half"]), "halb_ende": bool(row["end_half"]),
+            "status": row["status"], "kommentar": row["comment"]}
+
+
+def _period(row) -> str:
+    s, e = row["start_date"], row["end_date"]
+    txt = fmt_d(s) if s == e else f"{fmt_d(s)}–{fmt_d(e)}"
+    return txt + (" (halber Tag)" if s == e and (row["start_half"] or row["end_half"]) else "")
+
+
+def _request(data: AbsenceIn, uid: int, exclude_id: int | None = None) -> Request:
+    return Request(user_id=uid, type_code=data.type_code, start_date=data.start_date,
+                   end_date=data.end_date, start_half=data.start_half, end_half=data.end_half,
+                   exclude_id=exclude_id)
+
+
+def _get(c, absence_id: int):
+    row = c.execute(ABSENCE_SQL + " WHERE a.id = ?", (absence_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Eintrag nicht gefunden.")
+    return row
+
+
+def _recheck(c, row) -> dict:
+    req = Request(user_id=row["user_id"], type_code=row["type_code"],
+                  start_date=date.fromisoformat(row["start_date"]),
+                  end_date=date.fromisoformat(row["end_date"]),
+                  start_half=bool(row["start_half"]), end_half=bool(row["end_half"]),
+                  exclude_id=row["id"])
+    return run_checks(c, req)
+
+
+# ---------------------------------------------------------------- Endpunkte
+@router.get("/absence-types")
+def absence_types(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM absence_types WHERE active = 1")]
+
+
+@router.post("/absences/check")
+def check(data: AbsenceIn, user: CurrentUser = Depends(current_user),
+          db: Database = Depends(get_db)):
+    """Vorschau: Arbeitstage und Problempunkte, ohne etwas zu speichern."""
+    uid = data.user_id or user.id
+    if uid != user.id and not _can_enter_for_others(user):
+        raise HTTPException(403, "Keine Berechtigung.")
+    with db.conn() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+            raise HTTPException(404, "Unbekannte Person.")
+        return run_checks(c, _request(data, uid))
+
+
+@router.post("/absences")
+def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
+           db: Database = Depends(get_db)):
+    uid = data.user_id or user.id
+    for_other = uid != user.id
+    if for_other and not _can_enter_for_others(user):
+        raise HTTPException(403, "Sie können nur für sich selbst Abwesenheiten eintragen.")
+    now = to_db(now_utc())
+    with db.tx() as c:
+        target = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        if target is None:
+            raise HTTPException(404, "Unbekannte Person.")
+        t = c.execute("SELECT * FROM absence_types WHERE code = ? AND active = 1",
+                      (data.type_code,)).fetchone()
+        if t is None:
+            raise HTTPException(400, "Unbekannte Art der Abwesenheit.")
+        _check_locked(c, data.start_date, data.end_date)
+        res = run_checks(c, _request(data, uid))
+        if res["errors"]:
+            raise HTTPException(400, " ".join(res["errors"]))
+        decided_by = decided_at = None
+        if not t["needs_approval"]:
+            status = "genehmigt"            # z. B. Krankheit: wird nur erfasst
+        elif for_other and user.is_partner:
+            status, decided_by, decided_at = "genehmigt", user.id, now
+        else:
+            status = "beantragt"
+        cur = c.execute(
+            """INSERT INTO absences (user_id, type_code, start_date, end_date, start_half, end_half,
+                   status, comment, check_result, created_at, created_by, decided_at, decided_by)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (uid, data.type_code, data.start_date.isoformat(), data.end_date.isoformat(),
+             int(data.start_half), int(data.end_half), status, (data.comment or "").strip() or None,
+             json.dumps({"problems": res["problems"]}, ensure_ascii=False), now, user.id,
+             decided_at, decided_by))
+        row = _get(c, cur.lastrowid)
+        audit.log(c, actor_id=user.id, target_user_id=uid, entity="abwesenheit",
+                  entity_id=row["id"], action="beantragt" if status == "beantragt" else "eingetragen",
+                  new=_audit_view(row))
+        n_prob = sum(1 for p in res["problems"] if p["level"] == "problem")
+        days = fmt_days(res["days"])
+        if status == "beantragt":
+            notify(c, partner_ids(c, exclude=uid), kind="antrag_neu",
+                   title=f"Neuer Antrag: {target['display_name']} – {t['label']} {_period(row)}",
+                   body=f"{days} Arbeitstag(e). "
+                        + (f"{n_prob} Problempunkt(e)." if n_prob else "Keine Problempunkte."),
+                   link="#/urlaub/antraege")
+        elif data.type_code == "krank" and not for_other:
+            notify(c, partner_ids(c, exclude=uid), kind="krankmeldung",
+                   title=f"Krankmeldung: {target['display_name']} {_period(row)}",
+                   link="#/urlaub/kalender")
+        if for_other:
+            notify(c, [uid], kind="abwesenheit_eingetragen",
+                   title=f"{user.display_name} hat für Sie eingetragen: {t['label']} {_period(row)}",
+                   body=None if status != "beantragt" else "Der Antrag liegt den Partnern vor.",
+                   link="#/urlaub")
+        out = _public(row, _People(c))
+    return out
+
+
+@router.get("/absences")
+def list_absences(user_id: int | None = None, jahr: int | None = Query(None, ge=2000, le=2100),
+                  status: str | None = Query(None, pattern="^(beantragt|genehmigt|abgelehnt|storniert)$"),
+                  user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Abwesenheiten einer Person (Standard: eigene). Partner/Verwaltung: user_id=0 für alle."""
+    where, params = [], []
+    if user_id == 0:
+        if not (user.is_partner or user.is_admin):
+            raise HTTPException(403, "Keine Berechtigung.")
+    else:
+        uid = user_id or user.id
+        if not user.can_view(uid):
+            raise HTTPException(403, "Keine Berechtigung.")
+        where.append("a.user_id = ?")
+        params.append(uid)
+    if jahr:
+        where.append("a.start_date <= ? AND a.end_date >= ?")
+        params += [f"{jahr}-12-31", f"{jahr}-01-01"]
+    if status:
+        where.append("a.status = ?")
+        params.append(status)
+    sql = ABSENCE_SQL + (" WHERE " + " AND ".join(where) if where else "") + \
+        " ORDER BY a.start_date DESC, a.id DESC LIMIT 1000"
+    with db.conn() as c:
+        people = _People(c)
+        return [_public(r, people) for r in c.execute(sql, params).fetchall()]
+
+
+@router.get("/absences/pending")
+def pending(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    """Offene Anträge mit aktuell neu berechneten Problempunkten."""
+    with db.conn() as c:
+        people = _People(c)
+        rows = c.execute(ABSENCE_SQL + " WHERE a.status = 'beantragt' ORDER BY a.start_date").fetchall()
+        out = []
+        for r in rows:
+            res = _recheck(c, r)
+            d = _public(r, people, checks=res)
+            d["errors"] = res["errors"]
+            d["after"] = res.get("after") or {}
+            d["can_decide"] = user.is_partner and r["user_id"] != user.id
+            out.append(d)
+    return out
+
+
+@router.post("/absences/{absence_id}/decision")
+def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(current_user),
+           db: Database = Depends(get_db)):
+    if not user.is_partner:
+        raise HTTPException(403, "Nur Partner entscheiden über Anträge.")
+    note = (data.note or "").strip() or None
+    if not data.approve and not note:
+        raise HTTPException(400, "Bitte bei einer Ablehnung kurz begründen.")
+    now = to_db(now_utc())
+    with db.tx() as c:
+        row = _get(c, absence_id)
+        if row["user_id"] == user.id:
+            raise HTTPException(403, "Über eigene Anträge entscheidet ein anderer Partner.")
+        if row["status"] != "beantragt":
+            raise HTTPException(409, "Über diesen Antrag wurde bereits entschieden "
+                                     f"(Status: {row['status']}).")
+        _check_locked(c, date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"]))
+        res = _recheck(c, row)
+        if data.approve and res["errors"]:
+            raise HTTPException(409, "Der Antrag kann so nicht genehmigt werden: "
+                                + " ".join(res["errors"]))
+        status = "genehmigt" if data.approve else "abgelehnt"
+        c.execute("""UPDATE absences SET status = ?, decided_at = ?, decided_by = ?,
+                         decision_note = ?, check_result = ? WHERE id = ?""",
+                  (status, now, user.id, note,
+                   json.dumps({"problems": res["problems"]}, ensure_ascii=False), absence_id))
+        new = _get(c, absence_id)
+        audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
+                  entity_id=absence_id, action=status, old=_audit_view(row), new=_audit_view(new),
+                  reason=note)
+        notify(c, [row["user_id"]], kind=f"antrag_{status}",
+               title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
+               body=note, link="#/urlaub")
+        out = _public(new, _People(c))
+    return out
+
+
+@router.post("/absences/{absence_id}/cancel")
+def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_user),
+           db: Database = Depends(get_db)):
+    """Zurückziehen bzw. stornieren.
+
+    Annahme: Die Person selbst kann offene Anträge jederzeit zurückziehen, selbst erfasste
+    Krankheit korrigieren und genehmigte Abwesenheiten stornieren, solange sie noch nicht
+    begonnen haben (die Partner werden informiert). Partner und Verwaltung dürfen alles
+    stornieren.
+    """
+    today = local_today().isoformat()
+    with db.tx() as c:
+        row = _get(c, absence_id)
+        own = row["user_id"] == user.id
+        boss = user.is_partner or user.is_admin
+        if row["status"] not in ("beantragt", "genehmigt"):
+            raise HTTPException(409, "Dieser Eintrag ist bereits abgeschlossen.")
+        if not boss:
+            if not own:
+                raise HTTPException(403, "Keine Berechtigung.")
+            if (row["status"] == "genehmigt" and row["needs_approval"]
+                    and row["start_date"] <= today):
+                raise HTTPException(403, "Bereits begonnene genehmigte Abwesenheiten kann nur "
+                                         "ein Partner oder die Verwaltung ändern.")
+        _check_locked(c, date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"]))
+        c.execute("UPDATE absences SET status = 'storniert' WHERE id = ?", (absence_id,))
+        new = _get(c, absence_id)
+        audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
+                  entity_id=absence_id, action="storniert", old=_audit_view(row),
+                  new=_audit_view(new), reason=data.reason.strip())
+        title = f"{row['type_label']} {_period(row)} von {row['user_name']} storniert"
+        if own:
+            if row["status"] == "genehmigt" and row["needs_approval"] or row["status"] == "beantragt":
+                notify(c, partner_ids(c, exclude=user.id), kind="storniert", title=title,
+                       body=data.reason.strip(), link="#/urlaub/kalender")
+        else:
+            notify(c, [row["user_id"]], kind="storniert",
+                   title=f"{user.display_name} hat storniert: {row['type_label']} {_period(row)}",
+                   body=data.reason.strip(), link="#/urlaub")
+    return {"ok": True}
+
+
+# ----------------------------------------------------------- Urlaubskonto
+@router.get("/vacation/account")
+def account(jahr: int = Query(..., ge=2000, le=2100), user_id: int | None = None,
+            user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    uid = user_id or user.id
+    if not user.can_view(uid):
+        raise HTTPException(403, "Keine Berechtigung.")
+    with db.conn() as c:
+        try:
+            p = Person(c, uid)
+        except ValueError:
+            raise HTTPException(404, "Unbekannte Person.")
+        acc = p.summary(jahr)
+        adjustments = c.execute(
+            """SELECT v.*, u.display_name AS created_by_name FROM vacation_adjustments v
+               LEFT JOIN users u ON u.id = v.created_by WHERE v.user_id = ? AND v.year = ?
+               ORDER BY v.id""", (uid, jahr)).fetchall()
+        groups = [g["name"] for g in user_groups(c, uid)]
+        sched = p.calc.schedule_for(date(jahr, 12, 31)) or p.calc.schedule_for(local_today())
+    acc["adjustment_list"] = [dict(r) | {"kind_label": ADJUSTMENT_KINDS[r["kind"]]}
+                              for r in adjustments]
+    acc["user"] = {"id": uid, "display_name": p.user["display_name"]}
+    acc["groups"] = groups
+    acc["has_vacation_days"] = bool(sched and sched["vacation_days_per_year"])
+    return acc
+
+
+@router.post("/vacation/adjustments")
+def add_adjustment(data: AdjustmentIn, user: CurrentUser = Depends(partner_or_admin),
+                   db: Database = Depends(get_db)):
+    if data.kind == "bereits_genommen" and data.days < 0:
+        raise HTTPException(400, "Bitte die bereits genommenen Tage als positive Zahl angeben.")
+    if round(data.days * 2) != data.days * 2:
+        raise HTTPException(400, "Bitte ganze oder halbe Tage angeben.")
+    with db.tx() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (data.user_id,)).fetchone():
+            raise HTTPException(404, "Unbekannte Person.")
+        cur = c.execute(
+            """INSERT INTO vacation_adjustments (user_id, year, kind, days, reason, created_at,
+                   created_by) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (data.user_id, data.year, data.kind, data.days, data.reason.strip(),
+             to_db(now_utc()), user.id))
+        audit.log(c, actor_id=user.id, target_user_id=data.user_id, entity="urlaubskonto",
+                  entity_id=cur.lastrowid, action="angelegt", new=data.model_dump(),
+                  reason=data.reason.strip())
+    return {"id": cur.lastrowid}
+
+
+@router.delete("/vacation/adjustments/{adj_id}")
+def delete_adjustment(adj_id: int, data: CancelIn, user: CurrentUser = Depends(partner_or_admin),
+                      db: Database = Depends(get_db)):
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM vacation_adjustments WHERE id = ?", (adj_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Nicht gefunden.")
+        c.execute("DELETE FROM vacation_adjustments WHERE id = ?", (adj_id,))
+        audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="urlaubskonto",
+                  entity_id=adj_id, action="geloescht", old=dict(old), reason=data.reason.strip())
+    return {"ok": True}
+
+
+# ------------------------------------------------------------- Übersichten
+@router.get("/vacation/overview")
+def overview(jahr: int = Query(..., ge=2000, le=2100), user: CurrentUser = Depends(partner_or_admin),
+             db: Database = Depends(get_db)):
+    """Jahresübersicht aller Personen: Anspruch, genommen, beantragt, Rest, Krankheitstage."""
+    out = []
+    y0, y1 = f"{jahr}-01-01", f"{jahr}-12-31"
+    with db.conn() as c:
+        users = c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall()
+        for u in users:
+            p = Person(c, u["id"])
+            acc = p.summary(jahr)
+            other: dict[str, float] = {}
+            for a in c.execute(
+                    """SELECT a.*, t.label FROM absences a JOIN absence_types t ON t.code = a.type_code
+                       WHERE a.user_id = ? AND a.status = 'genehmigt' AND t.counts_vacation = 0
+                         AND a.start_date <= ? AND a.end_date >= ?""", (u["id"], y1, y0)):
+                n = sum(f for d, f in p.days_of(a).items() if d.year == jahr)
+                other[a["type_code"]] = other.get(a["type_code"], 0) + n
+            n_pending = c.execute("SELECT COUNT(*) FROM absences WHERE user_id = ? AND "
+                                  "status = 'beantragt'", (u["id"],)).fetchone()[0]
+            sched = p.calc.schedule_for(local_today())
+            out.append({
+                "id": u["id"], "display_name": p.user["display_name"], "role": p.user["role"],
+                "tracked": acc["tracked"],
+                "has_vacation_days": bool(sched and sched["vacation_days_per_year"]),
+                "entitlement": acc["entitlement"], "carried_over": acc["carried_over"],
+                "carryover_expires": acc["carryover_expires"],
+                "carryover_expired": acc["carryover_expired"],
+                "carryover_will_expire": acc["carryover_will_expire"],
+                "taken": acc["taken"], "planned": acc["planned"], "pending": acc["pending"],
+                "available": acc["available"],
+                "available_after_pending": acc["available_after_pending"],
+                "open_requests": n_pending,
+                "other_days": other,
+            })
+    return out
+
+
+@router.get("/vacation/calendar")
+def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
+             user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Abwesenheitskalender eines Monats.
+
+    Partner/Verwaltung sehen alle Personen mit Art und offenen Anträgen. Mitarbeitende sehen
+    sich selbst und die Personen ihrer Stellen/Vertretungsgruppen – bei anderen nur
+    „Urlaub“ oder „abwesend“ und nur Genehmigtes (Annahme, Datenschutz).
+    """
+    first, last = month_range(monat)
+    boss = user.is_partner or user.is_admin
+    with db.conn() as c:
+        if boss:
+            users = c.execute("SELECT id, display_name FROM users WHERE active = 1 "
+                              "ORDER BY display_name").fetchall()
+        else:
+            users = c.execute(
+                """SELECT DISTINCT u.id, u.display_name FROM users u
+                   WHERE u.active = 1 AND (u.id = ? OR u.id IN (
+                     SELECT m2.user_id FROM org_group_members m1
+                     JOIN org_group_members m2 ON m2.group_id = m1.group_id WHERE m1.user_id = ?))
+                   ORDER BY u.display_name""", (user.id, user.id)).fetchall()
+        ids = [u["id"] for u in users]
+        rows = []
+        if ids:
+            rows = c.execute(
+                f"""SELECT a.*, t.label FROM absences a JOIN absence_types t ON t.code = a.type_code
+                    WHERE a.user_id IN ({",".join("?" * len(ids))})
+                      AND a.status IN ('beantragt','genehmigt')
+                      AND a.start_date <= ? AND a.end_date >= ?""",
+                (*ids, last.isoformat(), first.isoformat())).fetchall()
+        specials = {r["date"]: r["name"] for r in c.execute(
+            "SELECT * FROM special_days WHERE date BETWEEN ? AND ?",
+            (first.isoformat(), last.isoformat()))}
+        people = _People(c)
+        out_users = []
+        for u in users:
+            p = people(u["id"])
+            mine = u["id"] == user.id
+            cells = {}
+            for a in rows:
+                if a["user_id"] != u["id"]:
+                    continue
+                if not (boss or mine) and a["status"] != "genehmigt":
+                    continue
+                for d in iter_dates(max(first, date.fromisoformat(a["start_date"])),
+                                    min(last, date.fromisoformat(a["end_date"]))):
+                    if not p.workday_fraction(d):
+                        continue
+                    prev = cells.get(d.isoformat())
+                    if prev and prev["t"] == "krank":
+                        continue
+                    cells[d.isoformat()] = {
+                        "t": a["type_code"] if (boss or mine) else
+                        ("urlaub" if a["type_code"] == "urlaub" else "abwesend"),
+                        "l": a["label"] if (boss or mine) else public_label(a["type_code"], a["label"]),
+                        "s": a["status"], "h": absence_fraction(a, d) < 1,
+                    }
+            workdays = [d.isoformat() for d in iter_dates(first, last) if p.workday_fraction(d)]
+            out_users.append({"id": u["id"], "display_name": u["display_name"], "cells": cells,
+                              "workdays": workdays})
+    days = [{"date": d.isoformat(), "weekday": d.weekday(), "holiday": holiday_name(d),
+             "special": specials.get(d.isoformat())} for d in iter_dates(first, last)]
+    return {"month": monat, "days": days, "users": out_users, "full": boss}

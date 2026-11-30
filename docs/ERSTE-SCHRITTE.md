@@ -16,6 +16,7 @@
 4. Bestehende Überstunden aus der bisherigen Liste: Person öffnen › **+ Buchung** ›
    Art „Startsaldo“.
 5. **Verwaltung › Sondertage**: z. B. Heiligabend und Silvester als halbe Tage.
+   **Verwaltung › Einstellungen**: Stichtag für den Verfall von Resturlaub (Standard 31.03.).
 6. Optional ein eigenes Konto mit Verwaltungsrecht für sich anlegen und das `admin`-Konto
    danach deaktivieren.
 
@@ -35,3 +36,25 @@
   Hinweise. Klick auf eine Person öffnet ihre Monatsansicht.
 - **Protokoll**: alle Korrekturen mit altem/neuem Wert, Zeitpunkt und Begründung; Filter nach
   Person und Zeitraum. Korrekturen an fremden Zeiten (durch die Verwaltung) sind mit „fremd“ markiert.
+
+## 4. Urlaub einrichten (Partner oder Verwaltung)
+
+1. **Urlaubstage pro Jahr** stehen im Sollzeit-Modell der Person (Verwaltung › Personen ›
+   Person öffnen). Bei Teilzeit in Arbeitstagen dieser Person (3-Tage-Woche: z. B. 18).
+2. **Resturlaub bei Einführung**: Urlaub › Jahresübersicht › Person anklicken › **+ Abweichung**
+   › „Resturlaub bei Einführung“. Im Einführungsjahr vorher schon genommene Tage mit
+   „Vor Einführung bereits genommen“ eintragen.
+3. **Urlaub › Stellen & Regeln › + Gruppe**: Stellen bzw. Vertretungsgruppen mit Mitgliedern
+   anlegen, optional „höchstens … gleichzeitig abwesend“ oder „mindestens … anwesend“.
+4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle.
+
+## 5. Urlaub im Alltag
+
+- **Mitarbeitende**: Urlaub › **Urlaub beantragen** (bzw. „Krankheit melden“, „Andere
+  Abwesenheit“). Beim Ausfüllen zeigt das Programm sofort Arbeitstage, Resturlaub und mögliche
+  Problempunkte. Die Entscheidung erscheint unter der Glocke oben rechts und in der Liste.
+- **Partner**: Die Glocke zeigt neue Anträge. Urlaub › **Anträge**: jeder Antrag mit
+  Problempunkten, Resturlaub danach und Links zu Kalender und Urlaubskonto; **Genehmigen** oder
+  **Ablehnen** (mit Begründung). **Jahresübersicht**: Anspruch, Übertrag, genommen, geplant,
+  beantragt, Rest und Krankheitstage aller Personen. **Kalender**: wer wann abwesend ist.
+- Urlaub, Krankheit usw. werden in **Meine Zeiten** als erfüllte Sollzeit gezählt.

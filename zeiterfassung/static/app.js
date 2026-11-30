@@ -152,13 +152,25 @@ function renderNav() {
   $("#topbar").hidden = false;
   $("#kanzlei").textContent = state.kanzlei + " · Zeiterfassung";
   document.title = `Zeiterfassung – ${state.kanzlei}`;
-  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/protokoll", "Protokoll"]];
-  if (me.role === "partner" || me.is_admin) items.splice(2, 0, ["#/partner", "Übersicht"]);
+  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"], ["#/protokoll", "Protokoll"]];
+  if (me.role === "partner" || me.is_admin) items.splice(3, 0, ["#/partner", "Übersicht"]);
   if (me.is_admin) items.push(["#/verwaltung", "Verwaltung"]);
   const cur = "#/" + (location.hash.slice(2).split("?")[0].split("/")[0] || "");
   $("#nav").innerHTML = items.map(([h, l]) =>
     `<a href="${h}" class="${cur === h ? "active" : ""}">${l}</a>`).join("");
   $("#whoami").textContent = me.display_name;
+  if (!$("#bell")) {
+    const a = document.createElement("a");
+    a.href = "#/nachrichten";
+    a.id = "bell";
+    a.title = "Benachrichtigungen";
+    a.setAttribute("aria-label", "Benachrichtigungen");
+    a.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+      <path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="count" hidden></span>`;
+    $("#whoami").before(a);
+  }
+  updateBell();
 }
 
 async function boot() {
@@ -175,6 +187,8 @@ async function boot() {
 
 function route() {
   clearInterval(state.timer);
+  const dlg = $("#dialog");
+  if (dlg && dlg.open) dlg.close();
   if (!state.me) return renderLogin();
   if (state.me.must_change_password) return renderForcePassword();
   renderNav();
@@ -182,7 +196,7 @@ function route() {
   const parts = path.split("/").filter(Boolean);
   const views = {
     "": viewClock, zeiten: viewMonth, protokoll: viewAudit, partner: viewPartner,
-    verwaltung: viewAdmin, konto: viewAccount,
+    verwaltung: viewAdmin, konto: viewAccount, urlaub: viewVacation, nachrichten: viewNotifications,
   };
   const view = views[parts[0] || ""] || viewClock;
   view(parts.slice(1)).catch((e) => {
@@ -476,11 +490,13 @@ async function viewMonth() {
 const ACTIONS = {
   nachgetragen: "nachgetragen", geaendert: "geändert", geloescht: "gelöscht", angelegt: "angelegt",
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
-  passwort_zurueckgesetzt: "Passwort zurückgesetzt",
+  passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
+  genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
-  sondertag: "Sondertag", einstellungen: "Einstellungen",
+  sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
+  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -491,15 +507,21 @@ const FIELD_LABELS = {
   date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
   target_factor: "Sollzeit-Anteil", kanzlei_name: "Kanzleiname",
   pausen_automatisch_abziehen: "Pause automatisch abziehen", hinweis: "Hinweis",
+  art: "Art", von: "von", bis: "bis", halb_beginn: "erster Tag halb", halb_ende: "letzter Tag halb", status: "Status",
+  kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
+  min_present: "mindestens anwesend", rule_type: "Regel", group_id: "Gruppe", text: "Text",
+  urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
+function isoDateLike(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v); }
 function fmtVal(v, k) {
   if (MINUTE_FIELDS.has(k) && typeof v === "number") return fmtMin(v);
   if (k === "role") return v === "partner" ? "Partner" : "Mitarbeitende";
   if (v === null || v === undefined || v === "") return "–";
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return fmtDateTime(v);
   if (typeof v === "boolean") return v ? "ja" : "nein";
+  if (isoDateLike(v)) return fmtDate(v);
   return String(v);
 }
 function diffHtml(o, n) {
@@ -527,7 +549,7 @@ async function viewAudit() {
   app.innerHTML = `
     <h1>Änderungsprotokoll</h1>
     <p class="muted">${isBoss
-      ? "Alle nachträglichen Änderungen an Arbeitszeiten und Einstellungen – mit altem und neuem Wert, Zeitpunkt und Begründung. Einträge können nicht gelöscht werden."
+      ? "Alle nachträglichen Änderungen an Arbeitszeiten, Abwesenheiten und Einstellungen – mit altem und neuem Wert, Zeitpunkt und Begründung. Einträge können nicht gelöscht werden."
       : "Ihre eigenen nachträglichen Änderungen. Dieses Protokoll ist für die Partner einsehbar."}</p>
     <form class="card row" id="filter">
       ${isBoss ? `<label style="margin:0">Person<select name="user"><option value="">alle</option>${users.map((u) =>
@@ -674,7 +696,7 @@ async function viewAdmin(parts) {
       <label class="check"><input type="checkbox" name="is_admin"> darf Personen und Einstellungen verwalten</label>
       <h2>Sollzeit</h2>
       ${weekInputs({ mon: 480, tue: 480, wed: 480, thu: 480, fri: 480 })}
-      <label>Urlaubstage pro Jahr (für Etappe 2)<input name="vacation" inputmode="decimal" value="30"></label>`,
+      <label>Urlaubstage pro Jahr (bei Teilzeit in Arbeitstagen der Person, z. B. 3-Tage-Woche: 18)<input name="vacation" inputmode="decimal" value="30"></label>`,
     submitLabel: "Anlegen",
     onSubmit: async (f) => {
       const week = readWeek(f);
@@ -723,7 +745,8 @@ async function viewAdminPerson(id) {
         <div class="error" hidden></div>
         <div class="row"><button class="primary">Speichern</button><span class="spacer"></span>
           <button type="button" id="reset">Passwort zurücksetzen …</button>
-          <a class="btn" href="#/zeiten?user=${u.id}">Zeiten ansehen</a></div>
+          <a class="btn" href="#/zeiten?user=${u.id}">Zeiten ansehen</a>
+          <a class="btn" href="#/urlaub/person/${u.id}">Urlaubskonto</a></div>
       </form>
     </div>
     <div class="card">
@@ -851,6 +874,10 @@ async function viewAdminSettings() {
         Fehlende gesetzliche Pause automatisch von der Arbeitszeit abziehen</label>
       <p class="muted small">Aus: Es wird nur ein Hinweis angezeigt (Standard). Ein: Die fehlende Pause wird abgezogen,
         höchstens bis zur jeweiligen Schwelle von 6 bzw. 9 Stunden (§ 4 ArbZG).</p>
+      <label>Resturlaub aus dem Vorjahr verfällt am (TT.MM., leer = verfällt nicht)
+        <input name="verfall" value="${esc(s.urlaub_verfall_stichtag ? s.urlaub_verfall_stichtag.split("-").reverse().join(".") + "." : "")}" placeholder="31.03." style="max-width:10rem"></label>
+      <p class="muted small">Nach der Rechtsprechung (BAG) verfällt Urlaub nur, wenn die Kanzlei rechtzeitig auf den drohenden Verfall
+        hingewiesen hat. Bitte im Zweifel leer lassen oder rechtlich prüfen.</p>
       <div class="error" hidden></div>
       <button class="primary">Speichern</button>
     </form>`;
@@ -858,12 +885,485 @@ async function viewAdminSettings() {
     e.preventDefault();
     const f = e.target;
     try {
-      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), pausen_automatisch_abziehen: f.auto.checked });
+      let verfall = f.verfall.value.trim().replace(/\.$/, "");
+      if (verfall) {
+        const m = verfall.match(/^(\d{1,2})\.(\d{1,2})$/);
+        if (!m) throw new Error("Bitte den Stichtag als TT.MM. angeben, z. B. 31.03.");
+        verfall = `${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      }
+      await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), pausen_automatisch_abziehen: f.auto.checked,
+        urlaub_verfall_stichtag: verfall });
       state.kanzlei = f.kanzlei_name.value.trim();
       renderNav();
       toast("Gespeichert.");
     } catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
   };
+}
+
+/* ------------------------------------------------------- Urlaub & Abwesenheit */
+const isBoss = () => state.me.role === "partner" || state.me.is_admin;
+function fmtDays(x) {
+  if (x === null || x === undefined) return "–";
+  const v = Math.round(x * 10) / 10;
+  return String(v).replace(".", ",");
+}
+const STATUS_BADGE = { beantragt: "warn", genehmigt: "ok", abgelehnt: "bad", storniert: "" };
+function statusBadge(s) { return `<span class="badge ${STATUS_BADGE[s] || ""}">${esc(s)}</span>`; }
+function period(a) {
+  const half = a.start_date === a.end_date && (a.start_half || a.end_half) ? " (½ Tag)" : "";
+  if (a.start_date === a.end_date) return fmtDate(a.start_date) + half;
+  return `${fmtDate(a.start_date)}${a.start_half ? " (ab Mittag)" : ""} – ${fmtDate(a.end_date)}${a.end_half ? " (bis Mittag)" : ""}`;
+}
+function problemsHtml(list, { showInfo = true } = {}) {
+  const items = (list || []).filter((p) => showInfo || p.level === "problem");
+  if (!items.length) return "";
+  return items.map((p) => p.level === "problem"
+    ? `<div class="hint">⚠ ${esc(p.text)}</div>`
+    : `<div class="info small">ℹ ${esc(p.text)}</div>`).join("");
+}
+function vacationTabs(active) {
+  const t = [["#/urlaub", "Mein Urlaub", "mein"], ["#/urlaub/kalender", "Kalender", "kalender"]];
+  if (isBoss()) {
+    t.push(["#/urlaub/antraege", `Anträge${state.pendingCount ? ` (${state.pendingCount})` : ""}`, "antraege"],
+      ["#/urlaub/uebersicht", "Jahresübersicht", "uebersicht"],
+      ["#/urlaub/gruppen", "Stellen & Regeln", "gruppen"]);
+  }
+  return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+}
+async function refreshPendingCount() {
+  if (!isBoss()) return;
+  try { state.pendingCount = (await api("GET", "/api/absences/pending")).length; } catch { /* egal */ }
+}
+
+async function viewVacation(parts) {
+  if (parts[0] === "kalender") return viewVacCalendar();
+  if (parts[0] === "antraege") return viewVacPending();
+  if (parts[0] === "uebersicht") return viewVacOverview();
+  if (parts[0] === "gruppen") return viewVacGroups();
+  if (parts[0] === "person") return viewVacPerson(+parts[1]);
+  return viewVacPerson(state.me.id);
+}
+
+/* Urlaubskonto + Abwesenheiten einer Person (eigene oder – für Partner – fremde) */
+async function viewVacPerson(uid) {
+  const q = query();
+  const year = +(q.jahr || todayIso().slice(0, 4));
+  const own = uid === state.me.id;
+  const [acc, list] = await Promise.all([
+    api("GET", `/api/vacation/account?jahr=${year}${own ? "" : `&user_id=${uid}`}`),
+    api("GET", `/api/absences?jahr=${year}${own ? "" : `&user_id=${uid}`}`),
+    refreshPendingCount(),
+  ]);
+  const base = own ? "#/urlaub" : `#/urlaub/person/${uid}`;
+  const yl = (y) => `${base}?jahr=${y}`;
+  const today = todayIso();
+  const canCancel = (a) => {
+    if (!["beantragt", "genehmigt"].includes(a.status)) return false;
+    if (isBoss()) return true;
+    if (!own) return false;
+    return a.status === "beantragt" || a.type_code === "krank" || a.type_code === "kind_krank" || a.start_date > today;
+  };
+  const expiry = acc.carryover_expires;
+  app.innerHTML = `
+    <h1>${own ? "Urlaub & Abwesenheit" : `Urlaub: ${esc(acc.user.display_name)}`}</h1>
+    ${own ? vacationTabs("mein") : `<p><a href="#/urlaub/uebersicht">← Jahresübersicht</a></p>`}
+    <div class="row" style="margin:.4rem 0 .8rem">
+      <a class="btn" href="${yl(year - 1)}" aria-label="Vorjahr">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
+      <a class="btn" href="${yl(year + 1)}" aria-label="Folgejahr">›</a>
+      <span class="spacer"></span>
+      ${own ? `<button class="primary" data-new="urlaub">Urlaub beantragen</button>
+               <button data-new="krank">Krankheit melden</button>
+               <button data-new="">Andere Abwesenheit</button>`
+            : isBoss() ? `<button class="primary" data-new="">Abwesenheit eintragen</button>` : ""}
+    </div>
+    ${!acc.tracked ? `<div class="info">Für ${year} wird noch kein Urlaubskonto geführt (Erfassung beginnt ${esc(String(year + 1))} oder später).</div>` : ""}
+    ${acc.tracked && !acc.has_vacation_days ? `<div class="hint">Im Sollzeit-Modell sind keine Urlaubstage pro Jahr hinterlegt – bitte an die Verwaltung wenden.</div>` : ""}
+    <div class="grid">
+      <div class="card stat"><div class="label">Anspruch ${year}</div><div class="value">${fmtDays(acc.entitlement)}</div>
+        ${acc.entitlement !== acc.entitlement_base ? `<div class="muted small">davon laut Sollzeit ${fmtDays(acc.entitlement_base)}</div>` : ""}</div>
+      <div class="card stat"><div class="label">Übertrag aus ${year - 1}</div><div class="value">${fmtDays(acc.carried_over)}</div>
+        ${expiry ? `<div class="muted small">${acc.carryover_expired ? `${fmtDays(acc.carryover_expired)} Tage am ${fmtDate(expiry)} verfallen`
+          : acc.carryover_will_expire ? `<span class="neg">${fmtDays(acc.carryover_will_expire)} Tage verfallen am ${fmtDate(expiry)}</span>, wenn nicht genommen`
+          : `bis ${fmtDate(expiry)} zu nehmen`}</div>` : ""}</div>
+      <div class="card stat"><div class="label">Genommen / geplant</div><div class="value">${fmtDays(acc.taken)} <span class="muted">/ ${fmtDays(acc.planned)}</span></div>
+        <div class="muted small">geplant = genehmigt, noch nicht angetreten</div></div>
+      <div class="card stat"><div class="label">Resturlaub</div><div class="value ${acc.available < 0 ? "neg" : ""}">${fmtDays(acc.available)}</div>
+        <div class="muted small">${acc.pending ? `beantragt: ${fmtDays(acc.pending)} · danach ${fmtDays(acc.available_after_pending)}` : "keine offenen Anträge"}</div></div>
+    </div>
+    ${acc.groups.length ? `<p class="muted small">Stellen/Vertretungsgruppen: ${acc.groups.map(esc).join(", ")}</p>` : ""}
+    <div class="card table-wrap">
+      <h2 style="margin-top:0">Abwesenheiten ${year}</h2>
+      ${list.length ? `<table><thead><tr><th>Zeitraum</th><th>Art</th><th class="num">Tage</th><th>Status</th><th>Hinweise / Entscheidung</th><th></th></tr></thead>
+        <tbody>${list.map((a) => `<tr class="${["abgelehnt", "storniert"].includes(a.status) ? "off" : ""}">
+          <td style="white-space:nowrap">${esc(period(a))}</td>
+          <td>${esc(a.type_label)}${a.comment ? `<div class="muted small">${esc(a.comment)}</div>` : ""}</td>
+          <td class="num">${fmtDays(a.days)}</td>
+          <td>${statusBadge(a.status)}${a.created_by !== a.user_id && a.created_by_name ? `<div class="muted small">eingetragen von ${esc(a.created_by_name)}</div>` : ""}</td>
+          <td>${a.status === "beantragt" ? problemsHtml(a.problems) : ""}
+            ${a.decided_by_name ? `<div class="small">${esc(a.status === "abgelehnt" ? "Abgelehnt" : "Entschieden")} von ${esc(a.decided_by_name)} am ${esc(fmtDateTime(a.decided_at))}${a.decision_note ? `: „${esc(a.decision_note)}“` : ""}</div>` : ""}</td>
+          <td>${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
+        </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
+    </div>
+    ${isBoss() ? `<div class="card">
+      <div class="row"><h2 style="margin:0">Abweichungen am Urlaubskonto ${year}</h2><span class="spacer"></span><button id="addadj">+ Abweichung</button></div>
+      <p class="muted small">Anspruch und Übertrag werden aus den Sollzeit-Modellen berechnet. Hier nur Abweichungen eintragen:
+        Resturlaub bei Einführung des Programms, vor Einführung bereits genommene Tage, Zusatzurlaub (z. B. Schwerbehinderung) oder Korrekturen.</p>
+      ${acc.adjustment_list.length ? `<table><thead><tr><th>Art</th><th class="num">Tage</th><th>Begründung</th><th>von</th><th></th></tr></thead><tbody>
+        ${acc.adjustment_list.map((x) => `<tr><td>${esc(x.kind_label)}</td><td class="num">${fmtDays(x.days)}</td><td>${esc(x.reason)}</td>
+          <td class="muted small">${esc(x.created_by_name || "")}</td><td><button class="link danger" data-deladj="${x.id}">entfernen</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Keine.</p>`}
+    </div>` : ""}`;
+  const reload = () => viewVacPerson(uid);
+  $$("[data-new]").forEach((b) => b.onclick = () => absenceDialog({ userId: uid, type: b.dataset.new, onDone: reload }));
+  $$("[data-cancel]").forEach((b) => b.onclick = () => {
+    const a = list.find((x) => x.id === +b.dataset.cancel);
+    openDialog({
+      title: a.status === "beantragt" && own ? "Antrag zurückziehen" : "Abwesenheit stornieren",
+      body: `<p>${esc(a.type_label)}, ${esc(period(a))}</p>
+        <label>Begründung (wird protokolliert)<input name="reason" required minlength="3"></label>`,
+      submitLabel: a.status === "beantragt" && own ? "Zurückziehen" : "Stornieren", danger: true,
+      onSubmit: async (f) => {
+        if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen.");
+        await api("POST", `/api/absences/${a.id}/cancel`, { reason: f.reason.value.trim() });
+        toast("Storniert.");
+        reload();
+      },
+    });
+  });
+  const addadj = $("#addadj");
+  if (addadj) addadj.onclick = () => openDialog({
+    title: `Abweichung am Urlaubskonto ${year}`,
+    body: `<div class="form-grid">
+        <label>Art<select name="kind">
+          <option value="startbestand">Resturlaub bei Einführung (wie Übertrag)</option>
+          <option value="bereits_genommen">Vor Einführung bereits genommen</option>
+          <option value="zusatz">Zusatzurlaub</option>
+          <option value="korrektur">Korrektur (minus = Abzug)</option></select></label>
+        <label>Tage<input name="days" inputmode="decimal" required placeholder="z. B. 5 oder 2,5"></label></div>
+      <label>Begründung<input name="reason" required minlength="3"></label>`,
+    onSubmit: async (f) => {
+      const days = parseFloat(f.days.value.replace(",", "."));
+      if (Number.isNaN(days)) throw new Error("Bitte eine Zahl angeben.");
+      await api("POST", "/api/vacation/adjustments", { user_id: uid, year, kind: f.kind.value, days, reason: f.reason.value.trim() });
+      reload();
+    },
+  });
+  $$("[data-deladj]").forEach((b) => b.onclick = () => openDialog({
+    title: "Abweichung entfernen?",
+    body: `<label>Begründung (wird protokolliert)<input name="reason" required minlength="3"></label>`,
+    submitLabel: "Entfernen", danger: true,
+    onSubmit: async (f) => {
+      await api("DELETE", `/api/vacation/adjustments/${b.dataset.deladj}`, { reason: f.reason.value.trim() });
+      reload();
+    },
+  }));
+}
+
+/* Dialog: Urlaub beantragen / Krankheit melden / andere Abwesenheit – mit Live-Prüfung */
+async function absenceDialog({ userId, type, onDone }) {
+  if (!state.absenceTypes) state.absenceTypes = await api("GET", "/api/absence-types");
+  const types = state.absenceTypes;
+  const forOther = userId !== state.me.id;
+  const t0 = types.find((t) => t.code === type);
+  const title = forOther ? "Abwesenheit eintragen" : type === "urlaub" ? "Urlaub beantragen"
+    : type === "krank" ? "Krankheit melden" : "Abwesenheit";
+  const dlg = openDialog({
+    title,
+    body: `
+      ${forOther ? `<div class="info">Sie tragen für eine andere Person ein. ${state.me.role === "partner"
+        ? "Als Partner gilt der Eintrag sofort als genehmigt." : "Genehmigungspflichtige Arten gehen den Partnern zur Entscheidung zu."}</div>` : ""}
+      <label>Art<select name="type">${types.map((t) => `<option value="${esc(t.code)}" ${t.code === (t0 ? t0.code : (type || "urlaub")) ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>
+      <div class="form-grid">
+        <label>von<input type="date" name="start" value="${todayIso()}" required></label>
+        <label>bis<input type="date" name="end" value="${todayIso()}" required></label>
+      </div>
+      <div class="row small">
+        <label class="check" style="margin:0"><input type="checkbox" name="sh"> erster Tag nur halb</label>
+        <label class="check" style="margin:0"><input type="checkbox" name="eh"> letzter Tag nur halb</label>
+      </div>
+      <label style="margin-top:.7rem">Bemerkung (optional)<input name="comment" maxlength="1000"></label>
+      <div id="preview" class="muted small">Zeitraum wählen …</div>`,
+    submitLabel: "Absenden",
+    onSubmit: async (f) => {
+      const body = readAbs(f);
+      const r = await api("POST", "/api/absences", body);
+      toast(r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt." : "Eingetragen.");
+      state.pendingCount = undefined;
+      onDone();
+    },
+  });
+  const f = $("form", dlg);
+  const readAbs = (form) => ({
+    type_code: form.type.value, start_date: form.start.value, end_date: form.end.value,
+    start_half: form.sh.checked, end_half: form.eh.checked,
+    comment: form.comment.value.trim() || null, ...(forOther ? { user_id: userId } : {}),
+  });
+  const preview = $("#preview", dlg);
+  let seq = 0;
+  const check = async () => {
+    if (!f.start.value || !f.end.value) return;
+    if (f.end.value < f.start.value) f.end.value = f.start.value;
+    const my = ++seq;
+    try {
+      const r = await api("POST", "/api/absences/check", readAbs(f));
+      if (my !== seq) return;
+      const t = types.find((x) => x.code === f.type.value);
+      let html = `<p><b>${fmtDays(r.days)} Arbeitstag${r.days === 1 ? "" : "e"}</b>${t && !t.needs_approval ? " · wird ohne Genehmigung erfasst" : t ? " · braucht Genehmigung durch einen Partner" : ""}</p>`;
+      if (r.errors.length) html += r.errors.map((e) => `<div class="error">${esc(e)}</div>`).join("");
+      else {
+        if (t && t.counts_vacation) {
+          html += Object.entries(r.after || {}).map(([y, a]) =>
+            `<div class="small">Resturlaub ${esc(y)} nach diesem Antrag: <b class="${a.available < 0 ? "neg" : ""}">${fmtDays(a.available)}</b> Tage${a.will_expire
+              ? ` (davon ${fmtDays(a.will_expire)} aus dem Vorjahr, verfallen am ${esc(fmtDate(a.expires))})` : ""}</div>`).join("");
+        }
+        html += r.problems.length ? `<div style="margin-top:.4rem"><b>Automatische Prüfung:</b></div>${problemsHtml(r.problems)}`
+          : `<div class="small pos" style="margin-top:.4rem">✓ Keine Problempunkte gefunden.</div>`;
+      }
+      preview.className = "";
+      preview.innerHTML = html;
+    } catch (e) { if (my === seq) { preview.className = "error"; preview.textContent = e.message; } }
+  };
+  ["type", "start", "end", "sh", "eh"].forEach((n) => f[n].addEventListener("change", check));
+  check();
+}
+
+/* Partner: offene Anträge entscheiden */
+async function viewVacPending() {
+  const list = await api("GET", "/api/absences/pending");
+  state.pendingCount = list.length;
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("antraege")}
+    ${list.length ? list.map((a) => {
+      const accs = Object.entries(a.after || {});
+      const nProb = a.problems.filter((p) => p.level === "problem").length;
+      return `<div class="card">
+        <div class="row"><h2 style="margin:0">${esc(a.user_name)}: ${esc(a.type_label)}</h2>
+          <span class="badge ${nProb ? "warn" : "ok"}">${nProb ? `${nProb} Problempunkt${nProb > 1 ? "e" : ""}` : "keine Problempunkte"}</span>
+          <span class="spacer"></span><span class="muted small">beantragt ${esc(fmtDateTime(a.created_at))}</span></div>
+        <p style="margin:.5rem 0"><b>${esc(period(a))}</b> · ${fmtDays(a.days)} Arbeitstag${a.days === 1 ? "" : "e"}
+          ${accs.map(([y, x]) => ` · Resturlaub ${esc(y)} nach Genehmigung: <b class="${x.available < 0 ? "neg" : ""}">${fmtDays(x.available)}</b>${x.will_expire
+            ? ` <span class="muted small">(davon ${fmtDays(x.will_expire)} aus dem Vorjahr, verfallen am ${esc(fmtDate(x.expires))})</span>` : ""}`).join("")}</p>
+        ${a.comment ? `<p class="muted">„${esc(a.comment)}“</p>` : ""}
+        ${a.errors.length ? a.errors.map((e) => `<div class="error">${esc(e)}</div>`).join("") : ""}
+        ${problemsHtml(a.problems)}
+        <div class="row" style="margin-top:.6rem">
+          ${a.can_decide ? `<button class="go" data-approve="${a.id}">Genehmigen</button><button class="stop" data-reject="${a.id}">Ablehnen</button>`
+            : `<span class="muted small">${a.user_id === state.me.id ? "Eigener Antrag – entscheidet ein anderer Partner." : "Entscheidung nur durch Partner."}</span>`}
+          <span class="spacer"></span><a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
+          <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
+        </div></div>`;
+    }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}`;
+  const decide = (id, approve) => {
+    const a = list.find((x) => x.id === id);
+    openDialog({
+      title: approve ? "Antrag genehmigen" : "Antrag ablehnen",
+      body: `<p>${esc(a.user_name)}: ${esc(a.type_label)}, ${esc(period(a))}</p>
+        ${approve && a.problems.some((p) => p.level === "problem") ? `<div class="hint">Es bestehen Problempunkte – bitte bewusst entscheiden.</div>` : ""}
+        <label>Kommentar an ${esc(a.user_name)} ${approve ? "(optional)" : "(Pflicht bei Ablehnung)"}<textarea name="note" rows="3" maxlength="1000"></textarea></label>`,
+      submitLabel: approve ? "Genehmigen" : "Ablehnen", danger: !approve,
+      onSubmit: async (f) => {
+        if (!approve && f.note.value.trim().length < 3) throw new Error("Bitte die Ablehnung kurz begründen.");
+        await api("POST", `/api/absences/${id}/decision`, { approve, note: f.note.value.trim() || null });
+        toast(approve ? "Genehmigt – die Person wird benachrichtigt." : "Abgelehnt – die Person wird benachrichtigt.");
+        viewVacPending();
+      },
+    });
+  };
+  $$("[data-approve]").forEach((b) => b.onclick = () => decide(+b.dataset.approve, true));
+  $$("[data-reject]").forEach((b) => b.onclick = () => decide(+b.dataset.reject, false));
+}
+
+/* Partner: Jahresübersicht aller Personen */
+async function viewVacOverview() {
+  const year = +(query().jahr || todayIso().slice(0, 4));
+  const [list] = await Promise.all([api("GET", `/api/vacation/overview?jahr=${year}`), refreshPendingCount()]);
+  const sum = (k) => list.reduce((a, u) => a + (u[k] || 0), 0);
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("uebersicht")}
+    <div class="row" style="margin-bottom:.8rem">
+      <a class="btn" href="#/urlaub/uebersicht?jahr=${year - 1}">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
+      <a class="btn" href="#/urlaub/uebersicht?jahr=${year + 1}">›</a><span class="spacer"></span><button id="print">Drucken</button></div>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Name</th><th class="num">Anspruch</th><th class="num">Übertrag</th><th class="num">genommen</th>
+        <th class="num">geplant</th><th class="num">beantragt</th><th class="num">Rest</th><th class="num hide-sm">Rest nach Anträgen</th>
+        <th class="num hide-sm">Krank</th><th class="hide-sm">Sonstiges</th></tr></thead>
+      <tbody>${list.map((u) => `<tr class="clickable" data-user="${u.id}">
+        <td><b>${esc(u.display_name)}</b>${u.role === "partner" ? ` <span class="badge">Partner</span>` : ""}
+          ${!u.has_vacation_days ? ` <span class="badge warn" title="Im Sollzeit-Modell fehlen die Urlaubstage">kein Anspruch hinterlegt</span>` : ""}
+          ${u.open_requests ? ` <span class="badge warn">${u.open_requests} offen</span>` : ""}</td>
+        <td class="num">${fmtDays(u.entitlement)}</td>
+        <td class="num">${fmtDays(u.carried_over)}${u.carryover_will_expire ? `<div class="small neg" title="verfällt am ${esc(fmtDate(u.carryover_expires))}">${fmtDays(u.carryover_will_expire)} verf. ${esc(fmtDate(u.carryover_expires).slice(0, 6))}</div>` : ""}</td>
+        <td class="num">${fmtDays(u.taken)}</td>
+        <td class="num">${fmtDays(u.planned)}</td>
+        <td class="num">${u.pending ? fmtDays(u.pending) : "–"}</td>
+        <td class="num"><b class="${u.available < 0 ? "neg" : ""}">${fmtDays(u.available)}</b></td>
+        <td class="num hide-sm ${u.available_after_pending < 0 ? "neg" : ""}">${fmtDays(u.available_after_pending)}</td>
+        <td class="num hide-sm">${u.other_days.krank ? fmtDays(u.other_days.krank) : "–"}</td>
+        <td class="hide-sm small">${Object.entries(u.other_days).filter(([k]) => k !== "krank").map(([k, v]) =>
+          `${esc((state.absenceTypes || []).find((t) => t.code === k)?.label || k)}: ${fmtDays(v)}`).join("<br>")}</td>
+      </tr>`).join("")}</tbody>
+      <tfoot><tr><th>Summe</th><th class="num">${fmtDays(sum("entitlement"))}</th><th class="num">${fmtDays(sum("carried_over"))}</th>
+        <th class="num">${fmtDays(sum("taken"))}</th><th class="num">${fmtDays(sum("planned"))}</th><th class="num">${fmtDays(sum("pending"))}</th>
+        <th class="num">${fmtDays(sum("available"))}</th><th class="hide-sm"></th><th class="hide-sm"></th><th class="hide-sm"></th></tr></tfoot>
+    </table>
+    <p class="muted small">Alle Angaben in Arbeitstagen der jeweiligen Person. „Genommen“ = genehmigt bis heute, „geplant“ = genehmigt ab morgen.
+      Krankheitstage im Urlaub werden nicht als Urlaub gezählt. Klick auf eine Zeile öffnet das Urlaubskonto.</p></div>`;
+  if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
+  $("#print").onclick = () => window.print();
+  $$("[data-user]").forEach((tr) => tr.onclick = () => { location.hash = `#/urlaub/person/${tr.dataset.user}?jahr=${year}`; });
+}
+
+/* Abwesenheitskalender (Monat) */
+const CAL_CLASS = { urlaub: "c-urlaub", krank: "c-krank", kind_krank: "c-krank", sonderurlaub: "c-sonder",
+  fortbildung: "c-fortb", ueberstundenabbau: "c-gleit", abwesend: "c-abw" };
+const CAL_SHORT = { urlaub: "U", krank: "K", kind_krank: "KK", sonderurlaub: "S", fortbildung: "F", ueberstundenabbau: "G", abwesend: "A" };
+async function viewVacCalendar() {
+  const month = query().monat || todayIso().slice(0, 7);
+  const [cal] = await Promise.all([api("GET", `/api/vacation/calendar?monat=${month}`), refreshPendingCount()]);
+  const today = todayIso();
+  const link = (m) => `#/urlaub/kalender?monat=${m}`;
+  const legend = (cal.full ? ["urlaub", "krank", "sonderurlaub", "fortbildung", "ueberstundenabbau"] : ["urlaub", "abwesend"])
+    .map((k) => `<span class="cal-cell ${CAL_CLASS[k]}">${CAL_SHORT[k]}</span> ${k === "abwesend" ? "abwesend" : esc((state.absenceTypes || []).find((t) => t.code === k)?.label || k)}`).join(" &nbsp; ");
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("kalender")}
+    <div class="row" style="margin-bottom:.8rem">
+      <a class="btn" href="${link(shiftMonth(month, -1))}">‹</a><b style="min-width:9rem;text-align:center">${monthLabel(month)}</b>
+      <a class="btn" href="${link(shiftMonth(month, 1))}">›</a><a class="btn" href="${link(today.slice(0, 7))}">Heute</a>
+      <span class="spacer"></span><button id="print">Drucken</button></div>
+    <div class="card table-wrap"><table class="cal">
+      <thead><tr><th>Name</th>${cal.days.map((d) => `<th class="${d.weekday >= 5 || d.holiday ? "we" : ""} ${d.date === today ? "today" : ""}"
+        title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}</th>`).join("")}</tr></thead>
+      <tbody>${cal.users.map((u) => `<tr><td class="name">${esc(u.display_name)}</td>${cal.days.map((d) => {
+        const c = u.cells[d.date];
+        const work = u.workdays.includes(d.date);
+        if (!c) return `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
+        return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
+          title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.h ? " – halber Tag" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
+      }).join("")}</tr>`).join("")}</tbody></table>
+    <p class="small">${legend} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
+    <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
+      : "Sie sehen sich selbst und die Personen Ihrer Stellen/Vertretungsgruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
+  if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
+  $("#print").onclick = () => window.print();
+}
+
+/* Partner/Verwaltung: Stellen/Vertretungsgruppen und Prüfregeln */
+const GROUP_KINDS = { stelle: "Stelle", vertretung: "Vertretungsgruppe", team: "Team" };
+async function viewVacGroups() {
+  const [groups, rules, types, people] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
+    api("GET", "/api/check-rules/types"), api("GET", "/api/people"), refreshPendingCount()]);
+  const active = people.filter((p) => p.active);
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("gruppen")}
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Stellen und Vertretungsgruppen</h2><span class="spacer"></span><button class="primary" id="addgroup">+ Gruppe</button></div>
+      <p class="muted small">Bei jedem Antrag wird geprüft, ob gleichzeitig andere Personen derselben Gruppe abwesend sind.
+        Ohne Grenze gilt jede Überschneidung als Problempunkt. Mit „höchstens … gleichzeitig abwesend“ (einschließlich der antragstellenden Person)
+        oder „mindestens … anwesend“ erst, wenn die Grenze überschritten wird. Eine Person kann mehreren Gruppen angehören.</p>
+      ${groups.length ? `<table><thead><tr><th>Name</th><th>Art</th><th>Mitglieder</th><th>Grenze</th><th></th></tr></thead><tbody>
+        ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b>${g.note ? `<div class="muted small">${esc(g.note)}</div>` : ""}</td><td>${esc(GROUP_KINDS[g.kind])}</td>
+          <td>${g.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
+          <td class="small">${g.max_absent !== null ? `höchstens ${g.max_absent} gleichzeitig abwesend<br>` : ""}${g.min_present !== null ? `mindestens ${g.min_present} anwesend` : ""}
+            ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}</td>
+          <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
+    </div>
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Weitere Prüfregeln</h2><span class="spacer"></span><button id="addrule">+ Regel</button></div>
+      <p class="muted small">Zusätzliche Problempunkte, kanzleiweit, für eine Gruppe oder für eine einzelne Person – z. B. Sperrzeiten.
+        Regeln verhindern keinen Antrag; sie werden den Partnern bei der Entscheidung angezeigt.</p>
+      ${rules.length ? `<table><thead><tr><th>Regel</th><th>gilt für</th><th>Einstellungen</th><th></th></tr></thead><tbody>
+        ${rules.map((r) => `<tr><td>${esc(r.type_label)}</td><td>${r.user_name ? esc(r.user_name) : r.group_name ? `Gruppe ${esc(r.group_name)}` : "alle"}</td>
+          <td class="small">${Object.entries(r.params).map(([k, v]) => `${esc(k)}: ${esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v)}`).join("<br>")}</td>
+          <td><button class="link danger" data-delrule="${r.id}">entfernen</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Keine weiteren Regeln eingetragen.</p>`}
+    </div>`;
+  const groupDialog = (g) => openDialog({
+    title: g ? "Gruppe bearbeiten" : "Gruppe anlegen",
+    body: `<div class="form-grid">
+        <label>Name<input name="name" required value="${esc(g?.name || "")}" placeholder="z. B. Sekretariat RA Müller"></label>
+        <label>Art<select name="kind">${Object.entries(GROUP_KINDS).map(([k, l]) => `<option value="${k}" ${(g?.kind || "vertretung") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>höchstens gleichzeitig abwesend<input name="max_absent" type="number" min="0" value="${g?.max_absent ?? ""}" placeholder="leer = keine Grenze"></label>
+        <label>mindestens anwesend<input name="min_present" type="number" min="0" value="${g?.min_present ?? ""}" placeholder="leer = keine Grenze"></label></div>
+      <label>Notiz<input name="note" value="${esc(g?.note || "")}"></label>
+      <div class="label-like">Mitglieder</div>
+      <div class="checklist">${active.map((p) => `<label class="check"><input type="checkbox" name="m" value="${p.id}"
+        ${g && g.members.some((m) => m.id === p.id) ? "checked" : ""}> ${esc(p.display_name)}</label>`).join("")}</div>
+      ${g ? `<p><button type="button" class="link danger" data-delgroup>Gruppe löschen …</button></p>` : ""}`,
+    onSubmit: async (f) => {
+      const num = (v) => (v === "" ? null : parseInt(v, 10));
+      const body = { name: f.name.value.trim(), kind: f.kind.value, max_absent: num(f.max_absent.value),
+        min_present: num(f.min_present.value), note: f.note.value.trim() || null,
+        member_ids: $$("input[name=m]:checked", f).map((x) => +x.value) };
+      if (g) await api("PUT", `/api/org-groups/${g.id}`, body);
+      else await api("POST", "/api/org-groups", body);
+      viewVacGroups();
+    },
+  });
+  $("#addgroup").onclick = () => groupDialog(null);
+  $$("[data-editgroup]").forEach((b) => b.onclick = () => {
+    const g = groups.find((x) => x.id === +b.dataset.editgroup);
+    groupDialog(g);
+    const del = $("#dialog [data-delgroup]");
+    if (del) del.onclick = () => {
+      $("#dialog").close();
+      openDialog({ title: `Gruppe „${g.name}“ löschen?`, body: "<p>Regeln, die nur für diese Gruppe gelten, werden ebenfalls entfernt.</p>",
+        submitLabel: "Löschen", danger: true,
+        onSubmit: async () => { await api("DELETE", `/api/org-groups/${g.id}`); viewVacGroups(); } });
+    };
+  });
+  $("#addrule").onclick = () => {
+    const t = types[0];
+    openDialog({
+      title: "Prüfregel anlegen",
+      body: `<label>Regel<select name="rule_type">${types.map((x) => `<option value="${esc(x.code)}">${esc(x.label)}</option>`).join("")}</select></label>
+        <label>gilt für<select name="scope"><option value="">alle</option>
+          <optgroup label="Gruppe">${groups.map((g) => `<option value="g${g.id}">${esc(g.name)}</option>`).join("")}</optgroup>
+          <optgroup label="Person">${active.map((p) => `<option value="u${p.id}">${esc(p.display_name)}</option>`).join("")}</optgroup></select></label>
+        <div class="form-grid">${Object.entries(t.params).map(([k, l]) => `<label>${esc(l)}<input name="p_${esc(k)}" ${k === "von" || k === "bis" ? `type="date" required` : ""}></label>`).join("")}</div>`,
+      onSubmit: async (f) => {
+        const scope = f.scope.value;
+        const params = {};
+        Object.keys(t.params).forEach((k) => { params[k] = f["p_" + k].value; });
+        await api("POST", "/api/check-rules", { rule_type: f.rule_type.value, params,
+          user_id: scope.startsWith("u") ? +scope.slice(1) : null, group_id: scope.startsWith("g") ? +scope.slice(1) : null });
+        viewVacGroups();
+      },
+    });
+  };
+  $$("[data-delrule]").forEach((b) => b.onclick = async () => {
+    await api("DELETE", `/api/check-rules/${b.dataset.delrule}`);
+    viewVacGroups();
+  });
+}
+
+/* Benachrichtigungen */
+async function updateBell() {
+  try {
+    const n = await api("GET", "/api/notifications");
+    state.notifications = n;
+    const c = $("#bell .count");
+    if (c) { c.textContent = n.unread || ""; c.hidden = !n.unread; }
+  } catch { /* egal */ }
+}
+async function viewNotifications() {
+  const n = await api("GET", "/api/notifications");
+  app.innerHTML = `
+    <div class="row"><h1 style="margin:0">Benachrichtigungen</h1><span class="spacer"></span>
+      ${n.unread ? `<button id="readall">Alle als gelesen markieren</button>` : ""}</div>
+    <div class="card" style="margin-top:.8rem">
+      ${n.items.length ? n.items.map((x) => `<div class="notif ${x.read_at ? "" : "unread"}" data-id="${x.id}" data-link="${esc(x.link || "")}">
+        <div><b>${esc(x.title)}</b></div>${x.body ? `<div>${esc(x.body)}</div>` : ""}
+        <div class="muted small">${esc(fmtDateTime(x.created_at))}</div></div>`).join("")
+        : `<p class="muted">Keine Benachrichtigungen.</p>`}
+    </div>`;
+  const ra = $("#readall");
+  if (ra) ra.onclick = async () => { await api("POST", "/api/notifications/read-all"); updateBell(); viewNotifications(); };
+  $$(".notif").forEach((el) => el.onclick = async () => {
+    if (el.classList.contains("unread")) await api("POST", `/api/notifications/${el.dataset.id}/read`).catch(() => {});
+    updateBell();
+    if (el.dataset.link) location.hash = el.dataset.link;
+  });
 }
 
 /* ------------------------------------------------------------------ Start */

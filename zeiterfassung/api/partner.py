@@ -91,7 +91,19 @@ def notifications(user: CurrentUser = Depends(current_user), db: Database = Depe
     with db.conn() as c:
         rows = c.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50",
                          (user.id,)).fetchall()
-    return [dict(r) for r in rows]
+        unread = c.execute("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
+                           (user.id,)).fetchone()[0]
+    return {"unread": unread, "items": [
+        {**dict(r), "created_at": to_local_str(from_db(r["created_at"]))} for r in rows]}
+
+
+@router.post("/notifications/read-all")
+def notifications_read_all(user: CurrentUser = Depends(current_user),
+                           db: Database = Depends(get_db)):
+    with db.tx() as c:
+        c.execute("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL",
+                  (to_db(now_utc()), user.id))
+    return {"ok": True}
 
 
 @router.post("/notifications/{nid}/read")

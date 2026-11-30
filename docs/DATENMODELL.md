@@ -16,19 +16,25 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 | `special_days` | Kanzleiweite Sondertage (frei oder halber Tag) |
 | `settings` | Einstellungen (Kanzleiname, Pausenabzug) |
 
-## Vorbereitet für Etappe 2 (Urlaub)
+## Etappe 2 (Urlaub, in Benutzung)
 
 | Tabelle | Inhalt |
 |---|---|
 | `absence_types` | Arten: Urlaub, Krankheit, Kind krank, Sonderurlaub, Fortbildung, Überstundenabbau – je mit „Soll wird gutgeschrieben“, „braucht Genehmigung“, „zählt als Urlaubstag“ |
-| `absences` | Anträge/Einträge mit Zeitraum, halben Tagen, Status (beantragt/genehmigt/abgelehnt/storniert), Ergebnis der automatischen Prüfung (Problempunkte), Entscheidung von wem/wann/mit welcher Notiz |
-| `vacation_accounts` | Urlaubsanspruch je Person und Jahr, Übertrag aus dem Vorjahr mit Verfallsdatum |
-| `org_groups`, `org_group_members` | Stellen und Vertretungsgruppen mit Mindestbesetzung |
-| `check_rules` | Prüfregeln kanzleiweit, je Gruppe oder je Person (z. B. Sperrzeiten), Parameter als JSON |
-| `notifications` | Benachrichtigungen im Programm (E-Mail später über `users.email`) |
+| `absences` | Anträge/Einträge mit Zeitraum, halben Tagen, Status (beantragt/genehmigt/abgelehnt/storniert), Ergebnis der automatischen Prüfung (Problempunkte, Stand Antrag bzw. Entscheidung), Entscheidung von wem/wann/mit welchem Kommentar |
+| `vacation_adjustments` | Abweichungen am Urlaubskonto je Jahr: Resturlaub bei Einführung, vor Einführung genommen, Zusatzurlaub, Korrektur |
+| `org_groups`, `org_group_members` | Stellen und Vertretungsgruppen mit Grenze „höchstens gleichzeitig abwesend“ (`max_absent`) und/oder „mindestens anwesend“ (`min_present`) |
+| `check_rules` | Weitere Prüfregeln kanzleiweit, je Gruppe oder je Person, Parameter als JSON. Regelart „sperrzeit“ ist eingebaut; neue Regelarten in `zeiterfassung/checks.py` |
+| `notifications` | Benachrichtigungen im Programm; `emailed_at` für den späteren E-Mail-Versand (siehe `zeiterfassung/notify.py`) |
 
-Die Tagesberechnung berücksichtigt **genehmigte** Abwesenheiten bereits: Urlaub, Krankheit
-usw. schreiben die Sollzeit gut, Überstundenabbau nicht (verringert also das Konto).
+Urlaubsanspruch und Übertrag werden **nicht gespeichert, sondern berechnet** (aus Sollzeit-Modell,
+Ein-/Austritt, genehmigten Abwesenheiten und den Abweichungen). Dadurch wirken spätere
+Korrekturen automatisch auf alle Folgejahre. Die Tabelle `vacation_accounts` aus Etappe 1 wurde
+nie befüllt und mit Migration 2 durch `vacation_adjustments` ersetzt.
+
+Die Tagesberechnung berücksichtigt **genehmigte** Abwesenheiten: Urlaub, Krankheit usw. schreiben
+die Sollzeit gut, Überstundenabbau nicht (verringert also das Konto). Krankheit geht anderen
+Abwesenheiten am selben Tag vor.
 
 ## Vorbereitet für Etappe 3 (Exporte)
 

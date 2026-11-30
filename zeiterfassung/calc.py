@@ -206,20 +206,29 @@ class Calculator:
             factor = min(factor, sp["target_factor"])
         r.target = round(base * factor)
 
-        # Abwesenheit (Etappe 2 trägt sie ein; die Berechnung kennt sie schon)
-        for a in absences:
-            if a["start_date"] <= d.isoformat() <= a["end_date"]:
-                frac = 1.0
-                if (a["start_half"] and d.isoformat() == a["start_date"]) or (
-                    a["end_half"] and d.isoformat() == a["end_date"]
-                ):
-                    frac = 0.5
-                t = self._absence_types.get(a["type_code"])
+        # Genehmigte Abwesenheiten. Krankheit geht vor (Krankheit im Urlaub, § 9 BUrlG);
+        # zwei halbe Tage (z. B. vormittags Urlaub, nachmittags krank) ergänzen sich.
+        iso = d.isoformat()
+        todays = sorted((a for a in absences if a["start_date"] <= iso <= a["end_date"]),
+                        key=lambda a: (a["type_code"] != "krank", a["id"]))
+        covered = 0.0
+        for a in todays:
+            frac = 0.5 if ((a["start_half"] and iso == a["start_date"]) or
+                           (a["end_half"] and iso == a["end_date"])) else 1.0
+            frac = min(frac, 1.0 - covered)
+            if frac <= 0:
+                break
+            covered += frac
+            t = self._absence_types.get(a["type_code"])
+            if r.absence is None:
                 r.absence = {"type": a["type_code"], "label": t["label"] if t else a["type_code"],
                              "fraction": frac}
-                if t is not None and t["credits_target"]:
-                    r.credited = round(r.target * frac)
-                break
+            else:
+                r.absence["label"] += " / " + (t["label"] if t else a["type_code"])
+                r.absence["fraction"] = covered
+            if t is not None and t["credits_target"]:
+                r.credited += round(r.target * frac)
+        r.credited = min(r.credited, r.target)
 
         # Ist und Pausen
         parts = []

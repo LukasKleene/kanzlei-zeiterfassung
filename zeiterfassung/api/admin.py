@@ -71,6 +71,8 @@ class SpecialDayIn(BaseModel):
 class SettingsIn(BaseModel):
     kanzlei_name: str = Field(..., min_length=1, max_length=100)
     pausen_automatisch_abziehen: bool
+    # Verfall des Resturlaubs aus dem Vorjahr, "MM-TT" (z. B. "03-31"); leer = kein Verfall
+    urlaub_verfall_stichtag: str = Field("03-31", pattern=r"^(\d{2}-\d{2})?$")
 
 
 USER_FIELDS = ["id", "username", "display_name", "email", "personnel_number", "role", "is_admin",
@@ -298,14 +300,24 @@ def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_
     with db.conn() as c:
         s = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}
     return {"kanzlei_name": s.get("kanzlei_name", DEFAULT_SETTINGS["kanzlei_name"]),
-            "pausen_automatisch_abziehen": s.get("pausen_automatisch_abziehen") == "1"}
+            "pausen_automatisch_abziehen": s.get("pausen_automatisch_abziehen") == "1",
+            "urlaub_verfall_stichtag": s.get("urlaub_verfall_stichtag",
+                                             DEFAULT_SETTINGS["urlaub_verfall_stichtag"])}
 
 
 @router.put("/settings")
 def put_settings(data: SettingsIn, user: CurrentUser = Depends(admin),
                  db: Database = Depends(get_db)):
+    if data.urlaub_verfall_stichtag:
+        try:
+            date.fromisoformat(f"2024-{data.urlaub_verfall_stichtag}")   # Schaltjahr: 29.02. erlaubt
+        except ValueError:
+            raise HTTPException(400, "Bitte den Stichtag als gültiges Datum (MM-TT) angeben.")
+        if data.urlaub_verfall_stichtag == "02-29":
+            raise HTTPException(400, "Der 29.02. ist als Stichtag nicht möglich.")
     new = {"kanzlei_name": data.kanzlei_name,
-           "pausen_automatisch_abziehen": "1" if data.pausen_automatisch_abziehen else "0"}
+           "pausen_automatisch_abziehen": "1" if data.pausen_automatisch_abziehen else "0",
+           "urlaub_verfall_stichtag": data.urlaub_verfall_stichtag}
     with db.tx() as c:
         old = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}
         for k, v in new.items():

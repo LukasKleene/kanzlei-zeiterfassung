@@ -1,0 +1,290 @@
+"""Urlaub und Abwesenheiten: Arbeitstage zählen, Urlaubsanspruch, Urlaubskonto mit Übertrag.
+
+Begriffe:
+  Arbeitstag    – Tag, an dem die Person laut Sollzeit-Modell arbeiten müsste und der kein
+                  Feiertag (NRW) und kein freier Sondertag ist. Ein halber Sondertag
+                  (z. B. Heiligabend) zählt als halber Arbeitstag.
+  Urlaubstag    – Arbeitstag innerhalb eines Urlaubs. Urlaubstage werden in Arbeitstagen der
+                  jeweiligen Person gezählt (Teilzeit an 3 Tagen: Mo–Fr Urlaub = 3 Tage).
+  Anspruch      – Urlaubstage pro Jahr laut Sollzeit-Modell, anteilig je voller
+                  Beschäftigungsmonat (1/12), auf halbe Tage aufgerundet.
+  Übertrag      – Rest aus dem Vorjahr. Er wird zuerst verbraucht und verfällt am Stichtag
+                  (Einstellung „urlaub_verfall_stichtag“, Standard 31.03.), soweit er bis dahin
+                  nicht genommen ist.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from .calc import WEEKDAY_COLS, Calculator
+from .db import get_setting
+from .holidays import holiday_name
+from .timeutil import local_today
+
+SICK_TYPES = ("krank",)          # Krankheit im Urlaub zählt nicht als Urlaubstag (§ 9 BUrlG)
+ACTIVE_STATUS = ("beantragt", "genehmigt")
+
+ADJUSTMENT_KINDS = {
+    "startbestand": "Resturlaub bei Einführung (wie Übertrag)",
+    "bereits_genommen": "Vor Einführung bereits genommen",
+    "zusatz": "Zusatzurlaub",
+    "korrektur": "Korrektur",
+}
+
+
+def iter_dates(start: date, end: date):
+    d = start
+    while d <= end:
+        yield d
+        d += timedelta(days=1)
+
+
+def absence_fraction(a, d: date) -> float:
+    """Anteil eines Abwesenheitstages (halbe Tage am Anfang/Ende)."""
+    iso = d.isoformat()
+    if (a["start_half"] and iso == a["start_date"]) or (a["end_half"] and iso == a["end_date"]):
+        return 0.5
+    return 1.0
+
+
+def fmt_d(d: date | str) -> str:
+    if isinstance(d, str):
+        d = date.fromisoformat(d)
+    return d.strftime("%d.%m.%Y")
+
+
+def fmt_days(x: float) -> str:
+    return (f"{x:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def fmt_ranges(dates: list[date]) -> str:
+    """[3.8., 4.8., 5.8., 10.8.] -> '03.08.–05.08.2026, 10.08.2026'"""
+    if not dates:
+        return ""
+    dates = sorted(dates)
+    out, lo, prev = [], dates[0], dates[0]
+    for d in dates[1:] + [None]:
+        if d is not None and (d - prev).days <= 1:
+            prev = d
+            continue
+        out.append(fmt_d(lo) if lo == prev else f"{lo.strftime('%d.%m.')}–{fmt_d(prev)}")
+        if d is not None:
+            lo = prev = d
+    return ", ".join(out)
+
+
+def round_up_half(x: float) -> float:
+    return math.ceil(round(x * 2, 6)) / 2
+
+
+class Person:
+    """Lädt die Daten einer Person und zählt Arbeits- und Urlaubstage."""
+
+    def __init__(self, conn: sqlite3.Connection, user_id: int):
+        self.conn = conn
+        self.calc = Calculator(conn, user_id)
+        self.user = self.calc.user
+        self.id = user_id
+
+    def workday_fraction(self, d: date) -> float:
+        c = self.calc
+        if not c._employed(d):
+            return 0.0
+        sched = c.schedule_for(d)
+        if sched is None or not sched[WEEKDAY_COLS[d.weekday()]]:
+            return 0.0
+        if holiday_name(d):
+            return 0.0
+        sp = c.specials.get(d.isoformat())
+        return float(sp["target_factor"]) if sp is not None else 1.0
+
+    def days_of(self, a, *, exclude_sick: bool = False,
+                sick: list | None = None) -> dict[date, float]:
+        """Arbeitstage einer Abwesenheit je Datum (0,5 bei halben Tagen)."""
+        out = {}
+        for d in iter_dates(date.fromisoformat(a["start_date"]), date.fromisoformat(a["end_date"])):
+            f = min(self.workday_fraction(d), absence_fraction(a, d))
+            if f and exclude_sick:
+                for s in sick if sick is not None else self.sick_absences():
+                    if s["start_date"] <= d.isoformat() <= s["end_date"]:
+                        f = max(0.0, f - absence_fraction(s, d))
+            if f:
+                out[d] = f
+        return out
+
+    def sick_absences(self) -> list:
+        q = ",".join("?" * len(SICK_TYPES))
+        return self.conn.execute(
+            f"SELECT * FROM absences WHERE user_id = ? AND status = 'genehmigt' "
+            f"AND type_code IN ({q})", (self.id, *SICK_TYPES)).fetchall()
+
+    # ------------------------------------------------------------ Anspruch
+    def entitlement(self, year: int) -> tuple[float, list[dict]]:
+        """Anspruch laut Sollzeit-Modellen: je voll beschäftigtem Kalendermonat 1/12 der
+        Urlaubstage des dann gültigen Modells, auf halbe Tage aufgerundet (§ 5 BUrlG)."""
+        total, detail = 0.0, []
+        for m in range(1, 13):
+            first = date(year, m, 1)
+            last = date(year + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+            if not (self.calc._employed(first) and self.calc._employed(last)):
+                continue
+            sched = self.calc.schedule_for(first) or self.calc.schedule_for(last)
+            per_year = (sched["vacation_days_per_year"] if sched else None) or 0
+            total += per_year / 12
+            detail.append({"month": m, "days_per_year": per_year})
+        return round_up_half(total), detail
+
+    def tracking_year(self) -> int:
+        return int(self.user["tracking_start"][:4])
+
+    # -------------------------------------------------------- Urlaubskonto
+    def account(self, year: int, *, today: date | None = None, include_pending: bool = False,
+                extra: dict[date, float] | None = None, exclude_id: int | None = None,
+                _cache: dict | None = None) -> dict:
+        """Urlaubskonto eines Jahres.
+
+        include_pending: offene Anträge wie genehmigte verbrauchen (für die Prüfung).
+        extra:           zusätzliche Urlaubstage (der gerade geprüfte Antrag).
+        """
+        today = today or local_today()
+        cache = _cache if _cache is not None else {}
+        key = (year, include_pending)
+        if extra is None and key in cache:
+            return cache[key]
+        first_year = self.tracking_year()
+        stichtag = get_setting(self.conn, "urlaub_verfall_stichtag") or ""
+        expiry = None
+        if stichtag:
+            mm, dd = (int(x) for x in stichtag.split("-"))
+            expiry = date(year, mm, dd)
+
+        base, detail = self.entitlement(year)
+        adj = {k: 0.0 for k in ADJUSTMENT_KINDS}
+        for r in self.conn.execute("SELECT kind, days FROM vacation_adjustments WHERE user_id = ? "
+                                   "AND year = ?", (self.id, year)):
+            adj[r["kind"]] += r["days"]
+
+        if year < first_year:
+            carry_in = 0.0
+        elif year == first_year:
+            carry_in = 0.0
+        else:
+            prev = self.account(year - 1, today=today, include_pending=include_pending,
+                                exclude_id=exclude_id, _cache=cache)
+            carry_in = prev["rest_end_of_year"]
+        carry_in += adj["startbestand"]
+        entitlement = base + adj["zusatz"] + adj["korrektur"]
+        # Negativer Übertrag (überzogen) mindert den Anspruch des neuen Jahres.
+        if carry_in < 0:
+            entitlement += carry_in
+            carry_in = 0.0
+
+        # Verbrauch in zeitlicher Reihenfolge
+        statuses = ("genehmigt", "beantragt") if include_pending else ("genehmigt",)
+        y0, y1 = date(year, 1, 1), date(year, 12, 31)
+        rows = self.conn.execute(
+            f"""SELECT a.* FROM absences a JOIN absence_types t ON t.code = a.type_code
+                WHERE a.user_id = ? AND t.counts_vacation = 1
+                  AND a.status IN ({",".join("?" * len(statuses))})
+                  AND a.start_date <= ? AND a.end_date >= ? AND a.id != ?""",
+            (self.id, *statuses, y1.isoformat(), y0.isoformat(), exclude_id or -1)).fetchall()
+        sick = self.sick_absences()
+        usage: dict[date, float] = {}
+        taken = planned = pending = 0.0
+        for a in rows:
+            for d, f in self.days_of(a, exclude_sick=True, sick=sick).items():
+                if not (y0 <= d <= y1):
+                    continue
+                usage[d] = usage.get(d, 0) + f
+                if a["status"] == "beantragt":
+                    pending += f
+                elif d <= today:
+                    taken += f
+                else:
+                    planned += f
+        if extra:
+            for d, f in extra.items():
+                if y0 <= d <= y1:
+                    usage[d] = usage.get(d, 0) + f
+
+        carry_left, n_left, expired = carry_in, entitlement, 0.0
+        carry_used = 0.0
+        bg = adj["bereits_genommen"]
+        use = min(max(carry_left, 0), bg)
+        carry_left -= use
+        carry_used += use
+        n_left -= bg - use
+        for d in sorted(usage):
+            f = usage[d]
+            # Übertrag nur für Urlaubstage bis zum Stichtag
+            use = min(carry_left, f) if not (expiry and d > expiry) else 0.0
+            carry_left -= use
+            carry_used += use
+            n_left -= f - use
+        will_expire = 0.0
+        if expiry:
+            if today > expiry:
+                expired, carry_left = carry_left, 0.0
+            else:
+                will_expire = carry_left
+        rest_end = n_left + (0.0 if expiry else carry_left)
+        result = {
+            "year": year,
+            "tracked": year >= first_year,
+            "entitlement_base": base,
+            "entitlement_months": detail,
+            "adjustments": adj,
+            "entitlement": entitlement,
+            "carried_over": carry_in,
+            "carryover_expires": expiry.isoformat() if expiry and carry_in else None,
+            "carryover_used": carry_used,
+            "carryover_expired": expired,
+            "carryover_will_expire": will_expire,
+            "already_taken_before": bg,
+            "taken": taken + bg,
+            "planned": planned,
+            "pending": pending,
+            "available": carry_left + n_left,
+            "rest_end_of_year": rest_end,
+            "overdrawn": n_left < -1e-9,
+            "shortfall": max(0.0, -n_left),
+        }
+        if extra is None:
+            cache[key] = result
+        return result
+
+    def summary(self, year: int, today: date | None = None) -> dict:
+        """Konto mit genehmigten Tagen und – getrennt – Rest nach offenen Anträgen."""
+        cache: dict = {}
+        acc = self.account(year, today=today, _cache=cache)
+        with_pending = self.account(year, today=today, include_pending=True, _cache={})
+        acc = dict(acc)
+        acc["available_after_pending"] = with_pending["available"]
+        acc["pending"] = with_pending["pending"]
+        return acc
+
+
+def user_groups(conn: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        """SELECT g.* FROM org_groups g JOIN org_group_members m ON m.group_id = g.id
+           WHERE m.user_id = ? ORDER BY g.name""", (user_id,)).fetchall()
+
+
+@dataclass
+class Request:
+    user_id: int
+    type_code: str
+    start_date: date
+    end_date: date
+    start_half: bool = False
+    end_half: bool = False
+    exclude_id: int | None = None      # beim Neuprüfen eines bestehenden Antrags
+
+    def as_row(self) -> dict:
+        return {"start_date": self.start_date.isoformat(), "end_date": self.end_date.isoformat(),
+                "start_half": int(self.start_half), "end_half": int(self.end_half),
+                "type_code": self.type_code}

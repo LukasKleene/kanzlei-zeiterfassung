@@ -1,0 +1,295 @@
+from datetime import date
+
+from zeiterfassung.db import connect
+from zeiterfassung.vacation import Person, fmt_ranges
+
+PART_TIME = {"valid_from": "2020-01-01", "mon": 360, "tue": 360, "wed": 360,
+             "vacation_days_per_year": 18}
+
+
+def person(app, uid):
+    return Person(connect(app.state.db.path), uid)
+
+
+def req(api, start, end, type_code="urlaub", **kw):
+    body = {"type_code": type_code, "start_date": start, "end_date": end, **kw}
+    return api.post("/api/absences", body)
+
+
+def codes(problems, level="problem"):
+    return [p["code"] for p in problems if p["level"] == level]
+
+
+# --------------------------------------------------------------- Tage zählen
+def test_workdays_skip_weekend_and_nrw_holidays(app, make_user):
+    _, uid = make_user()
+    p = person(app, uid)
+    row = {"start_date": "2026-12-21", "end_date": "2026-12-27", "start_half": 0, "end_half": 0}
+    days = p.days_of(row)
+    # 25.12. (Fr) ist Feiertag, 26./27. Wochenende
+    assert sorted(days) == [date(2026, 12, d) for d in (21, 22, 23, 24)]
+    # Fronleichnam 2026 (04.06.) ist in NRW Feiertag
+    row = {"start_date": "2026-06-01", "end_date": "2026-06-05", "start_half": 0, "end_half": 0}
+    assert sum(p.days_of(row).values()) == 4
+
+
+def test_part_time_counts_own_workdays_and_half_days(app, make_user, admin_api):
+    _, uid = make_user("tina", schedule=PART_TIME)
+    admin_api.post("/api/admin/special-days", {"date": "2026-12-24", "name": "Heiligabend",
+                                               "target_factor": 0.5})
+    p = person(app, uid)
+    week = {"start_date": "2026-11-16", "end_date": "2026-11-22", "start_half": 0, "end_half": 0}
+    assert sum(p.days_of(week).values()) == 3
+    half = {"start_date": "2026-11-16", "end_date": "2026-11-18", "start_half": 1, "end_half": 0}
+    assert sum(p.days_of(half).values()) == 2.5
+    xmas = {"start_date": "2026-12-21", "end_date": "2026-12-25", "start_half": 0, "end_half": 0}
+    # Mo 21., Di 22., Mi 23. = 3 Arbeitstage; Do 24. ist kein Arbeitstag der Teilzeitkraft
+    assert sum(p.days_of(xmas).values()) == 3
+    _, uid2 = make_user("vera")
+    # Vollzeit: Heiligabend als halber Sondertag zählt als halber Urlaubstag
+    assert sum(person(app, uid2).days_of(xmas).values()) == 3.5
+
+
+def test_entitlement_pro_rata_on_change_and_entry(app, make_user, admin_api):
+    _, uid = make_user()
+    admin_api.post(f"/api/admin/users/{uid}/schedules", {**PART_TIME, "valid_from": "2026-07-01"})
+    p = person(app, uid)
+    assert p.entitlement(2026)[0] == 15 + 9        # 6 Monate 30 Tage, 6 Monate 18 Tage
+    _, uid2 = make_user("neu")
+    with app.state.db.tx() as c:
+        c.execute("UPDATE users SET entry_date = '2026-04-15' WHERE id = ?", (uid2,))
+    # volle Monate Mai–Dez = 8/12 von 30 = 20
+    assert person(app, uid2).entitlement(2026)[0] == 20
+
+
+def test_fmt_ranges():
+    ds = [date(2026, 8, d) for d in (3, 4, 5, 10)]
+    assert fmt_ranges(ds) == "03.08.–05.08.2026, 10.08.2026"
+
+
+# ------------------------------------------------------ Antrag und Entscheidung
+def test_request_approval_flow_with_notifications(make_user):
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    peter, _ = make_user("peter", role="partner")
+
+    r = mia.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-08-02",
+                                         "end_date": "2027-08-13"})
+    assert r.status_code == 200 and r.json()["days"] == 10 and not r.json()["errors"]
+
+    r = req(mia, "2027-08-02", "2027-08-13", comment="Sommerurlaub")
+    assert r.status_code == 200, r.text
+    a = r.json()
+    assert a["status"] == "beantragt" and a["days"] == 10
+
+    # Beide Partner werden benachrichtigt
+    for p in (paula, peter):
+        n = p.get("/api/notifications").json()
+        assert n["unread"] == 1 and "Mia" in n["items"][0]["title"]
+
+    pend = paula.get("/api/absences/pending").json()
+    assert [x["id"] for x in pend] == [a["id"]] and pend[0]["can_decide"]
+    assert mia.get("/api/absences/pending").status_code == 403
+
+    # Ablehnung braucht Begründung; Genehmigung nicht
+    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": False}).status_code == 400
+    r = paula.post(f"/api/absences/{a['id']}/decision", {"approve": True, "note": "Viel Erholung"})
+    assert r.status_code == 200 and r.json()["status"] == "genehmigt"
+    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 409
+
+    n = mia.get("/api/notifications").json()
+    assert "genehmigt" in n["items"][0]["title"] and n["items"][0]["body"] == "Viel Erholung"
+    assert mia.post("/api/notifications/read-all").status_code == 200
+    assert mia.get("/api/notifications").json()["unread"] == 0
+
+    acc = mia.get("/api/vacation/account?jahr=2027").json()
+    assert acc["planned"] == 10 and acc["entitlement"] == 30
+
+    log = paula.get(f"/api/audit?user_id={mia_id}").json()
+    assert [e["action"] for e in log[:2]] == ["genehmigt", "beantragt"]
+
+
+def test_partner_cannot_decide_own_and_employee_cannot_decide(make_user):
+    mia, _ = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    own = req(paula, "2027-03-01", "2027-03-03").json()
+    assert paula.post(f"/api/absences/{own['id']}/decision", {"approve": True}).status_code == 403
+    assert mia.post(f"/api/absences/{own['id']}/decision", {"approve": True}).status_code == 403
+
+
+def test_entitlement_problem_and_overlap_error(make_user):
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    r = paula.post("/api/vacation/adjustments", {"user_id": mia_id, "year": 2027,
+                                                 "kind": "bereits_genommen", "days": 57,
+                                                 "reason": "Test"})
+    assert r.status_code == 200
+    # 2027: 30 Anspruch + 30 Übertrag (nur bis 31.03.) – 57 bereits genommen = 3 übrig
+    r = req(mia, "2027-06-07", "2027-06-11")          # 5 Tage, nach dem Verfall
+    assert r.status_code == 200
+    assert "anspruch" in codes(r.json()["problems"])
+    # Überschneidung mit eigenem Antrag ist ein harter Fehler
+    r = req(mia, "2027-06-10", "2027-06-14")
+    assert r.status_code == 400 and "schon" in r.json()["detail"]
+    # Krankheit darf Urlaub überlagern
+    r = req(mia, "2027-06-10", "2027-06-10", type_code="krank")
+    assert r.status_code == 200 and r.json()["status"] == "genehmigt"
+
+
+def test_group_overlap_problem_and_limit(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    paula, _ = make_user("paula", role="partner")
+    g = paula.post("/api/org-groups", {"name": "Sekretariat", "kind": "vertretung",
+                                       "max_absent": 1, "member_ids": [anna_id, bert_id]})
+    assert g.status_code == 200, g.text
+    a = req(anna, "2027-08-02", "2027-08-13").json()
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+
+    r = bert.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-08-09",
+                                          "end_date": "2027-08-20"}).json()
+    probs = [p for p in r["problems"] if p["code"] == "vertretung"]
+    assert probs and probs[0]["level"] == "problem"
+    assert "Anna" in probs[0]["text"] and "5 Arbeitstag" in probs[0]["text"]
+    assert "09.08.–13.08.2027" in probs[0]["text"]
+
+    # Krankheit anderer bleibt vertraulich
+    req(anna, "2027-09-06", "2027-09-07", type_code="krank")
+    r = bert.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-09-06",
+                                          "end_date": "2027-09-06"}).json()
+    txt = [p for p in r["problems"] if p["code"] == "vertretung"][0]["text"]
+    assert "abwesend" in txt and "Krank" not in txt
+
+    # Rahmen erweitert: zwei gleichzeitig erlaubt -> nur noch Hinweis
+    gid = g.json()["id"]
+    paula.put(f"/api/org-groups/{gid}", {"name": "Sekretariat", "kind": "vertretung",
+                                         "max_absent": 2, "member_ids": [anna_id, bert_id]})
+    r = bert.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-08-09",
+                                          "end_date": "2027-08-20"}).json()
+    assert [p["level"] for p in r["problems"] if p["code"] == "vertretung"] == ["info"]
+
+
+def test_blackout_rule_for_one_person(make_user):
+    mia, mia_id = make_user("mia")
+    otto, _ = make_user("otto")
+    paula, _ = make_user("paula", role="partner")
+    r = paula.post("/api/check-rules", {"rule_type": "sperrzeit", "user_id": mia_id,
+                                        "params": {"von": "2027-12-01", "bis": "2027-12-15",
+                                                   "text": "Jahresabschluss"}})
+    assert r.status_code == 200, r.text
+    body = {"type_code": "urlaub", "start_date": "2027-12-13", "end_date": "2027-12-17"}
+    probs = mia.post("/api/absences/check", body).json()["problems"]
+    assert "sperrzeit" in codes(probs) and "Jahresabschluss" in probs[0]["text"]
+    assert "sperrzeit" not in codes(otto.post("/api/absences/check", body).json()["problems"])
+
+
+def test_cancel_rules(make_user):
+    mia, _ = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    a = req(mia, "2027-05-03", "2027-05-04").json()
+    assert mia.post(f"/api/absences/{a['id']}/cancel", {"reason": "doch nicht"}).status_code == 200
+    assert mia.post(f"/api/absences/{a['id']}/cancel", {"reason": "nochmal"}).status_code == 409
+    # Begonnener genehmigter Urlaub: nur Partner
+    past = req(mia, "2026-01-05", "2026-01-06").json()
+    paula.post(f"/api/absences/{past['id']}/decision", {"approve": True})
+    assert mia.post(f"/api/absences/{past['id']}/cancel", {"reason": "falsch"}).status_code == 403
+    assert paula.post(f"/api/absences/{past['id']}/cancel", {"reason": "falsch"}).status_code == 200
+
+
+def test_partner_enters_for_employee_directly_approved(make_user):
+    mia, mia_id = make_user("mia")
+    otto, _ = make_user("otto")
+    paula, _ = make_user("paula", role="partner")
+    r = paula.post("/api/absences", {"type_code": "sonderurlaub", "start_date": "2027-02-01",
+                                     "end_date": "2027-02-01", "user_id": mia_id,
+                                     "comment": "Umzug"})
+    assert r.status_code == 200 and r.json()["status"] == "genehmigt"
+    assert "für Sie eingetragen" in mia.get("/api/notifications").json()["items"][0]["title"]
+    assert otto.post("/api/absences", {"type_code": "urlaub", "start_date": "2027-02-01",
+                                       "end_date": "2027-02-01", "user_id": mia_id}).status_code == 403
+    assert otto.get(f"/api/absences?user_id={mia_id}").status_code == 403
+
+
+# ------------------------------------------------- Konto, Übertrag, Verfall
+def test_carryover_and_expiry(app, make_user):
+    mia, mia_id = make_user("mia", tracking_start="2025-01-01")
+    paula, _ = make_user("paula", role="partner")
+    # 2025: 25 von 30 Tagen genommen
+    paula.post("/api/vacation/adjustments", {"user_id": mia_id, "year": 2025,
+                                             "kind": "bereits_genommen", "days": 25,
+                                             "reason": "vor Einführung"})
+    # Februar 2026: 2 Tage aus dem Übertrag
+    a = paula.post("/api/absences", {"type_code": "urlaub", "start_date": "2026-02-02",
+                                     "end_date": "2026-02-03", "user_id": mia_id}).json()
+    assert a["status"] == "genehmigt"
+    p = person(app, mia_id)
+    before = p.account(2026, today=date(2026, 3, 1))
+    assert before["carried_over"] == 5 and before["carryover_used"] == 2
+    assert before["carryover_will_expire"] == 3 and before["available"] == 33
+    after = p.account(2026, today=date(2026, 4, 1))
+    assert after["carryover_expired"] == 3 and after["available"] == 30
+
+    # Ohne Stichtag verfällt nichts
+    with app.state.db.tx() as c:
+        c.execute("UPDATE settings SET value = '' WHERE key = 'urlaub_verfall_stichtag'")
+    assert person(app, mia_id).account(2026, today=date(2026, 4, 1))["available"] == 33
+
+
+def test_sick_during_vacation_not_counted(app, make_user):
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    a = req(mia, "2026-03-02", "2026-03-06").json()
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    req(mia, "2026-03-04", "2026-03-05", type_code="krank")
+    acc = person(app, mia_id).account(2026, today=date(2026, 12, 31))
+    assert acc["taken"] == 3
+    ov = paula.get("/api/vacation/overview?jahr=2026").json()
+    row = next(x for x in ov if x["id"] == mia_id)
+    assert row["taken"] == 3 and row["other_days"]["krank"] == 2
+
+
+# ---------------------------------------------------- Wirkung aufs Zeitkonto
+def test_absences_fulfil_target_in_time_account(app, make_user):
+    from zeiterfassung.calc import Calculator
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    a = req(mia, "2026-03-02", "2026-03-02", end_half=True).json()   # halber Tag Urlaub
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    b = req(mia, "2026-03-03", "2026-03-03", type_code="ueberstundenabbau").json()
+    paula.post(f"/api/absences/{b['id']}/decision", {"approve": True})
+    req(mia, "2026-03-04", "2026-03-04", type_code="krank")
+    c = Calculator(connect(app.state.db.path), mia_id)
+    mon, tue, wed = c.days(date(2026, 3, 2), date(2026, 3, 4))
+    assert mon.credited == 240 and mon.diff == -240     # halber Tag Urlaub, nicht gearbeitet
+    assert tue.credited == 0 and tue.diff == -480       # Gleittag geht vom Konto ab
+    assert wed.credited == 480 and wed.diff == 0        # Krankheit erfüllt das Soll
+
+
+def test_calendar_visibility(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    otto, _ = make_user("otto")
+    paula, _ = make_user("paula", role="partner")
+    paula.post("/api/org-groups", {"name": "Team A", "member_ids": [anna_id, bert_id]})
+    req(anna, "2027-03-01", "2027-03-02", type_code="krank")
+    req(anna, "2027-03-08", "2027-03-09")                              # beantragt
+    cal = bert.get("/api/vacation/calendar?monat=2027-03").json()
+    names = [u["display_name"] for u in cal["users"]]
+    assert names == ["Anna", "Bert"]
+    anna_cells = cal["users"][0]["cells"]
+    assert anna_cells["2027-03-01"]["l"] == "abwesend"
+    assert "2027-03-08" not in anna_cells                              # offene Anträge nicht
+    full = paula.get("/api/vacation/calendar?monat=2027-03").json()
+    a = next(u for u in full["users"] if u["id"] == anna_id)
+    assert a["cells"]["2027-03-01"]["t"] == "krank" and a["cells"]["2027-03-08"]["s"] == "beantragt"
+    assert [u["display_name"] for u in otto.get("/api/vacation/calendar?monat=2027-03")
+            .json()["users"]] == ["Otto"]
+
+
+def test_overview_shows_pending(make_user):
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    req(mia, "2027-04-05", "2027-04-07")
+    row = next(x for x in paula.get("/api/vacation/overview?jahr=2027").json() if x["id"] == mia_id)
+    assert row["pending"] == 3 and row["open_requests"] == 1
+    assert row["available_after_pending"] == row["available"] - 3
