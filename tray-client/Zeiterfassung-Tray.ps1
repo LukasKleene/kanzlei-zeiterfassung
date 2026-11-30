@@ -141,9 +141,10 @@ function New-StatusIcon([bool]$running) {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
     $g.Clear([System.Drawing.Color]::Transparent)
-    $fill = if ($running) { [System.Drawing.Color]::FromArgb(31, 122, 77) } else { [System.Drawing.Color]::FromArgb(110, 120, 135) }
+    $fill = if ($running) { [System.Drawing.Color]::FromArgb(47, 74, 61) } else { [System.Drawing.Color]::FromArgb(150, 142, 126) }   # Moosgrün / Grau-Beige (CD)
     $g.FillEllipse((New-Object System.Drawing.SolidBrush($fill)), 1, 1, 30, 30)
-    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 3)
+    $hand = if ($running) { [System.Drawing.Color]::FromArgb(236, 185, 0) } else { [System.Drawing.Color]::White }   # Senfgelb
+    $pen = New-Object System.Drawing.Pen($hand, 3)
     $g.DrawLine($pen, 16, 16, 16, 7)
     $g.DrawLine($pen, 16, 16, 23, 20)
     $g.Dispose()
