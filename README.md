@@ -16,7 +16,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Mitarbeitende, Partner, zusätzlich das Recht „Verwaltung“ (Personen und Einstellungen pflegen).
 - **Stempeluhr**: Arbeit beginnen, Pause, Feierabend – im Browser, auf dem Handy oder per Tray-Symbol.
 - **Korrekturen** darf jede Person für sich selbst vornehmen (z. B. Arbeit vor dem Rechnerstart).
-  Jede Korrektur verlangt eine Begründung und landet mit altem und neuem Wert, Zeitpunkt und
+  Eine Begründung ist freiwillig. Jede Korrektur landet mit altem und neuem Wert, Zeitpunkt und
   Urheber im **Änderungsprotokoll**. Das Protokoll ist für alle Partner einsehbar und kann
   technisch weder geändert noch gelöscht werden.
 - **Sollzeiten** je Person und Wochentag (Teilzeit), mit Gültigkeit ab einem Datum.

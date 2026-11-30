@@ -314,7 +314,7 @@ async function viewClock() {
             <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
-        Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen – mit kurzer Begründung.
+        Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
         Jede Korrektur wird protokolliert.</p>
     </div>`;
   paint();
@@ -352,12 +352,12 @@ function entryDialog({ entry, date, userId, onDone }) {
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
                   : `<label>Bis<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" required></label>`}
       </div>
-      <label>Begründung (wird protokolliert, für Partner sichtbar)
-        <input name="reason" required minlength="3" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
+      <label>Begründung (freiwillig)
+        <input name="reason" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
+      <p class="muted small">Die Änderung wird mit altem und neuem Wert protokolliert und ist für die Partner sichtbar.</p>
       <p class="muted small">Liegt „Bis“ vor „Von“, wird das Ende am Folgetag angenommen.</p>
       ${!isNew ? `<p><button type="button" class="link danger" data-del>Diesen Abschnitt löschen …</button></p>` : ""}`,
     onSubmit: async (f) => {
-      if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen (mind. 3 Zeichen).");
       if (!f.date.value || !f.from.value || (!running && !f.to.value)) throw new Error("Bitte Datum, Von und Bis angeben.");
       const start = `${f.date.value}T${f.from.value}`;
       let end = null;
@@ -383,10 +383,10 @@ function entryDialog({ entry, date, userId, onDone }) {
     openDialog({
       title: "Abschnitt löschen",
       body: `<p>${esc(fmtDate(entry.start))}, ${esc(timeOf(entry.start))} – ${entry.running ? "läuft" : esc(timeOf(entry.end))}</p>
-             <label>Begründung (wird protokolliert)<input name="reason" required minlength="3"></label>`,
+             <label>Begründung (freiwillig)<input name="reason" maxlength="500"></label>
+             <p class="muted small">Das Löschen wird protokolliert.</p>`,
       submitLabel: "Löschen", danger: true,
       onSubmit: async (f) => {
-        if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen.");
         await api("DELETE", `/api/entries/${entry.id}`, { reason: f.reason.value.trim() });
         toast("Abschnitt gelöscht.");
         onDone();

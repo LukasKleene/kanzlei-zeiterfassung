@@ -31,12 +31,17 @@ class EntryIn(BaseModel):
     start: str                      # Ortszeit, z. B. "2026-11-30T07:30"
     end: str | None = None          # None nur bei laufendem Eintrag
     note: str | None = None
-    reason: str = Field(..., min_length=3, max_length=500)
+    reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
     user_id: int | None = None      # nur Verwaltung: für andere Person anlegen
 
 
 class ReasonIn(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=500)
+    reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
+
+
+def _reason(text: str | None) -> str | None:
+    text = (text or "").strip()
+    return text or None
 
 
 def entry_public(row) -> dict:
@@ -184,7 +189,7 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
         row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="zeiteintrag",
                   entity_id=row["id"], action="nachgetragen", new=_audit_view(row),
-                  reason=data.reason.strip())
+                  reason=_reason(data.reason))
     return entry_public(row)
 
 
@@ -212,12 +217,13 @@ def update_entry(entry_id: int, data: EntryIn, user: CurrentUser = Depends(curre
         if _audit_view(old) != _audit_view(new):
             audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
                       entity_id=entry_id, action="geaendert", old=_audit_view(old),
-                      new=_audit_view(new), reason=data.reason.strip())
+                      new=_audit_view(new), reason=_reason(data.reason))
     return entry_public(new)
 
 
 @router.delete("/entries/{entry_id}")
-def delete_entry(entry_id: int, data: ReasonIn, user: CurrentUser = Depends(current_user),
+def delete_entry(entry_id: int, data: ReasonIn = Body(default_factory=ReasonIn),
+                 user: CurrentUser = Depends(current_user),
                  db: Database = Depends(get_db)):
     now = now_utc()
     with db.tx() as c:
@@ -232,7 +238,7 @@ def delete_entry(entry_id: int, data: ReasonIn, user: CurrentUser = Depends(curr
                   (to_db(now), to_db(now), entry_id))
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
                   entity_id=entry_id, action="geloescht", old=_audit_view(old),
-                  reason=data.reason.strip())
+                  reason=_reason(data.reason))
     return {"ok": True}
 
 

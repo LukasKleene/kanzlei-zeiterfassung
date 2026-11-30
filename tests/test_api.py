@@ -58,9 +58,14 @@ def test_correction_is_logged_and_visible_to_partners(app, make_user):
     other, _ = make_user("otto")
     day = (local_today() - timedelta(days=1)).isoformat()
 
-    # Nachtragen ohne Grund geht nicht
-    r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00", "reason": ""})
-    assert r.status_code == 422
+    # Nachtragen ohne Grund ist erlaubt (Begründung freiwillig), wird aber protokolliert
+    r = mia.post("/api/entries", {"start": f"{day}T05:00", "end": f"{day}T05:30"})
+    assert r.status_code == 200, r.text
+    first = r.json()["id"]
+    assert mia.delete(f"/api/entries/{first}").status_code == 200
+    log = partner.get(f"/api/audit?user_id={mia_id}").json()
+    assert [e["action"] for e in log[:2]] == ["geloescht", "nachgetragen"]
+    assert log[1]["reason"] is None and log[1]["new"]["beginn"] == f"{day}T05:00"
     r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00",
                                   "reason": "Akte zu Hause bearbeitet"})
     assert r.status_code == 200, r.text

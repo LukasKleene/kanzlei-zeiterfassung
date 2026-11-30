@@ -17,7 +17,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ## Rechte
 7. **Partner sehen alles** (Übersicht, Monatsansichten, Protokoll aller Personen), **korrigieren
    aber keine fremden Zeiten**. Fremde Zeiten korrigieren darf nur, wer das Recht „Verwaltung“
-   hat – ebenfalls mit Begründung und Protokoll.
+   hat – ebenfalls mit Protokoll.
 8. **Mitarbeitende sehen ihr eigenes Protokoll** (Transparenz), nicht das anderer.
 9. **Partner sehen, wer gerade eingestempelt ist** („Jetzt“-Spalte). Falls das aus
    Datenschutzsicht oder für den Betriebsfrieden nicht gewünscht ist, lässt sich die Spalte

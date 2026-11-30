@@ -24,7 +24,7 @@
 - **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“.
   Oder über das Uhr-Symbol unten rechts in der Taskleiste (Tray-Programm).
 - **Vor dem Rechnerstart gearbeitet / Stempeln vergessen?** „Zeit nachtragen“ oder bei einem
-  Eintrag „Korrigieren“ – mit kurzer Begründung. Das wird protokolliert.
+  Eintrag „Korrigieren“ – eine Begründung ist freiwillig. Die Änderung wird protokolliert.
 - **Meine Zeiten**: Monatsübersicht mit Soll, Ist, Pausen, Plus/Minus und Hinweisen nach dem
   Arbeitszeitgesetz; Drucken möglich.
 - **Handy**: im Kanzlei-WLAN die Adresse öffnen und „Zum Startbildschirm hinzufügen“.
