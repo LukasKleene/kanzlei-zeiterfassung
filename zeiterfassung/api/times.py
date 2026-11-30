@@ -1,0 +1,284 @@
+"""Stempeluhr, Zeiteinträge, Korrekturen, Monatsübersicht."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .. import audit
+from ..calc import Calculator, month_range
+from ..db import Database
+from ..deps import CurrentUser, current_user, get_db
+from ..holidays import nrw_holidays
+from ..timeutil import (day_bounds_utc, from_db, local_today, now_utc, parse_local, to_db,
+                        to_local_str)
+from ..config import TZ
+
+router = APIRouter(prefix="/api", tags=["Zeiterfassung"])
+
+MAX_ENTRY_HOURS = 24
+FUTURE_TOLERANCE = timedelta(minutes=2)
+
+
+class ClockIn(BaseModel):
+    source: str = Field("web", pattern="^(web|tray)$")
+
+
+class EntryIn(BaseModel):
+    start: str                      # Ortszeit, z. B. "2026-11-30T07:30"
+    end: str | None = None          # None nur bei laufendem Eintrag
+    note: str | None = None
+    reason: str = Field(..., min_length=3, max_length=500)
+    user_id: int | None = None      # nur Verwaltung: für andere Person anlegen
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+def entry_public(row) -> dict:
+    return {
+        "id": row["id"], "user_id": row["user_id"],
+        "start": to_local_str(from_db(row["start_utc"])),
+        "end": to_local_str(from_db(row["end_utc"])),
+        "running": row["end_utc"] is None,
+        "source": row["source"], "note": row["note"],
+    }
+
+
+def _audit_view(row) -> dict:
+    """Für das Protokoll gut lesbare Fassung eines Eintrags."""
+    return {"beginn": to_local_str(from_db(row["start_utc"])),
+            "ende": to_local_str(from_db(row["end_utc"])),
+            "notiz": row["note"]}
+
+
+def _check_locked(c: sqlite3.Connection, *dts: datetime | None) -> None:
+    for dt in dts:
+        if dt is None:
+            continue
+        month = dt.astimezone(TZ).strftime("%Y-%m")
+        if c.execute("SELECT 1 FROM period_locks WHERE month = ?", (month,)).fetchone():
+            raise HTTPException(409, f"Der Monat {month} ist abgeschlossen und kann nicht mehr "
+                                     "geändert werden.")
+
+
+def _validate(c: sqlite3.Connection, user_id: int, start: datetime, end: datetime | None,
+              exclude_id: int | None) -> None:
+    now = now_utc()
+    if start > now + FUTURE_TOLERANCE or (end is not None and end > now + FUTURE_TOLERANCE):
+        raise HTTPException(400, "Zeiten in der Zukunft können nicht erfasst werden.")
+    if end is not None:
+        if end <= start:
+            raise HTTPException(400, "Das Ende muss nach dem Beginn liegen.")
+        if end - start > timedelta(hours=MAX_ENTRY_HOURS):
+            raise HTTPException(400, f"Ein Abschnitt darf höchstens {MAX_ENTRY_HOURS} Stunden "
+                                     "lang sein.")
+    # Keine Überschneidung mit anderen Abschnitten derselben Person
+    far_future = "9999-12-31T00:00:00+00:00"
+    overlap = c.execute(
+        """SELECT start_utc, end_utc FROM time_entries
+           WHERE user_id = ? AND deleted_at IS NULL AND id != ?
+             AND start_utc < ? AND COALESCE(end_utc, ?) > ?""",
+        (user_id, exclude_id or -1, to_db(end) if end else far_future, far_future, to_db(start)),
+    ).fetchone()
+    if overlap:
+        s = to_local_str(from_db(overlap["start_utc"])).replace("T", " ")
+        e = to_local_str(from_db(overlap["end_utc"]))
+        e = e.replace("T", " ") if e else "läuft noch"
+        raise HTTPException(409, f"Überschneidung mit einem anderen Abschnitt ({s} bis {e}).")
+
+
+# ---------------------------------------------------------------- Stempeluhr
+@router.get("/clock/status")
+def clock_status(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        st = Calculator(c, user.id).status()
+    st["user"] = {"id": user.id, "display_name": user.display_name}
+    return st
+
+
+@router.post("/clock/start")
+def clock_start(data: ClockIn = Body(default_factory=ClockIn),
+                user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    now = now_utc()
+    with db.tx() as c:
+        if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
+                     "AND deleted_at IS NULL", (user.id,)).fetchone():
+            raise HTTPException(409, "Die Zeiterfassung läuft bereits.")
+        last = c.execute("SELECT MAX(end_utc) FROM time_entries WHERE user_id = ? "
+                         "AND deleted_at IS NULL", (user.id,)).fetchone()[0]
+        start = now
+        if last and from_db(last) > start:   # z. B. nach einer Korrektur bis "jetzt"
+            start = from_db(last)
+        _check_locked(c, start)
+        c.execute(
+            """INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, updated_at)
+               VALUES (?, ?, NULL, ?, ?, ?)""",
+            (user.id, to_db(start), data.source, to_db(now), to_db(now)),
+        )
+    with db.conn() as c:
+        return Calculator(c, user.id).status()
+
+
+@router.post("/clock/stop")
+def clock_stop(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Stopp – gleichermaßen für "Pause" und "Feierabend"."""
+    now = now_utc()
+    with db.tx() as c:
+        row = c.execute("SELECT * FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
+                        "AND deleted_at IS NULL", (user.id,)).fetchone()
+        if row is None:
+            raise HTTPException(409, "Die Zeiterfassung läuft gerade nicht.")
+        end = max(now, from_db(row["start_utc"]))
+        if end - from_db(row["start_utc"]) > timedelta(hours=MAX_ENTRY_HOURS):
+            raise HTTPException(409, "Der laufende Abschnitt ist länger als 24 Stunden. Bitte das "
+                                     "Ende unter „Meine Zeiten“ von Hand eintragen.")
+        c.execute("UPDATE time_entries SET end_utc = ?, updated_at = ? WHERE id = ?",
+                  (to_db(end), to_db(now), row["id"]))
+    with db.conn() as c:
+        return Calculator(c, user.id).status()
+
+
+# ------------------------------------------------------- Einträge/Korrekturen
+@router.get("/entries")
+def list_entries(von: date = Query(...), bis: date = Query(...), user_id: int | None = None,
+                 user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    uid = user_id or user.id
+    if not user.can_view(uid):
+        raise HTTPException(403, "Keine Berechtigung.")
+    lo, _ = day_bounds_utc(von)
+    _, hi = day_bounds_utc(bis)
+    with db.conn() as c:
+        rows = c.execute(
+            """SELECT * FROM time_entries WHERE user_id = ? AND deleted_at IS NULL
+               AND start_utc < ? AND (end_utc IS NULL OR end_utc > ?) ORDER BY start_utc""",
+            (uid, to_db(hi), to_db(lo)),
+        ).fetchall()
+    return [entry_public(r) for r in rows]
+
+
+@router.post("/entries")
+def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
+                 db: Database = Depends(get_db)):
+    uid = data.user_id or user.id
+    if not user.can_edit_times_of(uid):
+        raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
+    if data.end is None:
+        raise HTTPException(400, "Bitte Beginn und Ende angeben.")
+    start, end = parse_local(data.start), parse_local(data.end)
+    now = now_utc()
+    with db.tx() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+            raise HTTPException(404, "Unbekannte Person.")
+        _check_locked(c, start, end)
+        _validate(c, uid, start, end, None)
+        cur = c.execute(
+            """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
+                                         updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
+            (uid, to_db(start), to_db(end), data.note, to_db(now), to_db(now)),
+        )
+        row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=uid, entity="zeiteintrag",
+                  entity_id=row["id"], action="nachgetragen", new=_audit_view(row),
+                  reason=data.reason.strip())
+    return entry_public(row)
+
+
+@router.put("/entries/{entry_id}")
+def update_entry(entry_id: int, data: EntryIn, user: CurrentUser = Depends(current_user),
+                 db: Database = Depends(get_db)):
+    now = now_utc()
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM time_entries WHERE id = ? AND deleted_at IS NULL",
+                        (entry_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Eintrag nicht gefunden.")
+        if not user.can_edit_times_of(old["user_id"]):
+            raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
+        start = parse_local(data.start)
+        end = parse_local(data.end) if data.end else None
+        if end is None and old["end_utc"] is not None:
+            raise HTTPException(400, "Bitte ein Ende angeben.")
+        _check_locked(c, from_db(old["start_utc"]), from_db(old["end_utc"]), start, end)
+        _validate(c, old["user_id"], start, end, entry_id)
+        c.execute("UPDATE time_entries SET start_utc = ?, end_utc = ?, note = ?, updated_at = ? "
+                  "WHERE id = ?",
+                  (to_db(start), to_db(end) if end else None, data.note, to_db(now), entry_id))
+        new = c.execute("SELECT * FROM time_entries WHERE id = ?", (entry_id,)).fetchone()
+        if _audit_view(old) != _audit_view(new):
+            audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
+                      entity_id=entry_id, action="geaendert", old=_audit_view(old),
+                      new=_audit_view(new), reason=data.reason.strip())
+    return entry_public(new)
+
+
+@router.delete("/entries/{entry_id}")
+def delete_entry(entry_id: int, data: ReasonIn, user: CurrentUser = Depends(current_user),
+                 db: Database = Depends(get_db)):
+    now = now_utc()
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM time_entries WHERE id = ? AND deleted_at IS NULL",
+                        (entry_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Eintrag nicht gefunden.")
+        if not user.can_edit_times_of(old["user_id"]):
+            raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
+        _check_locked(c, from_db(old["start_utc"]), from_db(old["end_utc"]))
+        c.execute("UPDATE time_entries SET deleted_at = ?, updated_at = ? WHERE id = ?",
+                  (to_db(now), to_db(now), entry_id))
+        audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
+                  entity_id=entry_id, action="geloescht", old=_audit_view(old),
+                  reason=data.reason.strip())
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ Auswertungen
+@router.get("/report/month")
+def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int | None = None,
+                 user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    uid = user_id or user.id
+    if not user.can_view(uid):
+        raise HTTPException(403, "Keine Berechtigung.")
+    first, last = month_range(monat)
+    today = local_today()
+    with db.conn() as c:
+        try:
+            calc = Calculator(c, uid)
+        except ValueError:
+            raise HTTPException(404, "Unbekannte Person.")
+        days = calc.days(first, last)
+        # Zukünftige Tage zählen noch nicht zur Monatsdifferenz
+        past = [d for d in days if d.date <= today]
+        balance_end = calc.balance(min(last, today)) if first <= today else None
+        locked = bool(c.execute("SELECT 1 FROM period_locks WHERE month = ?", (monat,)).fetchone())
+        u = calc.user
+    return {
+        "month": monat,
+        "user": {"id": u["id"], "display_name": u["display_name"]},
+        "locked": locked,
+        "days": [d.to_dict() for d in days],
+        "totals": {
+            "target": sum(d.target for d in past if d.counts),
+            "worked": sum(d.net for d in past if d.counts),
+            "credited": sum(d.credited for d in past if d.counts),
+            "diff": sum(d.diff for d in past if d.counts),
+            "target_full_month": sum(d.target for d in days if d.counts),
+        },
+        "balance": balance_end,
+    }
+
+
+@router.get("/holidays")
+def holidays(jahr: int = Query(..., ge=2000, le=2100), user: CurrentUser = Depends(current_user),
+             db: Database = Depends(get_db)):
+    with db.conn() as c:
+        specials = c.execute("SELECT * FROM special_days WHERE date LIKE ? ORDER BY date",
+                             (f"{jahr}-%",)).fetchall()
+    return {
+        "holidays": [{"date": d.isoformat(), "name": n} for d, n in nrw_holidays(jahr).items()],
+        "special_days": [dict(r) for r in specials],
+    }

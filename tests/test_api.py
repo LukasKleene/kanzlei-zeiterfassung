@@ -1,0 +1,154 @@
+from datetime import timedelta
+
+from tests.conftest import Api
+from zeiterfassung.timeutil import local_today
+
+
+def test_first_login_requires_password_change(app, tmp_path):
+    import re
+    pw = re.search(r"Passwort:\s+(\S+)", (tmp_path / "ERSTES-ADMIN-PASSWORT.txt").read_text()).group(1)
+    api = Api(app)
+    api.login("admin", pw)
+    assert api.get("/api/clock/status").status_code == 403
+    assert api.post("/api/me/password", {"old_password": pw, "new_password": "kurz"}).status_code == 400
+    assert api.post("/api/me/password", {"old_password": pw, "new_password": "lang-genug-123"}).status_code == 200
+    assert api.get("/api/clock/status").status_code == 200
+
+
+def test_csrf_header_required_for_cookie_writes(make_user):
+    api, _ = make_user()
+    r = api.c.post("/api/clock/start", json={})          # ohne X-KZ-Header
+    assert r.status_code == 403
+
+
+def test_wrong_password_and_lockout(app, make_user):
+    make_user()
+    api = Api(app)
+    for _ in range(5):
+        r = api.c.post("/api/auth/login", json={"username": "mia", "password": "falsch"})
+        assert r.status_code == 401
+    r = api.c.post("/api/auth/login", json={"username": "mia", "password": "Mein-Passwort-1"})
+    assert r.status_code == 429
+
+
+def test_device_token_for_tray(app, make_user):
+    make_user()
+    c = Api(app).c
+    r = c.post("/api/auth/login", json={"username": "mia", "password": "Mein-Passwort-1",
+                                        "device": True, "label": "PC-Empfang"})
+    token = r.json()["token"]
+    c.cookies.clear()
+    h = {"Authorization": f"Bearer {token}"}
+    assert c.post("/api/clock/start", json={"source": "tray"}, headers=h).json()["running"] is True
+    assert c.post("/api/clock/stop", headers=h).json()["running"] is False
+
+
+def test_clock_start_stop(make_user):
+    api, _ = make_user()
+    assert api.post("/api/clock/start").json()["running"] is True
+    assert api.post("/api/clock/start").status_code == 409
+    st = api.post("/api/clock/stop").json()
+    assert st["running"] is False
+    assert api.post("/api/clock/stop").status_code == 409
+
+
+def test_correction_is_logged_and_visible_to_partners(app, make_user):
+    mia, mia_id = make_user("mia")
+    partner, _ = make_user("paula", role="partner")
+    other, _ = make_user("otto")
+    day = (local_today() - timedelta(days=1)).isoformat()
+
+    # Nachtragen ohne Grund geht nicht
+    r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00", "reason": ""})
+    assert r.status_code == 422
+    r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00",
+                                  "reason": "Akte zu Hause bearbeitet"})
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    # Überschneidung wird abgelehnt
+    r = mia.post("/api/entries", {"start": f"{day}T07:30", "end": f"{day}T09:00", "reason": "Test"})
+    assert r.status_code == 409
+    r = mia.put(f"/api/entries/{eid}", {"start": f"{day}T06:45", "end": f"{day}T08:00",
+                                        "reason": "Beginn war früher"})
+    assert r.status_code == 200
+    r = mia.delete(f"/api/entries/{eid}", {"reason": "doppelt erfasst"})
+    assert r.status_code == 200
+
+    log = partner.get(f"/api/audit?user_id={mia_id}").json()
+    assert [e["action"] for e in log[:3]] == ["geloescht", "geaendert", "nachgetragen"]
+    changed = log[1]
+    assert changed["old"]["beginn"] == f"{day}T07:00" and changed["new"]["beginn"] == f"{day}T06:45"
+    assert changed["reason"] == "Beginn war früher" and changed["actor"] == "Mia"
+
+    # Andere Mitarbeitende sehen das Protokoll von Mia nicht, Mia sieht ihr eigenes
+    assert other.get(f"/api/audit?user_id={mia_id}").status_code == 403
+    assert len(mia.get("/api/audit").json()) >= 3
+
+
+def test_cannot_edit_others_or_future(make_user):
+    mia, mia_id = make_user("mia")
+    partner, _ = make_user("paula", role="partner")
+    day = (local_today() - timedelta(days=1)).isoformat()
+    eid = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00",
+                                    "reason": "Nachtrag"}).json()["id"]
+    r = partner.put(f"/api/entries/{eid}", {"start": f"{day}T06:00", "end": f"{day}T08:00",
+                                            "reason": "Partner ändert"})
+    assert r.status_code == 403
+    fut = (local_today() + timedelta(days=2)).isoformat()
+    r = mia.post("/api/entries", {"start": f"{fut}T07:00", "end": f"{fut}T08:00", "reason": "Zukunft"})
+    assert r.status_code == 400
+
+
+def test_locked_month_blocks_changes(app, make_user):
+    mia, _ = make_user()
+    day = (local_today() - timedelta(days=1))
+    with app.state.db.tx() as c:
+        c.execute("INSERT INTO period_locks VALUES (?, 'x', NULL)", (day.strftime("%Y-%m"),))
+    r = mia.post("/api/entries", {"start": f"{day}T07:00", "end": f"{day}T08:00", "reason": "Nachtrag"})
+    assert r.status_code == 409
+
+
+def test_permissions_partner_overview_and_reports(make_user):
+    mia, mia_id = make_user("mia")
+    partner, _ = make_user("paula", role="partner")
+    assert mia.get("/api/partner/overview").status_code == 403
+    ov = partner.get("/api/partner/overview").json()
+    assert {u["display_name"] for u in ov} >= {"Mia", "Paula"}
+    month = local_today().strftime("%Y-%m")
+    assert partner.get(f"/api/report/month?monat={month}&user_id={mia_id}").status_code == 200
+    assert mia.get(f"/api/report/month?monat={month}").status_code == 200
+    assert mia.get("/api/admin/users").status_code == 403
+
+
+def test_last_admin_cannot_be_removed(admin_api):
+    users = admin_api.get("/api/admin/users").json()
+    me = next(u for u in users if u["username"] == "admin")
+    body = {k: me[k] for k in ("display_name", "role", "tracking_start")}
+    body.update(is_admin=False, active=True)
+    assert admin_api.put(f"/api/admin/users/{me['id']}", body).status_code == 409
+
+
+def test_audit_log_is_immutable(app, make_user):
+    import sqlite3
+    import pytest
+    make_user()
+    with pytest.raises(sqlite3.IntegrityError):
+        with app.state.db.tx() as c:
+            c.execute("DELETE FROM audit_log")
+
+
+def test_static_and_security_headers(app):
+    r = Api(app).get("/")
+    assert r.status_code == 200
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_status_shows_fresh_running_entry_and_todays_booking(admin_api, make_user):
+    mia, mia_id = make_user()
+    st = mia.post("/api/clock/start").json()
+    assert len(st["today"]["entries"]) == 1 and st["today"]["entries"][0]["running"]
+    admin_api.post(f"/api/admin/users/{mia_id}/bookings",
+                   {"date": local_today().isoformat(), "minutes": 120, "kind": "startsaldo",
+                    "reason": "Übernahme"})
+    st2 = mia.get("/api/clock/status").json()
+    assert st2["balance_until_yesterday"] - st["balance_until_yesterday"] == 120

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f3a5f">
+  <title>Zeiterfassung</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span id="kanzlei">Zeiterfassung</span></div>
+    <nav id="nav" aria-label="Hauptmenü"></nav>
+    <div class="who"><a href="#/konto" id="whoami"></a></div>
+  </header>
+  <main id="app" aria-live="polite"><p class="muted center">Wird geladen …</p></main>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="dialog"></dialog>
+  <script src="app.js"></script>
+</body>
+</html>

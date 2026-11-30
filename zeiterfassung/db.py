@@ -1,0 +1,326 @@
+"""Datenbank (SQLite) und Datenmodell.
+
+SQLite genügt für ~30 Personen locker, braucht keinen eigenen Datenbankserver
+und lässt sich als einzelne Datei sichern. Das Schema wird über nummerierte
+Migrationen gepflegt (PRAGMA user_version), damit spätere Etappen Tabellen
+ergänzen können, ohne Bestandsdaten zu verlieren.
+
+Das Schema enthält bereits Tabellen für Etappe 2 (Urlaub/Abwesenheiten,
+Stellen und Vertretungsgruppen, Prüfregeln, Benachrichtigungen) und
+Etappe 3 (Monatsabschluss, Exportläufe). Sie werden in Etappe 1 nur
+teilweise genutzt.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+MIGRATIONS: list[str] = [
+    # ------------------------------------------------------------------ 1
+    """
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    -- Personen. role: 'employee' (Mitarbeitende) oder 'partner'.
+    -- is_admin ist davon unabhängig (z. B. ein Partner, der auch Benutzer verwaltet).
+    CREATE TABLE users (
+        id                   INTEGER PRIMARY KEY,
+        username             TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        display_name         TEXT NOT NULL,
+        email                TEXT,                 -- für spätere E-Mail-Benachrichtigung
+        personnel_number     TEXT,                 -- Personalnummer für Lohn/DATEV (Etappe 3)
+        role                 TEXT NOT NULL CHECK (role IN ('employee','partner')),
+        is_admin             INTEGER NOT NULL DEFAULT 0,
+        active               INTEGER NOT NULL DEFAULT 1,
+        password_hash        TEXT NOT NULL,
+        must_change_password INTEGER NOT NULL DEFAULT 1,
+        failed_logins        INTEGER NOT NULL DEFAULT 0,
+        locked_until         TEXT,
+        entry_date           TEXT,                 -- Eintritt (JJJJ-MM-TT)
+        exit_date            TEXT,                 -- Austritt
+        tracking_start       TEXT NOT NULL,        -- ab diesem Tag zählt das Überstundenkonto
+        created_at           TEXT NOT NULL
+    );
+
+    -- Anmeldungen: Browser-Sitzungen ('web') und Geräte-Schlüssel des Tray-Clients ('device').
+    CREATE TABLE sessions (
+        token_hash   TEXT PRIMARY KEY,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        kind         TEXT NOT NULL CHECK (kind IN ('web','device')),
+        label        TEXT,
+        created_at   TEXT NOT NULL,
+        expires_at   TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL
+    );
+    CREATE INDEX sessions_user ON sessions(user_id);
+
+    -- Sollzeit-Modelle mit Gültigkeit ab einem Datum (Teilzeit, Wechsel der Stundenzahl).
+    -- Minuten je Wochentag; vacation_days_per_year für Etappe 2.
+    CREATE TABLE work_schedules (
+        id                     INTEGER PRIMARY KEY,
+        user_id                INTEGER NOT NULL REFERENCES users(id),
+        valid_from             TEXT NOT NULL,
+        mon INTEGER NOT NULL DEFAULT 0, tue INTEGER NOT NULL DEFAULT 0,
+        wed INTEGER NOT NULL DEFAULT 0, thu INTEGER NOT NULL DEFAULT 0,
+        fri INTEGER NOT NULL DEFAULT 0, sat INTEGER NOT NULL DEFAULT 0,
+        sun INTEGER NOT NULL DEFAULT 0,
+        vacation_days_per_year REAL,
+        note                   TEXT,
+        created_at             TEXT NOT NULL,
+        created_by             INTEGER REFERENCES users(id),
+        UNIQUE (user_id, valid_from)
+    );
+
+    -- Arbeitszeit-Abschnitte. Pausen sind die Lücken zwischen Abschnitten eines Tages.
+    -- Zeiten in UTC (ISO 8601). end_utc NULL = läuft gerade.
+    -- Gelöschte Einträge bleiben erhalten (deleted_at), damit nichts verschwindet.
+    CREATE TABLE time_entries (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        start_utc  TEXT NOT NULL,
+        end_utc    TEXT,
+        source     TEXT NOT NULL CHECK (source IN ('web','tray','manuell')),
+        note       TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+    );
+    CREATE INDEX time_entries_user_start ON time_entries(user_id, start_utc);
+    CREATE UNIQUE INDEX time_entries_one_running
+        ON time_entries(user_id) WHERE end_utc IS NULL AND deleted_at IS NULL;
+
+    -- Lückenloses Änderungsprotokoll. Kann technisch weder geändert noch gelöscht werden.
+    CREATE TABLE audit_log (
+        id             INTEGER PRIMARY KEY,
+        created_at     TEXT NOT NULL,
+        actor_id       INTEGER REFERENCES users(id),
+        target_user_id INTEGER REFERENCES users(id),
+        entity         TEXT NOT NULL,
+        entity_id      INTEGER,
+        action         TEXT NOT NULL,
+        old_json       TEXT,
+        new_json       TEXT,
+        reason         TEXT
+    );
+    CREATE INDEX audit_target ON audit_log(target_user_id, created_at);
+    CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'Das Protokoll ist unveränderlich'); END;
+    CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'Das Protokoll ist unveränderlich'); END;
+
+    -- Buchungen auf das Überstundenkonto außerhalb der Tageswerte
+    -- (Startsaldo bei Einführung, Auszahlung, Verfall, Korrektur).
+    CREATE TABLE overtime_bookings (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        date       TEXT NOT NULL,
+        minutes    INTEGER NOT NULL,
+        kind       TEXT NOT NULL CHECK (kind IN ('startsaldo','auszahlung','verfall','korrektur')),
+        reason     TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id)
+    );
+
+    -- Kanzleiweite Sondertage zusätzlich zu den NRW-Feiertagen,
+    -- z. B. Heiligabend halber Tag (target_factor 0.5) oder Brückentag frei (0).
+    CREATE TABLE special_days (
+        date          TEXT PRIMARY KEY,
+        name          TEXT NOT NULL,
+        target_factor REAL NOT NULL CHECK (target_factor >= 0 AND target_factor <= 1)
+    );
+
+    -- ===================== Vorbereitung Etappe 2: Urlaub & Abwesenheiten
+    CREATE TABLE absence_types (
+        code            TEXT PRIMARY KEY,
+        label           TEXT NOT NULL,
+        credits_target  INTEGER NOT NULL,   -- 1 = Tag gilt als gearbeitet (Soll wird gutgeschrieben)
+        needs_approval  INTEGER NOT NULL,   -- 1 = Partner muss entscheiden
+        counts_vacation INTEGER NOT NULL,   -- 1 = zieht Urlaubstage ab
+        active          INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO absence_types VALUES
+        ('urlaub',            'Urlaub',                      1, 1, 1, 1),
+        ('krank',             'Krankheit',                   1, 0, 0, 1),
+        ('kind_krank',        'Kind krank',                  1, 0, 0, 1),
+        ('sonderurlaub',      'Sonderurlaub',                1, 1, 0, 1),
+        ('fortbildung',       'Fortbildung / Seminar',       1, 1, 0, 1),
+        ('ueberstundenabbau', 'Überstundenabbau (Gleittag)', 0, 1, 0, 1);
+
+    CREATE TABLE absences (
+        id            INTEGER PRIMARY KEY,
+        user_id       INTEGER NOT NULL REFERENCES users(id),
+        type_code     TEXT NOT NULL REFERENCES absence_types(code),
+        start_date    TEXT NOT NULL,
+        end_date      TEXT NOT NULL,
+        start_half    INTEGER NOT NULL DEFAULT 0,  -- 1 = erster Tag nur halb
+        end_half      INTEGER NOT NULL DEFAULT 0,  -- 1 = letzter Tag nur halb
+        status        TEXT NOT NULL CHECK (status IN ('beantragt','genehmigt','abgelehnt','storniert')),
+        comment       TEXT,
+        check_result  TEXT,                        -- JSON: Problempunkte der automatischen Prüfung
+        created_at    TEXT NOT NULL,
+        created_by    INTEGER REFERENCES users(id),
+        decided_at    TEXT,
+        decided_by    INTEGER REFERENCES users(id),
+        decision_note TEXT
+    );
+    CREATE INDEX absences_user ON absences(user_id, start_date);
+
+    -- Urlaubskonto je Jahr: Anspruch und Übertrag aus dem Vorjahr.
+    CREATE TABLE vacation_accounts (
+        user_id           INTEGER NOT NULL REFERENCES users(id),
+        year              INTEGER NOT NULL,
+        entitlement_days  REAL NOT NULL,
+        carried_over_days REAL NOT NULL DEFAULT 0,
+        carryover_expires TEXT,                   -- z. B. 31.03. des Folgejahres
+        PRIMARY KEY (user_id, year)
+    );
+
+    -- Stellen / Vertretungsgruppen (konfigurierbar).
+    CREATE TABLE org_groups (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT NOT NULL UNIQUE,
+        kind        TEXT NOT NULL CHECK (kind IN ('stelle','vertretung','team')),
+        min_present INTEGER,                      -- Mindestbesetzung
+        note        TEXT
+    );
+    CREATE TABLE org_group_members (
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        user_id  INTEGER NOT NULL REFERENCES users(id),
+        role     TEXT,                            -- z. B. 'vertretung_fuer'
+        PRIMARY KEY (group_id, user_id)
+    );
+
+    -- Prüfregeln (kanzleiweit, je Gruppe oder je Person), z. B. Sperrzeiten.
+    CREATE TABLE check_rules (
+        id        INTEGER PRIMARY KEY,
+        user_id   INTEGER REFERENCES users(id),
+        group_id  INTEGER REFERENCES org_groups(id),
+        rule_type TEXT NOT NULL,
+        params    TEXT NOT NULL DEFAULT '{}',     -- JSON
+        active    INTEGER NOT NULL DEFAULT 1,
+        note      TEXT
+    );
+
+    -- Benachrichtigungen im Programm (E-Mail später).
+    CREATE TABLE notifications (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        kind       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        body       TEXT,
+        link       TEXT,
+        read_at    TEXT
+    );
+    CREATE INDEX notifications_user ON notifications(user_id, read_at);
+
+    -- ===================== Vorbereitung Etappe 3: Exporte
+    -- Abgeschlossene Monate können nicht mehr korrigiert werden.
+    CREATE TABLE period_locks (
+        month     TEXT PRIMARY KEY,               -- JJJJ-MM
+        locked_at TEXT NOT NULL,
+        locked_by INTEGER REFERENCES users(id)
+    );
+    CREATE TABLE export_runs (
+        id          INTEGER PRIMARY KEY,
+        created_at  TEXT NOT NULL,
+        created_by  INTEGER REFERENCES users(id),
+        format      TEXT NOT NULL,
+        period_from TEXT NOT NULL,
+        period_to   TEXT NOT NULL,
+        file_name   TEXT,
+        checksum    TEXT
+    );
+    """,
+]
+
+DEFAULT_SETTINGS = {
+    "kanzlei_name": "Kanzlei",
+    # Annahme: fehlende gesetzliche Pause wird nur angezeigt, nicht automatisch abgezogen.
+    "pausen_automatisch_abziehen": "0",
+}
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path), timeout=15, isolation_level=None,
+                           check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+_migrate_lock = threading.Lock()
+
+
+def migrate(path: Path | str) -> None:
+    with _migrate_lock:
+        conn = connect(path)
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+                conn.execute("BEGIN")
+                for stmt in _split_sql(sql):
+                    conn.execute(stmt)
+                conn.execute(f"PRAGMA user_version = {i}")
+                conn.execute("COMMIT")
+            for k, v in DEFAULT_SETTINGS.items():
+                conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+        finally:
+            conn.close()
+
+
+def _split_sql(script: str) -> list[str]:
+    """Teilt ein SQL-Skript in Einzelanweisungen (Trigger-Blöcke bleiben zusammen)."""
+    stmts, buf = [], ""
+    for line in script.splitlines():
+        buf += line + "\n"
+        if sqlite3.complete_statement(buf):
+            if buf.strip():
+                stmts.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        stmts.append(buf.strip())
+    return stmts
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.path = path
+        migrate(path)
+
+    @contextmanager
+    def conn(self) -> Iterator[sqlite3.Connection]:
+        c = connect(self.path)
+        try:
+            yield c
+        finally:
+            c.close()
+
+    @contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        """Schreibtransaktion: alles oder nichts."""
+        c = connect(self.path)
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                yield c
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+            else:
+                c.execute("COMMIT")
+        finally:
+            c.close()
+
+
+def get_setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
