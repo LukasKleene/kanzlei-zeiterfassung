@@ -27,6 +27,8 @@ FUTURE_TOLERANCE = timedelta(minutes=2)
 
 class ClockIn(BaseModel):
     source: str = Field("web", pattern="^(web|tray)$")
+    # Optional: tatsächlicher Arbeitsbeginn heute, z. B. "07:15" (vor dem Rechnerstart)
+    start: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class EntryIn(BaseModel):
@@ -116,17 +118,27 @@ def clock_start(data: ClockIn = Body(default_factory=ClockIn),
         if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
                      "AND deleted_at IS NULL", (user.id,)).fetchone():
             raise HTTPException(409, "Die Zeiterfassung läuft bereits.")
-        last = c.execute("SELECT MAX(end_utc) FROM time_entries WHERE user_id = ? "
-                         "AND deleted_at IS NULL", (user.id,)).fetchone()[0]
         start = now
-        if last and from_db(last) > start:   # z. B. nach einer Korrektur bis "jetzt"
-            start = from_db(last)
+        backdated = False
+        if data.start:
+            # Beginn heute um die angegebene Uhrzeit – ohne Bezug auf frühere Tage
+            start = parse_local(f"{local_today().isoformat()}T{data.start}")
+            if start > now + FUTURE_TOLERANCE:
+                raise HTTPException(400, "Der Beginn darf nicht in der Zukunft liegen.")
+            start = min(start, now)
+            backdated = now - start > FUTURE_TOLERANCE
         _check_locked(c, start)
-        c.execute(
+        _validate(c, user.id, start, None, None)
+        cur = c.execute(
             """INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, updated_at)
                VALUES (?, ?, NULL, ?, ?, ?)""",
             (user.id, to_db(start), data.source, to_db(now), to_db(now)),
         )
+        if backdated:
+            row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+            audit.log(c, actor_id=user.id, target_user_id=user.id, entity="zeiteintrag",
+                      entity_id=cur.lastrowid, action="nachgetragen", new=_audit_view(row),
+                      reason="Arbeitsbeginn beim Einstempeln geändert")
     with db.conn() as c:
         return Calculator(c, user.id).status()
 

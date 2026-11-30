@@ -203,3 +203,25 @@ def test_month_pdf(admin_api, make_user):
     assert "Arbeitszeit_" in r.headers["content-disposition"]
     other, _ = make_user("otto")
     assert other.get(f"/api/report/month.pdf?monat={month}&user_id={mia_id}").status_code == 403
+
+
+def test_clock_start_with_earlier_time(app, make_user):
+    from datetime import datetime
+    from zeiterfassung.config import TZ
+    mia, mia_id = make_user()
+    now = datetime.now(TZ)
+    if now.hour < 1:
+        return
+    # Abgeschlossener Abschnitt von gestern beeinflusst den Beginn heute nicht
+    y = (now.date() - timedelta(days=1)).isoformat()
+    mia.post("/api/entries", {"start": f"{y}T08:00", "end": f"{y}T17:00"})
+    at = (now - timedelta(minutes=45)).strftime("%H:%M")
+    st = mia.post("/api/clock/start", {"source": "web", "start": at})
+    assert st.status_code == 200, st.text
+    assert st.json()["running_since"] == f"{now.date().isoformat()}T{at}"
+    assert mia.post("/api/clock/stop").status_code == 200
+    log = mia.get("/api/audit").json()
+    assert log[0]["reason"] == "Arbeitsbeginn beim Einstempeln geändert"
+    fut = (now + timedelta(hours=1)).strftime("%H:%M") if now.hour < 23 else None
+    if fut:
+        assert mia.post("/api/clock/start", {"start": fut}).status_code == 400
