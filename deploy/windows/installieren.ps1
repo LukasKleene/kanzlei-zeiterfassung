@@ -98,7 +98,13 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 if (-not $ok) { Write-Warning "Server antwortet nicht. Bitte $Ziel\daten\server.log prüfen."; exit 1 }
 
-Write-Host ''
-Write-Host "Fertig. Die Zeiterfassung läuft unter  http://$($env:COMPUTERNAME):$Port" -ForegroundColor Green
 $pwFile = "$Ziel\daten\ERSTES-ADMIN-PASSWORT.txt"
-if (Test-Path $pwFile) { Write-Host ''; Get-Content $pwFile }
+if (Test-Path $pwFile) { Write-Host ''; Get-Content $pwFile -Encoding UTF8 }
+$url = "http://$($env:COMPUTERNAME):$Port"
+Write-Host ''
+Write-Host '============================================================' -ForegroundColor Green
+Write-Host ' Fertig. Die Zeiterfassung läuft.' -ForegroundColor Green
+Write-Host " Im Browser öffnen:  $url" -ForegroundColor Green
+Write-Host " (auf diesem Rechner auch: http://localhost:$Port)" -ForegroundColor Green
+Write-Host '============================================================' -ForegroundColor Green
+Start-Process "http://localhost:$Port"
