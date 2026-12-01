@@ -18,7 +18,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 7. **Partner sehen alles** (Übersicht, Monatsansichten, Protokoll aller Personen), **korrigieren
    aber keine fremden Zeiten**. Fremde Zeiten korrigieren darf nur, wer das Recht „Verwaltung“
    hat – ebenfalls mit Protokoll.
-8. **Mitarbeitende sehen ihr eigenes Protokoll** (Transparenz), nicht das anderer.
+8. **Das Änderungsprotokoll sehen nur Partner** – Mitarbeitende auch nicht ihr eigenes, und auch
+   die Verwaltung (ohne Partnerrolle) nicht. Gelöscht werden kann es von niemandem.
 9. **Partner sehen, wer gerade eingestempelt ist** („Jetzt“-Spalte). Falls das aus
    Datenschutzsicht oder für den Betriebsfrieden nicht gewünscht ist, lässt sich die Spalte
    ausblenden. (Für die Vertretungsplanung in Etappe 2 kann sie nützlich sein.)

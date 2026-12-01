@@ -51,11 +51,9 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
 def audit_log(user_id: int | None = None, von: date | None = None, bis: date | None = None,
               limit: int = Query(200, ge=1, le=2000),
               user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
-    """Änderungsprotokoll. Partner/Verwaltung sehen alles, alle anderen nur das eigene."""
-    if not (user.is_partner or user.is_admin):
-        if user_id not in (None, user.id):
-            raise HTTPException(403, "Keine Berechtigung.")
-        user_id = user.id
+    """Änderungsprotokoll – nur für Partner (auch nicht für die Verwaltung)."""
+    if not user.is_partner:
+        raise HTTPException(403, "Das Änderungsprotokoll ist nur für Partner einsehbar.")
     where, params = [], []
     if user_id:
         where.append("a.target_user_id = ?")
