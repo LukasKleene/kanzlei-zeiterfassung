@@ -414,3 +414,16 @@ def test_rename_user_keeps_data(app, admin_api, make_user):
     # Änderung steht im Protokoll
     log = admin_api.get(f"/api/audit?user_id={uid}")
     assert log.status_code == 200 and "Mia.Müller" in log.text
+
+
+def test_oberflaeche_mit_versionsnummer(app):
+    from fastapi.testclient import TestClient
+    from zeiterfassung import __version__
+    client = TestClient(app)
+    r = client.get("/")
+    assert r.status_code == 200
+    assert f'app.js?v={__version__}' in r.text and f'style.css?v={__version__}' in r.text
+    assert r.headers["cache-control"] == "no-cache"
+    sw = client.get("/sw.js").text
+    assert f'"{__version__}"' in sw and "__VERSION__" not in sw
+    assert client.get(f"/app.js?v={__version__}").status_code == 200

@@ -1,6 +1,7 @@
 // Service Worker: hält nur die Programmoberfläche vor, niemals personenbezogene Daten.
-const CACHE = "kz-v6";
-const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icons/icon.svg",
+const VERSION = "__VERSION__";   // setzt der Server beim Ausliefern ein
+const CACHE = "kz-" + VERSION;
+const SHELL = ["./", "style.css?v=" + VERSION, "app.js?v=" + VERSION, "manifest.webmanifest", "icons/icon.svg",
                "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -22,6 +23,6 @@ self.addEventListener("fetch", (e) => {
       const copy = resp.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return resp;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match("index.html")))
+    }).catch(() => caches.match(e.request).then((r) => r || caches.match("./")))
   );
 });
