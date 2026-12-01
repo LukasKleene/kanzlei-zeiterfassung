@@ -335,7 +335,9 @@ async function viewClock() {
       <div class="card stat"><div class="label">Diese Woche gearbeitet</div><div class="value" id="weekWorked">–</div>
         <div class="muted small">Soll diese Woche: ${st.week.target ? fmtMin(st.week.target) : "–"}</div></div>
       <div class="card stat"><div class="label">Noch offen diese Woche</div><div class="value" id="remaining">–</div></div>
-      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div></div>
+      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
+        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
+        <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
         <div class="muted small">Stand Ende letzter Woche</div></div>
@@ -350,6 +352,7 @@ async function viewClock() {
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
         Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
+        Eine Pause können Sie entweder mit „Pause“ stempeln oder nachträglich als reine Dauer ohne Uhrzeit eintragen.
         Beim ersten Einstempeln des Tages und beim Feierabend rechnet das Programm automatisch die Zeit
         fürs Hoch- bzw. Herunterfahren des Rechners dazu.
         Jede Korrektur wird protokolliert.</p>
@@ -383,14 +386,17 @@ async function viewClock() {
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
+  $("[data-act=pause]").onclick = () => pauseDialog({ date: t.date, userId: state.me.id,
+    minutes: t.break_duration, onDone: viewClock });
   $$("[data-edit]").forEach((b) => b.onclick = () => {
     const e = t.entries.find((x) => x.id === +b.dataset.edit);
-    entryDialog({ entry: e, userId: state.me.id, onDone: viewClock });
+    entryDialog({ entry: e, userId: state.me.id, onDone: viewClock,
+      dayBreak: e.start.slice(0, 10) === t.date ? t.break_duration : undefined });
   });
 }
 
 /* Dialog: Zeit nachtragen / korrigieren / löschen */
-function entryDialog({ entry, date, userId, onDone }) {
+function entryDialog({ entry, date, userId, onDone, dayBreak }) {
   const isNew = !entry;
   const running = entry && entry.running;
   const d = entry ? entry.start.slice(0, 10) : date;
@@ -404,8 +410,11 @@ function entryDialog({ entry, date, userId, onDone }) {
         <label>Von<input type="time" name="from" value="${esc(entry ? timeOf(entry.start) : "")}" required></label>
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
                   : `<label>Bis${isNew ? " (leer = läuft weiter)" : ""}<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" ${isNew ? "" : "required"}></label>`}
-        ${isNew ? `<label>Pause (Minuten)<input type="number" name="pause" min="0" max="600" step="5" value="0" inputmode="numeric"></label>` : ""}
+        ${isNew ? `<label>Pause (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="0" inputmode="numeric"></label>` : ""}
+        ${!isNew && dayBreak !== undefined ? `<label>Pause an diesem Tag (Minuten, ohne Uhrzeit)<input type="number" name="daybreak" min="0" max="600" step="5" value="${dayBreak}" inputmode="numeric"></label>` : ""}
       </div>
+      ${isNew || dayBreak !== undefined ? `<p class="muted small">Die Pause wird ohne Uhrzeit gespeichert und von der Arbeitszeit des Tages abgezogen.
+        Alternativ zählt jede Unterbrechung zwischen zwei Abschnitten als Pause.</p>` : ""}
       ${isNew ? `<p class="muted small" data-suggest>Vorbelegt mit der üblichen Arbeitszeit – bitte bestätigen oder ändern.
         Für heute genügt der tatsächliche Beginn; „Bis“ leer lassen, dann läuft die Erfassung weiter.</p>` : ""}
       <label>Begründung (freiwillig)
@@ -427,12 +436,21 @@ function entryDialog({ entry, date, userId, onDone }) {
         if (forOther) body.user_id = userId;
         const pause = parseInt(f.pause.value || "0", 10);
         if (Number.isNaN(pause) || pause < 0) throw new Error("Bitte die Pause in Minuten angeben.");
-        if (pause && !end) throw new Error("Eine Pause bitte nur zusammen mit „Bis“ eintragen.");
         body.break_minutes = pause;
         await api("POST", "/api/entries", body);
         toast(end ? "Zeit nachgetragen." : "Beginn erfasst – die Zeiterfassung läuft.");
       } else {
+        let dayBreakNew;
+        if (f.daybreak) {
+          dayBreakNew = parseInt(f.daybreak.value || "0", 10);
+          if (Number.isNaN(dayBreakNew) || dayBreakNew < 0 || dayBreakNew > 600)
+            throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+        }
         await api("PUT", `/api/entries/${entry.id}`, body);
+        if (dayBreakNew !== undefined && dayBreakNew !== dayBreak) {
+          await api("PUT", `/api/days/${d}/pause`, { minutes: dayBreakNew, reason: body.reason,
+            ...(forOther ? { user_id: userId } : {}) });
+        }
         toast("Korrektur gespeichert.");
       }
       onDone();
@@ -479,6 +497,29 @@ function entryDialog({ entry, date, userId, onDone }) {
   };
 }
 
+/* Dialog: Pause ohne Uhrzeit für einen Tag */
+function pauseDialog({ date, userId, minutes, onDone }) {
+  const forOther = userId !== state.me.id;
+  openDialog({
+    title: `Pause am ${fmtDate(date)}`,
+    body: `
+      ${forOther ? `<div class="info">Sie bearbeiten die Zeiten einer anderen Person (als Verwaltung).</div>` : ""}
+      <label>Pause (Minuten)<input type="number" name="minutes" min="0" max="600" step="5" value="${minutes || 0}" inputmode="numeric" required></label>
+      <p class="muted small">Es muss keine Uhrzeit angegeben werden. Die Pause wird von der Arbeitszeit des Tages abgezogen
+        und zählt für die gesetzliche Pause mit. Gestempelte Unterbrechungen zählen zusätzlich. 0 = keine Pause ohne Uhrzeit.</p>
+      <label>Begründung (freiwillig)<input name="reason" maxlength="500"></label>
+      <p class="muted small">Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
+    onSubmit: async (f) => {
+      const m = parseInt(f.minutes.value || "0", 10);
+      if (Number.isNaN(m) || m < 0 || m > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      await api("PUT", `/api/days/${date}/pause`, { minutes: m, reason: f.reason.value.trim(),
+        ...(forOther ? { user_id: userId } : {}) });
+      toast(m ? "Pause gespeichert." : "Pause entfernt.");
+      onDone();
+    },
+  });
+}
+
 /* ------------------------------------------------------- Monatsübersicht */
 async function loadUsers() {
   if (state.users) return state.users;
@@ -514,7 +555,8 @@ async function viewMonth() {
       <td><div class="entries">${d.entries.map((e) => canEdit
           ? `<button class="link entry-chip" data-entry='${esc(JSON.stringify(e))}'>${esc(timeOf(e.start))}–${e.running ? "läuft" : esc(timeOf(e.end))}</button>`
           : `<span class="entry-chip">${esc(timeOf(e.start))}–${e.running ? "läuft" : esc(timeOf(e.end))}</span>`).join("")}
-        ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>` : ""}</div>
+        ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>
+          <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
       <td class="num hide-sm">${d.breaks ? fmtMin(d.breaks) : ""}</td>
       <td class="num">${d.worked || d.credited ? fmtMin(d.net + d.credited) : ""}</td>
@@ -554,7 +596,14 @@ async function viewMonth() {
   if (who) who.onchange = () => { location.hash = link(month, +who.value); };
   const reload = () => viewMonth();
   $$("[data-add]").forEach((b) => b.onclick = () => entryDialog({ date: b.dataset.add, userId: uid, onDone: reload }));
-  $$("[data-entry]").forEach((b) => b.onclick = () => entryDialog({ entry: JSON.parse(b.dataset.entry), userId: uid, onDone: reload }));
+  const dayOf = (iso) => rep.days.find((x) => x.date === iso);
+  $$("[data-entry]").forEach((b) => b.onclick = () => {
+    const entry = JSON.parse(b.dataset.entry);
+    const day = dayOf(entry.start.slice(0, 10));
+    entryDialog({ entry, userId: uid, onDone: reload, dayBreak: day ? day.break_duration : undefined });
+  });
+  $$("[data-pause]").forEach((b) => b.onclick = () => pauseDialog({ date: b.dataset.pause, userId: uid,
+    minutes: dayOf(b.dataset.pause).break_duration, onDone: reload }));
 }
 
 /* ------------------------------------------------------------- Protokoll */
@@ -567,7 +616,7 @@ const ACTIONS = {
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
-  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel",
+  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -582,7 +631,7 @@ const FIELD_LABELS = {
   art: "Art", von: "von", bis: "bis", halb_beginn: "erster Tag halb", halb_ende: "letzter Tag halb", status: "Status",
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
-  urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)",
+  urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
@@ -596,12 +645,15 @@ function fmtVal(v, k) {
   if (isoDateLike(v)) return fmtDate(v);
   return String(v);
 }
+// Immer anzeigen, auch wenn unverändert (z. B. welcher Tag betroffen ist)
+const CONTEXT_FIELDS = new Set(["datum"]);
 function diffHtml(o, n) {
   if (!o && !n) return "";
   const keys = [...new Set([...Object.keys(o || {}), ...Object.keys(n || {})])];
   return keys.filter((k) => !HIDDEN_FIELDS.has(k))
-    .filter((k) => !o || !n || JSON.stringify(o[k]) !== JSON.stringify(n[k])).map((k) => {
+    .filter((k) => !o || !n || CONTEXT_FIELDS.has(k) || JSON.stringify(o[k]) !== JSON.stringify(n[k])).map((k) => {
     const lab = FIELD_LABELS[k] || k;
+    if (o && n && JSON.stringify(o[k]) === JSON.stringify(n[k])) return `${esc(lab)}: ${esc(fmtVal(n[k], k))}`;
     if (o && n) return `${esc(lab)}: <del>${esc(fmtVal(o[k], k))}</del> → <ins>${esc(fmtVal(n[k], k))}</ins>`;
     if (n) return `${esc(lab)}: <ins>${esc(fmtVal(n[k], k))}</ins>`;
     return `${esc(lab)}: <del>${esc(fmtVal(o[k], k))}</del>`;

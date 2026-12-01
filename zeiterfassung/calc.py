@@ -3,9 +3,10 @@
 Begriffe:
   Soll       – Sollzeit des Tages laut gültigem Sollzeit-Modell (0 an Feiertagen)
   Ist        – Summe der Arbeitsabschnitte des Tages
-  Pause      – Lücken zwischen den Abschnitten eines Tages
+  Pause      – Lücken zwischen den Abschnitten eines Tages plus eine ohne Uhrzeit
+               eingetragene Pausendauer (wird von der Arbeitszeit abgezogen)
   Gutschrift – Sollzeit, die bei Abwesenheit (Urlaub, Krankheit …) als gearbeitet gilt
-  Differenz  – Ist (ggf. abzüglich fehlender Pause) + Gutschrift − Soll
+  Differenz  – Ist (abzüglich Pausendauer, ggf. fehlender Pause) + Gutschrift − Soll
 """
 
 from __future__ import annotations
@@ -61,7 +62,8 @@ class DayResult:
     absence: dict | None = None
     credited: int = 0
     worked: int = 0
-    breaks: int = 0
+    breaks: int = 0              # Lücken + Pausendauer
+    break_duration: int = 0      # ohne Uhrzeit eingetragene Pause (Minuten)
     qualifying_breaks: int = 0
     required_break: int = 0
     missing_break: int = 0
@@ -86,6 +88,7 @@ class DayResult:
             "credited": self.credited,
             "worked": self.worked,
             "breaks": self.breaks,
+            "break_duration": self.break_duration,
             "required_break": self.required_break,
             "missing_break": self.missing_break,
             "deducted": self.deducted,
@@ -167,13 +170,21 @@ class Calculator:
         ).fetchall()
 
     # ------------------------------------------------------------ Berechnung
+    def _day_breaks(self, start: date, end: date) -> dict[str, int]:
+        rows = self.conn.execute(
+            "SELECT date, minutes FROM day_breaks WHERE user_id = ? AND date BETWEEN ? AND ?",
+            (self.user_id, start.isoformat(), end.isoformat()),
+        ).fetchall()
+        return {r["date"]: r["minutes"] for r in rows}
+
     def days(self, start: date, end: date) -> list[DayResult]:
         intervals = self._load_intervals(start - timedelta(days=1), end)
         absences = self._absences(start, end)
+        day_breaks = self._day_breaks(start, end)
         results = []
         d = start
         while d <= end:
-            results.append(self._day(d, intervals, absences))
+            results.append(self._day(d, intervals, absences, day_breaks.get(d.isoformat(), 0)))
             d += timedelta(days=1)
         return results
 
@@ -187,7 +198,7 @@ class Calculator:
             return None
         return minutes_between(max(prev_ends), min(starts))
 
-    def _day(self, d: date, intervals, absences) -> DayResult:
+    def _day(self, d: date, intervals, absences, break_duration: int = 0) -> DayResult:
         r = DayResult(date=d)
         lo, hi = day_bounds_utc(d)
         tracking_start = date.fromisoformat(self.user["tracking_start"])
@@ -254,10 +265,16 @@ class Calculator:
                 merged[-1][1] = max(merged[-1][1], e)
             else:
                 merged.append([s, e])
-        r.worked = sum(minutes_between(s, e) for s, e in merged)
+        # worked = Summe der Abschnitte; die Pausendauer ohne Uhrzeit liegt innerhalb davon
+        # und wird abgezogen (höchstens so viel, wie an dem Tag erfasst ist).
+        gross = sum(minutes_between(s, e) for s, e in merged)
+        r.break_duration = min(break_duration, gross)
+        r.worked = gross - r.break_duration
         gaps = [minutes_between(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
-        r.breaks = sum(gaps)
-        r.qualifying_breaks = sum(g for g in gaps if g >= MIN_BREAK_SEGMENT)
+        r.breaks = sum(gaps) + r.break_duration
+        # § 4 ArbZG: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
+        # in Abschnitten von mindestens 15 Minuten genommen)
+        r.qualifying_breaks = sum(g for g in gaps if g >= MIN_BREAK_SEGMENT) + r.break_duration
         if merged:
             r.first_start, r.last_end = merged[0][0], merged[-1][1]
 
@@ -270,6 +287,9 @@ class Calculator:
         r.net = r.worked - r.deducted
         r.diff = r.net + r.credited - r.target
         self._hints(r, merged, self._rest_before(lo, hi, intervals))
+        if break_duration > r.break_duration and not r.running:
+            r.hints.append(f"Eingetragene Pause ({_fmt(break_duration)} h) ist länger als die "
+                           f"erfasste Zeit des Tages.")
         return r
 
     def _hints(self, r: DayResult, merged, rest: int | None) -> None:
@@ -281,9 +301,10 @@ class Calculator:
             r.hints.append(txt)
         if r.worked > MAX_DAILY:
             r.hints.append(f"Mehr als 10 Stunden gearbeitet ({_fmt(r.worked)} h, § 3 ArbZG).")
-        # Blöcke ohne ausreichende Pause (Lücken < 15 Min. zählen nicht als Pause)
+        # Blöcke ohne ausreichende Pause (Lücken < 15 Min. zählen nicht als Pause).
+        # Bei einer Pause ohne Uhrzeit ist unbekannt, wann sie lag – dann kein Hinweis.
         block_start = None
-        for i, (s, e) in enumerate(merged):
+        for i, (s, e) in enumerate([] if r.break_duration >= MIN_BREAK_SEGMENT else merged):
             if block_start is None:
                 block_start = s
             nxt = merged[i + 1][0] if i + 1 < len(merged) else None
