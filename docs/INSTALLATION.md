@@ -77,6 +77,9 @@ C:\Kanzlei-Zeiterfassung\venv\Scripts\python.exe -m zeiterfassung admin-passwort
 ```
 Docker: `docker compose exec zeiterfassung python -m zeiterfassung admin-passwort`
 
+Wurde das Konto `admin` umbenannt, den Benutzernamen anhängen, z. B. `… admin-passwort m.müller`.
+Ohne Namen wird – falls es kein Konto `admin` mehr gibt – das älteste Verwaltungskonto zurückgesetzt.
+
 ## Tray-Programm auf den Arbeitsplätzen
 
 Siehe [tray-client/LIESMICH.md](../tray-client/LIESMICH.md). Kurz: Ordner `tray-client` auf ein

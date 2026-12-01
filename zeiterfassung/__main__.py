@@ -2,7 +2,7 @@
 
 Weitere Befehle:
   python -m zeiterfassung sichern            sofortige Datenbanksicherung
-  python -m zeiterfassung admin-passwort     setzt ein neues Passwort für 'admin' (Notfall)
+  python -m zeiterfassung admin-passwort [name]   neues Passwort für 'admin' bzw. [name] (Notfall)
 """
 
 from __future__ import annotations
@@ -31,16 +31,22 @@ def main() -> None:
         db = Database(cfg.db_path)
         pw = generate_initial_password()
         with db.tx() as c:
-            row = c.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
+            name = sys.argv[2] if len(sys.argv) > 2 else "admin"
+            row = c.execute("SELECT id, username FROM users WHERE username_key(username) = "
+                            "username_key(?)", (name,)).fetchone()
+            if row is None and len(sys.argv) <= 2:
+                # 'admin' wurde umbenannt: ältestes Verwaltungskonto nehmen
+                row = c.execute("SELECT id, username FROM users WHERE is_admin = 1 "
+                                "ORDER BY id LIMIT 1").fetchone()
             if row is None:
-                sys.exit("Kein Konto 'admin' vorhanden.")
+                sys.exit(f"Kein Konto '{name}' vorhanden.")
             c.execute("UPDATE users SET password_hash = ?, must_change_password = 1, active = 1, "
                       "is_admin = 1, failed_logins = 0, locked_until = NULL WHERE id = ?",
                       (hash_password(pw), row["id"]))
             audit.log(c, actor_id=None, target_user_id=row["id"], entity="benutzer",
                       entity_id=row["id"], action="passwort_zurueckgesetzt",
                       reason="Notfall-Zurücksetzung am Server")
-        print(f"Neues Passwort für 'admin': {pw}")
+        print(f"Neues Passwort für '{row['username']}': {pw}")
         return
     if cmd != "start":
         sys.exit(__doc__)

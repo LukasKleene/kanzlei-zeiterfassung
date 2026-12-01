@@ -230,7 +230,7 @@ function renderLogin() {
     const err = $(".error", f);
     err.hidden = true;
     try {
-      const d = await api("POST", "/api/auth/login", { username: f.username.value, password: f.password.value });
+      const d = await api("POST", "/api/auth/login", { username: f.username.value.normalize("NFC"), password: f.password.value });
       state.me = d.user;
       await boot();
     } catch (ex) {
@@ -748,7 +748,7 @@ async function viewAdmin(parts) {
     body: `
       <div class="form-grid">
         <label>Name<input name="display_name" required placeholder="Vorname Nachname"></label>
-        <label>Benutzername<input name="username" required pattern="[A-Za-z0-9._-]+" placeholder="z. B. m.muster"></label>
+        <label>Benutzername<input name="username" required pattern="[A-Za-z0-9ÄÖÜäöüß._\-]+" title="Buchstaben (auch ä, ö, ü, ß), Ziffern, Punkt, Unterstrich oder Bindestrich" placeholder="z. B. m.müller"></label>
         <label>Rolle<select name="role"><option value="employee">Mitarbeitende</option><option value="partner">Partner</option></select></label>
         <label>Personalnummer (optional)<input name="personnel_number"></label>
         <label>Eintritt (optional)<input type="date" name="entry_date"></label>
@@ -762,7 +762,7 @@ async function viewAdmin(parts) {
     onSubmit: async (f) => {
       const week = readWeek(f);
       const body = {
-        username: f.username.value.trim(), display_name: f.display_name.value.trim(), role: f.role.value,
+        username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value,
         is_admin: f.is_admin.checked, personnel_number: f.personnel_number.value.trim() || null,
         entry_date: f.entry_date.value || null, tracking_start: f.tracking_start.value,
         schedule: { valid_from: f.entry_date.value && f.entry_date.value < f.tracking_start.value ? f.entry_date.value : f.tracking_start.value,
@@ -792,7 +792,7 @@ async function viewAdminPerson(id) {
       <form id="stamm">
         <div class="form-grid">
           <label>Name<input name="display_name" value="${esc(u.display_name)}" required></label>
-          <label>Benutzername<input value="${esc(u.username)}" disabled></label>
+          <label>Benutzername<input name="username" value="${esc(u.username)}" required minlength="2" maxlength="50" pattern="[A-Za-z0-9ÄÖÜäöüß._\-]+" title="Buchstaben (auch ä, ö, ü, ß), Ziffern, Punkt, Unterstrich oder Bindestrich"></label>
           <label>Rolle<select name="role"><option value="employee" ${u.role === "employee" ? "selected" : ""}>Mitarbeitende</option>
             <option value="partner" ${u.role === "partner" ? "selected" : ""}>Partner</option></select></label>
           <label>E-Mail (für spätere Benachrichtigungen)<input type="email" name="email" value="${esc(u.email || "")}"></label>
@@ -837,12 +837,13 @@ async function viewAdminPerson(id) {
     err.hidden = true;
     try {
       await api("PUT", `/api/admin/users/${id}`, {
-        display_name: f.display_name.value.trim(), role: f.role.value, email: f.email.value.trim() || null,
+        username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value, email: f.email.value.trim() || null,
         personnel_number: f.personnel_number.value.trim() || null, entry_date: f.entry_date.value || null,
         exit_date: f.exit_date.value || null, tracking_start: f.tracking_start.value,
         is_admin: f.is_admin.checked, active: f.active.checked,
       });
       state.users = null;
+      if (id === state.me.id) state.me.username = f.username.value.trim().normalize("NFC");
       toast("Gespeichert.");
       reload();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }

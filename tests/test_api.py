@@ -354,3 +354,53 @@ def test_pc_minutes_added_on_first_clock_in_and_feierabend(app, make_user, admin
     otto.post("/api/clock/stop")
     e = entries(otto)[0]
     assert 0 <= mins(stamp, e["start"]) <= 1 and 0 <= mins(e["start"], e["end"]) <= 1
+
+
+def test_username_with_umlauts(app, admin_api, make_user):
+    make_user("jürgen.müller")
+    # Anmeldung unabhängig von Groß-/Kleinschreibung, auch bei Umlauten
+    for name in ("jürgen.müller", "JÜRGEN.MÜLLER", "Jürgen.Müller",
+                 "jürgen.müller"):        # zerlegte Form (u + Trema)
+        Api(app).login(name, "Mein-Passwort-1")
+    # Gleicher Name in anderer Schreibweise ist schon vergeben
+    r = admin_api.post("/api/admin/users", {"username": "JÜRGEN.MÜLLER", "display_name": "X Y"})
+    assert r.status_code == 409
+    # Zerlegt eingegebene Namen werden zusammengesetzt (NFC) gespeichert
+    r = admin_api.post("/api/admin/users", {"username": "Straße-ö", "display_name": "X Y"})
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["username"] == "Straße-ö"
+    # Andere Sonderzeichen bleiben verboten
+    for bad in ("an na", "anna@kanzlei", "Zoë"):
+        r = admin_api.post("/api/admin/users", {"username": bad, "display_name": "X Y"})
+        assert r.status_code == 422, bad
+
+
+def test_ascii_usernames_still_case_insensitive(app, make_user):
+    make_user("mia")
+    Api(app).login("MIA", "Mein-Passwort-1")
+
+
+def test_rename_user_keeps_data(app, admin_api, make_user):
+    api, uid = make_user("mia")
+    make_user("tom")
+    api.post("/api/clock/start", {})
+    base = {"display_name": "Mia", "role": "employee", "is_admin": False, "active": True,
+            "tracking_start": "2026-01-01"}
+    # Schon vergeben (auch in anderer Schreibweise) -> abgelehnt
+    assert admin_api.put(f"/api/admin/users/{uid}", {**base, "username": "TOM"}).status_code == 409
+    assert admin_api.put(f"/api/admin/users/{uid}", {**base, "username": "a b"}).status_code == 422
+    # Umbenennen klappt, Groß-/Kleinschreibung des eigenen Namens ändern auch
+    r = admin_api.put(f"/api/admin/users/{uid}", {**base, "username": "mia.müller"})
+    assert r.status_code == 200, r.text
+    assert r.json()["username"] == "mia.müller"
+    assert admin_api.put(f"/api/admin/users/{uid}", {**base, "username": "Mia.Müller"}).status_code == 200
+    # Ohne Benutzername bleibt er unverändert (ältere Oberfläche)
+    assert admin_api.put(f"/api/admin/users/{uid}", base).json()["username"] == "Mia.Müller"
+    # Bestehende Anmeldung und laufende Zeit bleiben erhalten
+    assert api.get("/api/clock/status").json()["running"] is True
+    # Anmeldung nur noch mit dem neuen Namen
+    assert Api(app).c.post("/api/auth/login", json={"username": "mia", "password": "Mein-Passwort-1"}).status_code == 401
+    Api(app).login("mia.müller", "Mein-Passwort-1")
+    # Änderung steht im Protokoll
+    log = admin_api.get(f"/api/audit?user_id={uid}")
+    assert log.status_code == 200 and "Mia.Müller" in log.text
