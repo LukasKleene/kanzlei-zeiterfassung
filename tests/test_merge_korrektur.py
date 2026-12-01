@@ -157,3 +157,108 @@ def test_employee_can_only_correct_three_workdays_back(app, make_user, admin_api
     assert admin_api.put("/api/admin/settings", s).status_code == 200
     assert mia.get("/api/me").json()["user"]["korrektur_ab"] is None
     assert mia.delete(f"/api/entries/{old_id}").status_code == 200
+
+
+# ------------------------------------------------------------- Korrekturanträge
+def test_correction_request_flow(app, make_user, admin_api):
+    mia, mia_id = make_user("mia")
+    otto, _ = make_user("otto")
+    paula, paula_id = make_user("paula", role="partner")
+    peter, _ = make_user("peter", role="partner")
+    old = (earliest_date(3) - timedelta(days=1)).isoformat()
+    ok = earliest_date(3).isoformat()
+
+    # Im Korrekturzeitraum: direkt korrigieren, kein Antrag
+    r = mia.post("/api/korrekturantraege", {"kind": "nachtragen", "start": f"{ok}T08:00",
+                                            "end": f"{ok}T12:00", "reason": "vergessen"})
+    assert r.status_code == 400
+    # Begründung ist Pflicht
+    assert mia.post("/api/korrekturantraege", {"kind": "nachtragen", "start": f"{old}T08:00",
+                                               "end": f"{old}T12:00", "reason": " "}).status_code == 400
+    r = mia.post("/api/korrekturantraege", {"kind": "nachtragen", "start": f"{old}T08:00",
+                                            "end": f"{old}T12:00", "minutes": 15,
+                                            "reason": "Termin außer Haus"})
+    assert r.status_code == 200, r.text
+    nachtrag = r.json()
+    assert nachtrag["status"] == "beantragt" and nachtrag["can_withdraw"]
+    assert _entries(mia, old) == []                                      # noch nicht übernommen
+
+    # Partner werden benachrichtigt; Anträge sehen nur Antragsteller und Partner
+    titles = [n["title"] for n in paula.get("/api/notifications").json()["items"]]
+    assert any("Korrekturantrag: Mia" in t for t in titles)
+    assert otto.get("/api/korrekturantraege").json() == []
+    assert admin_api.get("/api/korrekturantraege").json() == []
+    assert [x["id"] for x in paula.get("/api/korrekturantraege").json()] == [nachtrag["id"]]
+    assert paula.get("/api/korrekturantraege").json()[0]["can_decide"]
+
+    # Nur Partner entscheiden; Ablehnung braucht Begründung
+    assert mia.post(f"/api/korrekturantraege/{nachtrag['id']}/entscheidung",
+                    {"approve": True}).status_code == 403
+    assert paula.post(f"/api/korrekturantraege/{nachtrag['id']}/entscheidung",
+                      {"approve": False}).status_code == 400
+    r = paula.post(f"/api/korrekturantraege/{nachtrag['id']}/entscheidung", {"approve": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "genehmigt" and r.json()["decided_by_name"] == "Paula"
+    assert _entries(mia, old) == [("08:00", "12:00")]
+    d = next(x for x in mia.get(f"/api/report/month?monat={old[:7]}").json()["days"]
+             if x["date"] == old)
+    assert d["break_duration"] == 15
+    assert paula.post(f"/api/korrekturantraege/{nachtrag['id']}/entscheidung",
+                      {"approve": True}).status_code == 409
+    log = paula.get(f"/api/audit?user_id={mia_id}").json()
+    entry_log = next(x for x in log if x["entity"] == "zeiteintrag")
+    assert entry_log["actor_id"] == paula_id
+    assert entry_log["reason"] == "Korrekturantrag genehmigt: Termin außer Haus"
+    assert any(x["entity"] == "korrekturantrag" and x["action"] == "genehmigt" for x in log)
+    titles = [n["title"] for n in mia.get("/api/notifications").json()["items"]]
+    assert any("Korrekturantrag genehmigt von Paula" in t for t in titles)
+
+    # Ändern (angrenzend -> wird zusammengeführt), abgelehnt bzw. genehmigt
+    eid = mia.get(f"/api/entries?von={old}&bis={old}").json()[0]["id"]
+    r = mia.post("/api/korrekturantraege", {"kind": "aendern", "entry_id": eid,
+                                            "start": f"{old}T07:00", "end": f"{old}T12:00",
+                                            "reason": "früher angefangen"})
+    assert r.status_code == 200, r.text
+    rej = paula.post(f"/api/korrekturantraege/{r.json()['id']}/entscheidung",
+                     {"approve": False, "note": "Bitte Nachweis"})
+    assert rej.json()["status"] == "abgelehnt" and rej.json()["decision_note"] == "Bitte Nachweis"
+    assert _entries(mia, old) == [("08:00", "12:00")]
+    r = mia.post("/api/korrekturantraege", {"kind": "aendern", "entry_id": eid,
+                                            "start": f"{old}T08:00", "end": f"{old}T13:00",
+                                            "reason": "länger geblieben"})
+    assert peter.post(f"/api/korrekturantraege/{r.json()['id']}/entscheidung",
+                      {"approve": True}).status_code == 200
+    assert _entries(mia, old) == [("08:00", "13:00")]
+
+    # Pause und Löschen; Zurückziehen
+    r = mia.post("/api/korrekturantraege", {"kind": "pause", "datum": old, "minutes": 30,
+                                            "reason": "Pause falsch"})
+    assert r.status_code == 200 and r.json()["old"] == {"pause_min": 15}
+    w = mia.post(f"/api/korrekturantraege/{r.json()['id']}/zurueckziehen")
+    assert w.json()["status"] == "zurueckgezogen"
+    assert paula.post(f"/api/korrekturantraege/{r.json()['id']}/entscheidung",
+                      {"approve": True}).status_code == 409
+    r = mia.post("/api/korrekturantraege", {"kind": "loeschen", "entry_id": eid,
+                                            "reason": "doppelt erfasst"})
+    assert otto.post(f"/api/korrekturantraege/{r.json()['id']}/zurueckziehen").status_code == 403
+    assert paula.post(f"/api/korrekturantraege/{r.json()['id']}/entscheidung",
+                      {"approve": True}).status_code == 200
+    assert _entries(mia, old) == []
+
+
+def test_correction_request_checks_overlap_and_own_partner_request(app, make_user):
+    mia, mia_id = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    old = (earliest_date(3) - timedelta(days=1)).isoformat()
+    add(app.state.db, mia_id, f"{old}T08:00", f"{old}T12:00")
+    r = mia.post("/api/korrekturantraege", {"kind": "nachtragen", "start": f"{old}T11:00",
+                                            "end": f"{old}T13:00", "reason": "vergessen"})
+    assert r.status_code == 409 and "Überschneidung" in r.json()["detail"]
+    assert mia.get("/api/korrekturantraege").json() == []
+    # Partner korrigieren direkt und brauchen keinen Antrag
+    assert paula.post("/api/korrekturantraege", {"kind": "pause", "datum": old, "minutes": 30,
+                                                 "reason": "test"}).status_code == 400
+    # Abschnitt einer anderen Person kann nicht beantragt werden
+    other = paula.post("/api/entries", {"start": f"{old}T08:00", "end": f"{old}T09:00"}).json()
+    assert mia.post("/api/korrekturantraege", {"kind": "loeschen", "entry_id": other["id"],
+                                               "reason": "weg"}).status_code == 404

@@ -69,4 +69,4 @@ def check(c: sqlite3.Connection, user, *days: date | datetime | None) -> None:
             raise HTTPException(
                 403, f"Zeiten können nur bis zum {first.strftime('%d.%m.%Y')} rückwirkend "
                      f"korrigiert werden ({workdays_setting(c)} Werktage). Für ältere Tage "
-                     "bitte an die Verwaltung wenden.")
+                     "bitte einen Korrekturantrag an die Partner stellen.")

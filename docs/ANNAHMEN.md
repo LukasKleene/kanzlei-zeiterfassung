@@ -181,3 +181,10 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     NRW-Feiertage zählen nicht mit. Beispiel: Am Montag geht es bis zum Mittwoch der Vorwoche.
     Partner und Verwaltung sind nicht eingeschränkt. Die Zahl ist unter Verwaltung › Einstellungen
     einstellbar (0 = unbegrenzt).
+52. **Korrekturantrag für ältere Tage.** Liegt ein Tag außerhalb des Korrekturzeitraums, wird die
+    Änderung im selben Formular als Korrekturantrag gestellt (Begründung Pflicht): nachtragen,
+    ändern, löschen oder Pausendauer. Alle Partner werden über die Glocke benachrichtigt; ein Partner
+    (nicht der Antragsteller selbst) genehmigt oder lehnt mit Begründung ab. Erst bei Genehmigung
+    wird die Änderung übernommen und – mit dem Partner als Bearbeiter – protokolliert. Anträge
+    sehen nur die antragstellende Person und die Partner (Seite „Korrekturanträge“, erreichbar über
+    „Meine Zeiten“ bzw. die Übersicht). Offene Anträge können zurückgezogen werden.

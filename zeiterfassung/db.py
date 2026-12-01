@@ -286,6 +286,31 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (user_id, date)
     );
     """,
+    # ------------------------------------------------------------------ 4
+    # Korrekturanträge: Nach Ablauf des Korrekturzeitraums (Einstellung korrektur_werktage)
+    # beantragen Mitarbeitende Änderungen an ihren Zeiten; ein Partner entscheidet.
+    """
+    CREATE TABLE correction_requests (
+        id            INTEGER PRIMARY KEY,
+        user_id       INTEGER NOT NULL REFERENCES users(id),
+        kind          TEXT NOT NULL CHECK (kind IN ('nachtragen','aendern','loeschen','pause')),
+        entry_id      INTEGER REFERENCES time_entries(id),   -- bei aendern/loeschen
+        date          TEXT NOT NULL,                         -- betroffener Ortstag JJJJ-MM-TT
+        start_utc     TEXT,                                  -- neuer Beginn (nachtragen/aendern)
+        end_utc       TEXT,                                  -- neues Ende (nachtragen/aendern)
+        minutes       INTEGER,                               -- Pause (pause) bzw. Pause beim Nachtragen
+        note          TEXT,
+        old_json      TEXT,                                  -- Stand bei Antragstellung
+        reason        TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'beantragt'
+                      CHECK (status IN ('beantragt','genehmigt','abgelehnt','zurueckgezogen')),
+        created_at    TEXT NOT NULL,
+        decided_at    TEXT,
+        decided_by    INTEGER REFERENCES users(id),
+        decision_note TEXT
+    );
+    CREATE INDEX correction_requests_status ON correction_requests(status, user_id);
+    """,
 ]
 
 DEFAULT_SETTINGS = {

@@ -211,6 +211,7 @@ function route() {
   const views = {
     "": viewClock, zeiten: viewMonth, protokoll: viewAudit, partner: viewPartner,
     verwaltung: viewAdmin, konto: viewAccount, urlaub: viewVacation, nachrichten: viewNotifications,
+    korrekturen: viewCorrections,
   };
   const view = views[parts[0] || ""] || viewClock;
   view(parts.slice(1)).catch((e) => {
@@ -401,15 +402,23 @@ async function viewClock() {
 function korrekturAb(userId) {
   return userId === state.me.id ? state.me.korrektur_ab || null : null;
 }
+const isAntrag = (first, ...days) => !!first && days.some((d) => d && d < first);
 function korrekturHinweis(first, day) {
   if (!first) return "";
-  const text = `Zeiten können nur bis zum ${fmtDate(first)} rückwirkend korrigiert werden
-    (${state.me.korrektur_werktage} Werktage, Wochenenden und Feiertage zählen nicht). Für ältere Tage bitte an die Verwaltung wenden.`;
-  return day && day < first ? `<div class="error">${text}</div>` : `<p class="muted small">${text}</p>`;
+  return `<div class="info" data-antrag ${isAntrag(first, day) ? "" : "hidden"}>Dieser Tag liegt mehr als
+      ${state.me.korrektur_werktage} Werktage zurück. Ihre Änderung wird als <b>Korrekturantrag</b> den Partnern vorgelegt
+      und erst nach Genehmigung übernommen.</div>
+    <p class="muted small">Direkt korrigieren können Sie Tage ab dem ${fmtDate(first)}
+      (${state.me.korrektur_werktage} Werktage zurück, Wochenenden und Feiertage zählen nicht).</p>`;
 }
-function checkKorrektur(first, ...days) {
-  if (first && days.some((d) => d && d < first))
-    throw new Error(`Zeiten können nur bis zum ${fmtDate(first)} rückwirkend korrigiert werden. Für ältere Tage bitte an die Verwaltung wenden.`);
+function antragReason(f) {
+  const r = f.reason.value.trim();
+  if (r.length < 3) throw new Error("Bitte für den Korrekturantrag kurz begründen.");
+  return r;
+}
+async function stellAntrag(body) {
+  await api("POST", "/api/korrekturantraege", body);
+  toast("Korrekturantrag gestellt – die Partner werden benachrichtigt.");
 }
 
 function entryDialog({ entry, date, userId, onDone, dayBreak }) {
@@ -420,11 +429,12 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
   const first = korrekturAb(userId);
   openDialog({
     title: isNew ? "Arbeitszeit nachtragen" : running ? "Beginn korrigieren" : "Arbeitszeit korrigieren",
+    submitLabel: isAntrag(first, d) ? "Antrag stellen" : "Speichern",
     body: `
       ${forOther ? `<div class="info">Sie bearbeiten die Zeiten einer anderen Person (als Verwaltung).</div>` : ""}
       ${korrekturHinweis(first, d)}
       <div class="form-grid">
-        <label>Datum<input type="date" name="date" value="${esc(d)}" ${first ? `min="${first}"` : ""} max="${todayIso()}" required></label>
+        <label>Datum<input type="date" name="date" value="${esc(d)}" max="${todayIso()}" required></label>
         <label>Von<input type="time" name="from" value="${esc(entry ? timeOf(entry.start) : "")}" required></label>
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
                   : `<label>Bis${isNew ? " (leer = läuft weiter)" : ""}<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" ${isNew ? "" : "required"}></label>`}
@@ -435,7 +445,7 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
         Alternativ zählt jede Unterbrechung zwischen zwei Abschnitten als Pause.</p>` : ""}
       ${isNew ? `<p class="muted small" data-suggest>Vorbelegt mit der üblichen Arbeitszeit – bitte bestätigen oder ändern.
         Für heute genügt der tatsächliche Beginn; „Bis“ leer lassen, dann läuft die Erfassung weiter.</p>` : ""}
-      <label>Begründung (freiwillig)
+      <label>Begründung (freiwillig, beim Korrekturantrag Pflicht)
         <input name="reason" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
       <p class="muted small">Die Änderung wird mit altem und neuem Wert protokolliert und ist für die Partner sichtbar.</p>
       <p class="muted small">Liegt „Bis“ vor „Von“, wird das Ende am Folgetag angenommen.</p>
@@ -443,7 +453,6 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
     onSubmit: async (f) => {
       if (!f.date.value || !f.from.value) throw new Error("Bitte Datum und Beginn angeben.");
       if (!isNew && !running && !f.to.value) throw new Error("Bitte auch das Ende angeben.");
-      checkKorrektur(first, d, f.date.value);
       const start = `${f.date.value}T${f.from.value}`;
       let end = null;
       if (!running && f.to.value) {
@@ -451,6 +460,25 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
         end = `${endDate}T${f.to.value}`;
       }
       const body = { start, end, reason: f.reason.value.trim(), note: entry ? entry.note : null };
+      if (isAntrag(first, isNew ? f.date.value : d, f.date.value)) {
+        const reason = antragReason(f);
+        if (!end) throw new Error("Bitte für den Korrekturantrag auch das Ende angeben.");
+        if (isNew) {
+          const pause = parseInt(f.pause.value || "0", 10);
+          if (Number.isNaN(pause) || pause < 0) throw new Error("Bitte die Pause in Minuten angeben.");
+          await stellAntrag({ kind: "nachtragen", start, end, minutes: pause, reason });
+        } else {
+          const startChanged = start !== entry.start || end !== entry.end;
+          const db = f.daybreak ? parseInt(f.daybreak.value || "0", 10) : undefined;
+          if (db !== undefined && (Number.isNaN(db) || db < 0 || db > 600))
+            throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+          if (!startChanged && (db === undefined || db === dayBreak)) throw new Error("Es wurde nichts geändert.");
+          if (startChanged) await stellAntrag({ kind: "aendern", entry_id: entry.id, start, end, note: entry.note, reason });
+          if (db !== undefined && db !== dayBreak) await stellAntrag({ kind: "pause", datum: d, minutes: db, reason });
+        }
+        onDone();
+        return;
+      }
       if (isNew) {
         if (forOther) body.user_id = userId;
         const pause = parseInt(f.pause.value || "0", 10);
@@ -496,20 +524,30 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
       } catch { /* ohne Vorschlag weiter */ }
     };
     form.date.addEventListener("change", suggest);
+    const box = $("[data-antrag]", form);
+    if (box) form.date.addEventListener("change", () => {
+      box.hidden = !isAntrag(first, form.date.value);
+      $("button[type=submit]", form).textContent = box.hidden ? "Speichern" : "Antrag stellen";
+    });
     suggest();
   }
   const del = $("#dialog [data-del]");
   if (del) del.onclick = () => {
     $("#dialog").close();
+    const antrag = isAntrag(first, d);
     openDialog({
-      title: "Abschnitt löschen",
+      title: antrag ? "Löschen beantragen" : "Abschnitt löschen",
       body: `<p>${esc(fmtDate(entry.start))}, ${esc(timeOf(entry.start))} – ${entry.running ? "läuft" : esc(timeOf(entry.end))}</p>
-             <label>Begründung (freiwillig)<input name="reason" maxlength="500"></label>
+             ${korrekturHinweis(first, d)}
+             <label>Begründung ${antrag ? "(Pflicht)" : "(freiwillig)"}<input name="reason" maxlength="500"></label>
              <p class="muted small">Das Löschen wird protokolliert.</p>`,
-      submitLabel: "Löschen", danger: true,
+      submitLabel: antrag ? "Antrag stellen" : "Löschen", danger: true,
       onSubmit: async (f) => {
-        await api("DELETE", `/api/entries/${entry.id}`, { reason: f.reason.value.trim() });
-        toast("Abschnitt gelöscht.");
+        if (antrag) await stellAntrag({ kind: "loeschen", entry_id: entry.id, reason: antragReason(f) });
+        else {
+          await api("DELETE", `/api/entries/${entry.id}`, { reason: f.reason.value.trim() });
+          toast("Abschnitt gelöscht.");
+        }
         onDone();
       },
     });
@@ -528,12 +566,18 @@ function pauseDialog({ date, userId, minutes, onDone }) {
       <label>Pause (Minuten)<input type="number" name="minutes" min="0" max="600" step="5" value="${minutes || 0}" inputmode="numeric" required></label>
       <p class="muted small">Es muss keine Uhrzeit angegeben werden. Die Pause wird von der Arbeitszeit des Tages abgezogen
         und zählt für die gesetzliche Pause mit. Gestempelte Unterbrechungen zählen zusätzlich. 0 = keine Pause ohne Uhrzeit.</p>
-      <label>Begründung (freiwillig)<input name="reason" maxlength="500"></label>
+      <label>Begründung ${isAntrag(first, date) ? "(Pflicht für den Antrag)" : "(freiwillig)"}<input name="reason" maxlength="500"></label>
       <p class="muted small">Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
+    submitLabel: isAntrag(first, date) ? "Antrag stellen" : "Speichern",
     onSubmit: async (f) => {
       const m = parseInt(f.minutes.value || "0", 10);
       if (Number.isNaN(m) || m < 0 || m > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
-      checkKorrektur(first, date);
+      if (isAntrag(first, date)) {
+        if (m === (minutes || 0)) throw new Error("Es wurde nichts geändert.");
+        await stellAntrag({ kind: "pause", datum: date, minutes: m, reason: antragReason(f) });
+        onDone();
+        return;
+      }
       await api("PUT", `/api/days/${date}/pause`, { minutes: m, reason: f.reason.value.trim(),
         ...(forOther ? { user_id: userId } : {}) });
       toast(m ? "Pause gespeichert." : "Pause entfernt.");
@@ -598,6 +642,7 @@ async function viewMonth() {
       <a class="btn" href="${link(today.slice(0, 7))}">Heute</a>
       <span class="spacer"></span>
       ${rep.locked ? `<span class="badge warn">Monat abgeschlossen</span>` : ""}
+      ${uid === state.me.id && (state.me.korrektur_ab || state.me.role === "partner") ? `<a class="btn" href="#/korrekturen">Korrekturanträge</a>` : ""}
       <a class="btn" href="/api/report/month.pdf?monat=${month}${uid !== state.me.id ? `&user_id=${uid}` : ""}" download>PDF herunterladen</a>
     </div>
     <div class="grid">
@@ -633,12 +678,12 @@ const ACTIONS = {
   nachgetragen: "nachgetragen", zusammengefuehrt: "zusammengeführt", geaendert: "geändert", geloescht: "gelöscht", angelegt: "angelegt",
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
-  genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert",
+  genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
-  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)",
+  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -731,11 +776,14 @@ async function viewAudit() {
 
 /* --------------------------------------------------------- Partner-Übersicht */
 async function viewPartner() {
-  const list = await api("GET", "/api/partner/overview");
+  const [list, corr] = await Promise.all([api("GET", "/api/partner/overview"),
+    state.me.role === "partner" ? api("GET", "/api/korrekturantraege?status=beantragt") : Promise.resolve([])]);
+  const openCorr = corr.filter((r) => r.can_decide).length;
   state.users = list.map((u) => ({ id: u.id, name: u.display_name }));
   const month = todayIso().slice(0, 7);
   app.innerHTML = `
     <h1>Übersicht</h1>
+    ${openCorr ? `<div class="hint"><a href="#/korrekturen">${openCorr === 1 ? "1 offener Korrekturantrag" : `${openCorr} offene Korrekturanträge`} – ansehen und entscheiden →</a></div>` : ""}
     <div class="card table-wrap">
       <table>
         <thead><tr><th>Name</th><th>Jetzt</th><th class="num">Diese Woche</th><th class="num hide-sm">Heute</th>
@@ -756,6 +804,75 @@ async function viewPartner() {
     ${state.me.role === "partner" ? `<p><a href="#/protokoll">→ Änderungsprotokoll aller Personen</a></p>` : ""}`;
   $$("[data-user]").forEach((tr) => tr.onclick = () => {
     location.hash = `#/zeiten?monat=${month}&user=${tr.dataset.user}`;
+  });
+}
+
+/* ------------------------------------------------------ Korrekturanträge */
+const CORR_STATUS = { beantragt: ["offen", "warn"], genehmigt: ["genehmigt", "ok"], abgelehnt: ["abgelehnt", "bad"],
+  zurueckgezogen: ["zurückgezogen", ""] };
+function corrWhat(r) {
+  const d = esc(fmtDate(r.date));
+  const old = r.old || {};
+  const span = (a, b) => esc(`${timeOf(a)}–${timeOf(b)}`);
+  if (r.kind === "nachtragen") return `${d}: ${span(r.start, r.end)} nachtragen${r.minutes ? `, Pause ${r.minutes} Min.` : ""}`;
+  if (r.kind === "aendern") return `${d}: <del>${span(old.beginn, old.ende)}</del> → <ins>${span(r.start, r.end)}</ins>`;
+  if (r.kind === "loeschen") return `${d}: Abschnitt ${span(old.beginn, old.ende)} löschen`;
+  return `${d}: Pause ohne Uhrzeit <del>${old.pause_min || 0} Min.</del> → <ins>${r.minutes} Min.</ins>`;
+}
+async function viewCorrections() {
+  const list = await api("GET", "/api/korrekturantraege");
+  const partner = state.me.role === "partner";
+  const card = (r) => {
+    const [label, cls] = CORR_STATUS[r.status];
+    const ownOpen = partner && r.status === "beantragt" && r.user_id === state.me.id;
+    return `<div class="card">
+      <div class="row">${partner ? `<h2 style="margin:0">${esc(r.user_name)}</h2>` : ""}
+        <b>${esc(r.kind_label)}</b><span class="badge ${cls}">${label}</span>
+        <span class="spacer"></span><span class="muted small">beantragt ${esc(fmtDateTime(r.created_at))}</span></div>
+      <p style="margin:.5rem 0">${corrWhat(r)}</p>
+      <p class="muted">Begründung: „${esc(r.reason)}“</p>
+      ${r.decided_by_name ? `<p class="small">${label} von ${esc(r.decided_by_name)} am ${esc(fmtDateTime(r.decided_at))}${r.decision_note ? `: „${esc(r.decision_note)}“` : ""}</p>` : ""}
+      <div class="row" style="margin-top:.4rem">
+        ${r.can_decide ? `<button class="go" data-approve="${r.id}">Genehmigen</button><button class="stop" data-reject="${r.id}">Ablehnen</button>` : ""}
+        ${ownOpen ? `<span class="muted small">Eigener Antrag – entscheidet ein anderer Partner.</span>` : ""}
+        ${r.can_withdraw ? `<button data-withdraw="${r.id}">Zurückziehen</button>` : ""}
+        <span class="spacer"></span><a href="#/zeiten?monat=${r.date.slice(0, 7)}${r.user_id !== state.me.id ? `&user=${r.user_id}` : ""}">Monat ansehen</a>
+      </div>
+    </div>`;
+  };
+  const open = list.filter((r) => r.status === "beantragt");
+  const done = list.filter((r) => r.status !== "beantragt");
+  app.innerHTML = `
+    <h1>Korrekturanträge</h1>
+    <p class="muted">${partner
+      ? "Anträge auf Korrektur von Zeiten, die außerhalb des direkten Korrekturzeitraums liegen. Erst mit der Genehmigung wird die Änderung übernommen und protokolliert."
+      : `Zeiten vor dem ${state.me.korrektur_ab ? esc(fmtDate(state.me.korrektur_ab)) : "–"} können Sie nicht mehr direkt korrigieren.
+         Öffnen Sie den Tag unter <a href="#/zeiten">Meine Zeiten</a> – Ihre Änderung wird dann als Antrag den Partnern vorgelegt.`}</p>
+    <h2>Offen</h2>
+    ${open.length ? open.map(card).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
+    ${done.length ? `<h2>Entschieden</h2>${done.map(card).join("")}` : ""}`;
+  const decide = (id, approve) => {
+    const r = list.find((x) => x.id === id);
+    openDialog({
+      title: approve ? "Korrektur genehmigen" : "Korrektur ablehnen",
+      body: `<p>${esc(r.user_name)}: ${corrWhat(r)}</p><p class="muted">„${esc(r.reason)}“</p>
+        ${approve ? `<p class="muted small">Die Änderung wird sofort übernommen und im Protokoll vermerkt.</p>` : ""}
+        <label>Kommentar an ${esc(r.user_name)} ${approve ? "(optional)" : "(Pflicht bei Ablehnung)"}<textarea name="note" rows="3" maxlength="1000"></textarea></label>`,
+      submitLabel: approve ? "Genehmigen" : "Ablehnen", danger: !approve,
+      onSubmit: async (f) => {
+        if (!approve && f.note.value.trim().length < 3) throw new Error("Bitte die Ablehnung kurz begründen.");
+        await api("POST", `/api/korrekturantraege/${id}/entscheidung`, { approve, note: f.note.value.trim() || null });
+        toast(approve ? "Genehmigt und übernommen – die Person wird benachrichtigt." : "Abgelehnt – die Person wird benachrichtigt.");
+        viewCorrections();
+      },
+    });
+  };
+  $$("[data-approve]").forEach((b) => b.onclick = () => decide(+b.dataset.approve, true));
+  $$("[data-reject]").forEach((b) => b.onclick = () => decide(+b.dataset.reject, false));
+  $$("[data-withdraw]").forEach((b) => b.onclick = async () => {
+    try { await api("POST", `/api/korrekturantraege/${b.dataset.withdraw}/zurueckziehen`); toast("Antrag zurückgezogen."); }
+    catch (e) { toast(e.message); }
+    viewCorrections();
   });
 }
 
