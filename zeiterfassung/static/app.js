@@ -1138,7 +1138,8 @@ async function viewVacPerson(uid) {
           <td>${statusBadge(a.status)}${a.created_by !== a.user_id && a.created_by_name ? `<div class="muted small">eingetragen von ${esc(a.created_by_name)}</div>` : ""}</td>
           <td>${a.status === "beantragt" ? problemsHtml(a.problems) : ""}
             ${a.decided_by_name ? `<div class="small">${esc(a.status === "abgelehnt" ? "Abgelehnt" : "Entschieden")} von ${esc(a.decided_by_name)} am ${esc(fmtDateTime(a.decided_at))}${a.decision_note ? `: „${esc(a.decision_note)}“` : ""}</div>` : ""}</td>
-          <td>${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
+          <td style="white-space:nowrap">${["beantragt", "genehmigt"].includes(a.status) ? `<a class="small" href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">im Kalender</a> ` : ""}
+            ${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
         </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
     </div>
     ${isBoss() ? `<div class="card">
@@ -1301,7 +1302,9 @@ async function viewVacPending() {
       onSubmit: async (f) => {
         if (!approve && f.note.value.trim().length < 3) throw new Error("Bitte die Ablehnung kurz begründen.");
         await api("POST", `/api/absences/${id}/decision`, { approve, note: f.note.value.trim() || null });
-        toast(approve ? "Genehmigt – die Person wird benachrichtigt." : "Abgelehnt – die Person wird benachrichtigt.");
+        if (approve) state.calMonth = a.start_date.slice(0, 7);   // „Kalender“ zeigt dann diesen Monat
+        toast(approve ? "Genehmigt – im Kalender eingetragen, die Person wird benachrichtigt."
+          : "Abgelehnt – die Person wird benachrichtigt.");
         viewVacPending();
       },
     });
@@ -1355,7 +1358,9 @@ const CAL_CLASS = { urlaub: "c-urlaub", krank: "c-krank", kind_krank: "c-krank",
   fortbildung: "c-fortb", ueberstundenabbau: "c-gleit", abwesend: "c-abw" };
 const CAL_SHORT = { urlaub: "U", krank: "K", kind_krank: "KK", sonderurlaub: "S", fortbildung: "F", ueberstundenabbau: "G", abwesend: "A" };
 async function viewVacCalendar() {
-  const month = query().monat || todayIso().slice(0, 7);
+  // ohne Monatsangabe: zuletzt angesehener Monat bzw. Monat der letzten Genehmigung
+  const month = query().monat || state.calMonth || todayIso().slice(0, 7);
+  state.calMonth = month;
   const [cal] = await Promise.all([api("GET", `/api/vacation/calendar?monat=${month}`), refreshPendingCount()]);
   const today = todayIso();
   const link = (m) => `#/urlaub/kalender?monat=${m}`;
@@ -1385,7 +1390,13 @@ async function viewVacCalendar() {
       : "Sie sehen sich selbst und die Personen Ihrer Stellen/Vertretungsgruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
+  // Entscheidungen aus einem anderen Fenster (z. B. Partner genehmigt) ohne Neuladen übernehmen
+  startTimer(() => { if (!document.hidden && !$("#dialog")?.open) refreshVacCalendar(); }, 60000);
 }
+function refreshVacCalendar() {
+  if (state.me && !state.me.must_change_password && (location.hash.slice(1).split("?")[0] || "") === "/urlaub/kalender") viewVacCalendar().catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshVacCalendar(); });
 
 /* Nur Partner: kanzleiweite Sondertage pflegen */
 async function viewVacSpecialDays() {
