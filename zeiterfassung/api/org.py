@@ -1,4 +1,9 @@
-"""Stellen/Vertretungsgruppen und Prüfregeln (konfigurierbar durch Partner und Verwaltung)."""
+"""Gruppen (z. B. Empfang, Sekretariat) und Prüfregeln (konfigurierbar durch Partner und
+Verwaltung).
+
+Früher gab es die Auswahl „Stelle / Vertretungsgruppe / Team“. Sie hatte keine Wirkung und
+wurde auf Wunsch abgeschafft; die Spalte org_groups.kind bleibt nur in der Datenbank stehen.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..checks import RULE_TYPES
+from ..checks import RULE_TYPES, VERTRETUNG_PFLICHT
 from ..db import Database
 from ..deps import CurrentUser, get_db, partner_or_admin
 
@@ -18,7 +23,6 @@ router = APIRouter(prefix="/api", tags=["Stellen und Regeln"])
 
 class GroupIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
-    kind: str = Field("vertretung", pattern="^(stelle|vertretung|team)$")
     max_absent: int | None = Field(None, ge=0, le=100)
     min_present: int | None = Field(None, ge=0, le=100)
     note: str | None = Field(None, max_length=500)
@@ -71,7 +75,7 @@ def _save_members(c, gid: int, member_ids: list[int]) -> None:
 
 
 def _audit_group(g: dict) -> dict:
-    return {"name": g["name"], "kind": g["kind"], "max_absent": g["max_absent"],
+    return {"name": g["name"], "max_absent": g["max_absent"],
             "min_present": g["min_present"], "note": g["note"],
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
 
@@ -83,8 +87,8 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
         if c.execute("SELECT 1 FROM org_groups WHERE name = ?", (data.name.strip(),)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
         cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note))
+                        "VALUES (?, 'vertretung', ?, ?, ?)",
+                        (data.name.strip(), data.min_present, data.max_absent, data.note))
         _save_members(c, cur.lastrowid, data.member_ids)
         g = _group(c, cur.lastrowid)
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=g["id"],
@@ -100,9 +104,9 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
         if c.execute("SELECT 1 FROM org_groups WHERE name = ? AND id != ?",
                      (data.name.strip(), gid)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
-        c.execute("UPDATE org_groups SET name = ?, kind = ?, min_present = ?, max_absent = ?, "
+        c.execute("UPDATE org_groups SET name = ?, min_present = ?, max_absent = ?, "
                   "note = ? WHERE id = ?",
-                  (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note, gid))
+                  (data.name.strip(), data.min_present, data.max_absent, data.note, gid))
         _save_members(c, gid, data.member_ids)
         new = _group(c, gid)
         if _audit_group(old) != _audit_group(new):
@@ -127,7 +131,8 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
 # ----------------------------------------------------------------- Prüfregeln
 @router.get("/check-rules/types")
 def rule_types(user: CurrentUser = Depends(partner_or_admin)):
-    return [{"code": k, "label": v["label"], "params": v["params"]} for k, v in RULE_TYPES.items()]
+    return [{"code": k, "label": v["label"], "params": v["params"], "param_kinds": v["param_kinds"],
+             "needs_group": v["needs_group"], "help": v["help"]} for k, v in RULE_TYPES.items()]
 
 
 @router.get("/check-rules")
@@ -137,17 +142,30 @@ def list_rules(user: CurrentUser = Depends(partner_or_admin), db: Database = Dep
             """SELECT r.*, u.display_name AS user_name, g.name AS group_name FROM check_rules r
                LEFT JOIN users u ON u.id = r.user_id LEFT JOIN org_groups g ON g.id = r.group_id
                ORDER BY r.id""").fetchall()
+        group_names = {str(r["id"]): r["name"] for r in c.execute("SELECT id, name FROM org_groups")}
     out = []
     for r in rows:
         d = dict(r)
         d["params"] = json.loads(r["params"] or "{}")
         d["active"] = bool(r["active"])
-        d["type_label"] = RULE_TYPES.get(r["rule_type"], {}).get("label", r["rule_type"])
+        spec = RULE_TYPES.get(r["rule_type"], {})
+        d["type_label"] = spec.get("label", r["rule_type"])
+        # Anzeige: Beschriftung -> Wert (Gruppen mit Namen statt Nummer)
+        shown = {}
+        for k, label in spec.get("params", {}).items():
+            v = d["params"].get(k)
+            if spec["param_kinds"].get(k) == "group":
+                v = group_names.get(str(v)) if v else None
+                if r["rule_type"] == VERTRETUNG_PFLICHT and not v:
+                    v = "allen Mitarbeitenden (ohne Partner)"
+            if v:
+                shown[label] = v
+        d["params_shown"] = shown
         out.append(d)
     return out
 
 
-def _validate_rule(data: RuleIn) -> dict:
+def _validate_rule(c, data: RuleIn) -> dict:
     spec = RULE_TYPES.get(data.rule_type)
     if spec is None:
         raise HTTPException(400, "Unbekannte Regelart.")
@@ -161,6 +179,16 @@ def _validate_rule(data: RuleIn) -> dict:
             raise HTTPException(400, "Bitte „von“ und „bis“ als Datum angeben.")
         if bis < von:
             raise HTTPException(400, "„bis“ liegt vor „von“.")
+    if spec["needs_group"] and not data.group_id:
+        raise HTTPException(400, "Diese Regel gilt immer für eine Gruppe – bitte eine Gruppe wählen.")
+    for k, kind in spec["param_kinds"].items():
+        if kind == "group" and params.get(k):
+            if not params[k].isdigit() or not c.execute(
+                    "SELECT 1 FROM org_groups WHERE id = ?", (int(params[k]),)).fetchone():
+                raise HTTPException(400, "Unbekannte Gruppe.")
+    if data.group_id and not c.execute("SELECT 1 FROM org_groups WHERE id = ?",
+                                       (data.group_id,)).fetchone():
+        raise HTTPException(400, "Unbekannte Gruppe.")
     return params
 
 
@@ -168,8 +196,8 @@ def _validate_rule(data: RuleIn) -> dict:
 def create_rule(data: RuleIn, user: CurrentUser = Depends(partner_or_admin),
                 db: Database = Depends(get_db)):
     from ..timeutil import now_utc, to_db
-    params = _validate_rule(data)
     with db.tx() as c:
+        params = _validate_rule(c, data)
         cur = c.execute(
             """INSERT INTO check_rules (user_id, group_id, rule_type, params, active, note,
                    created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",

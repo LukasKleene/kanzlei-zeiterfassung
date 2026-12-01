@@ -34,10 +34,13 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Urlaubsantrag** im Programm (auch halbe Tage). Schon beim Ausfüllen zeigt das Programm die
   Zahl der Arbeitstage, den Resturlaub danach und die **Problempunkte** der automatischen Prüfung:
   - Urlaubsanspruch reicht nicht,
-  - Überschneidung mit Personen derselben **Stelle/Vertretungsgruppe** (mit einstellbarer Grenze
+  - Überschneidung mit Personen derselben **Gruppe** (mit einstellbarer Grenze
     „höchstens … gleichzeitig abwesend“ bzw. „mindestens … anwesend“),
   - weitere **Prüfregeln** kanzleiweit, je Gruppe oder je Person (zunächst: Sperrzeiten; weitere
-    Regelarten lassen sich ergänzen).
+    Regelarten lassen sich ergänzen),
+  - **Vertretung ist Pflicht** (z. B. Empfang): Wäre sonst niemand aus der Gruppe da, wird eine
+    Vertretung angefragt (bestimmte Person oder offen); erst nach ihrer Bestätigung geht der Antrag
+    an die Partner.
 - **Entscheidung durch die Partner**: genehmigen oder ablehnen mit Kommentar; das Ergebnis geht
   an die antragstellende Person zurück. Über eigene Anträge entscheidet ein anderer Partner.
 - **Benachrichtigungen** im Programm (Glocke oben rechts). E-Mail ist vorbereitet, aber noch nicht aktiv.

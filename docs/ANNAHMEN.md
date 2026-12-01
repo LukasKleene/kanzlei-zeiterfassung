@@ -109,7 +109,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 36. **Nachträge für die Vergangenheit** sind möglich und werden als Hinweis gekennzeichnet.
     In abgeschlossenen Monaten (Etappe 3) sind keine Änderungen möglich.
 
-### Stellen und Vertretungsgruppen
+### Gruppen
 37. **Ohne eingetragene Grenze ist jede Überschneidung** mit einer anderen Person derselben
     Gruppe ein Problempunkt. Mit „höchstens N gleichzeitig abwesend“ (einschließlich der
     antragstellenden Person) bzw. „mindestens N anwesend“ erst bei Überschreitung; darunter
@@ -117,11 +117,13 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 38. **Für die Überschneidung zählen alle Abwesenheitsarten** (auch Krankheit) sowie offene Anträge
     anderer, und zwar an den Arbeitstagen der antragstellenden Person.
 39. **Gruppen und Regeln pflegen Partner und Verwaltung.** Eine Person kann mehreren Gruppen angehören.
+    Die frühere Auswahl „Stelle / Vertretungsgruppe / Team“ hatte keine Wirkung und ist entfallen;
+    es gibt nur noch „Gruppen“ (z. B. „Empfang“).
 
 ### Datenschutz
 40. **Wer was sieht** (wird auf dem Server geprüft, nicht nur in der Oberfläche ausgeblendet):
     Partner und Verwaltung sehen alles. Mitarbeitende sehen nur ihre eigenen Zeiten, ihren eigenen
-    Urlaub und ihre eigenen Anträge. Gehören sie einer Stelle/Vertretungsgruppe an (dort gilt eine
+    Urlaub und ihre eigenen Anträge. Gehören sie einer Gruppe an (dort gilt eine
     Urlaubsbeschränkung, z. B. „einer muss immer da sein“), sehen sie im Kalender zusätzlich die
     **genehmigten** Abwesenheiten der anderen Gruppenmitglieder – als „Urlaub“ oder „abwesend“
     (Krankheit und andere Gründe ohne Art). Offene oder abgelehnte Anträge anderer, Kommentare und
@@ -188,3 +190,33 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     wird die Änderung übernommen und – mit dem Partner als Bearbeiter – protokolliert. Anträge
     sehen nur die antragstellende Person und die Partner (Seite „Korrekturanträge“, erreichbar über
     „Meine Zeiten“ bzw. die Übersicht). Offene Anträge können zurückgezogen werden.
+
+### Vertretung ist Pflicht (z. B. Empfang)
+53. **Regel je Gruppe** unter Urlaub › Gruppen & Regeln › + Regel › „Vertretung ist Pflicht …“.
+    Sie greift, wenn durch einen genehmigungspflichtigen Antrag (Urlaub, Gleittag, Fortbildung …,
+    nicht Krankheit) an mindestens einem Tag **niemand sonst aus der Gruppe da** wäre. „Nicht da“
+    heißt: frei laut Sollzeit (Teilzeit), Feiertag, Urlaub, Krankheit oder offener Antrag – auch
+    ein halber Tag zählt als „nicht da“.
+54. **Wer vertreten kann:** Standard sind alle aktiven Mitarbeitenden ohne Partnerrolle; in der
+    Regel kann stattdessen eine Gruppe eingestellt werden (z. B. „Springer“). Angeboten wird nur,
+    wer an **allen** betroffenen Tagen selbst arbeitet und nicht abwesend ist (auch keinen offenen
+    Antrag hat). Das wird beim Bestätigen noch einmal geprüft.
+55. **Ablauf:** Beim Antrag wählt die Person eine bestimmte Vertretung oder stellt eine **offene
+    Anfrage** an alle, die infrage kommen. Die Vertretung muss **immer selbst bestätigen** (Glocke,
+    Seite Urlaub › Vertretung). Erst dann geht der Antrag an die Partner („wartet auf Vertretung“
+    bis dahin; Partner sehen ihn nur in einer Liste, entscheiden können sie noch nicht).
+    Lehnt die angefragte Person ab, geht der Antrag mit Hinweis an die antragstellende Person zurück;
+    sie fragt jemand anderen an oder zieht zurück. Bei einer offenen Anfrage verschwindet sie nur für
+    die Person, die „kann nicht“ klickt; erst wenn alle abgesagt haben, geht sie zurück.
+56. **Ist niemand verfügbar**, kann der Antrag trotzdem gestellt werden; er geht dann sofort mit dem
+    Problempunkt „Vertretung nötig, aber niemand verfügbar“ an die Partner.
+57. **Sichtbarkeit:** Die angefragte Vertretung sieht nur Name, Zeitraum und die zu vertretenden
+    Tage – keine Begründung und als Art nur „Urlaub“ oder „abwesend“. Partner sehen bei der
+    Entscheidung, wer wann bestätigt hat, und einen Problempunkt, falls die Vertretung inzwischen
+    selbst nicht mehr da ist.
+58. **Die Vertretung wird informiert,** wenn der Urlaub genehmigt (Vertretung steht fest), abgelehnt
+    oder zurückgezogen wird (Vertretung entfällt) – ohne Begründung. Plant sie später selbst Urlaub an
+    einem zugesagten Tag, erscheint ein Problempunkt.
+59. **Eine Vertretung je Antrag.** Gelten für eine Person mehrere solche Regeln (mehrere Gruppen),
+    werden die Tage zusammengefasst. Partner, die für jemanden eintragen, genehmigen direkt – dann
+    ist keine Bestätigung nötig.

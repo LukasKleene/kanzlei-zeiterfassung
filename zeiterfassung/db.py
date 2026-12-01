@@ -311,6 +311,21 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX correction_requests_status ON correction_requests(status, user_id);
     """,
+    # ------------------------------------------------------------------ 5
+    # Vertretung als Pflicht (Prüfregel „vertretung_pflicht“): Bevor ein Antrag an die
+    # Partner geht, muss eine Vertretung selbst bestätigen.
+    """
+    ALTER TABLE absences ADD COLUMN sub_status TEXT
+        CHECK (sub_status IS NULL OR sub_status IN ('offen','bestaetigt','abgelehnt'));
+    ALTER TABLE absences ADD COLUMN sub_user_id INTEGER REFERENCES users(id);  -- angefragt/bestätigt
+    ALTER TABLE absences ADD COLUMN sub_team INTEGER NOT NULL DEFAULT 0;       -- offene Anfrage
+    ALTER TABLE absences ADD COLUMN sub_pool TEXT;     -- JSON: Personen, die angefragt wurden
+    ALTER TABLE absences ADD COLUMN sub_days TEXT;     -- JSON: Tage, an denen vertreten wird
+    ALTER TABLE absences ADD COLUMN sub_group TEXT;    -- Name der Gruppe(n)
+    ALTER TABLE absences ADD COLUMN sub_at TEXT;       -- Zeitpunkt der Zusage/Absage
+    ALTER TABLE absences ADD COLUMN sub_note TEXT;     -- Begründung einer Absage
+    CREATE INDEX absences_sub ON absences(sub_status, sub_user_id);
+    """,
 ]
 
 DEFAULT_SETTINGS = {

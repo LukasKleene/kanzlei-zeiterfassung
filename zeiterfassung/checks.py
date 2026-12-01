@@ -27,10 +27,18 @@ RuleFn = Callable[["Context", sqlite3.Row, dict], list[dict]]
 RULE_TYPES: dict[str, dict] = {}
 
 
-def rule_type(name: str, label: str, params: dict[str, str]):
-    """Registriert eine Regelart. params: Feldname -> Beschriftung (für die Oberfläche)."""
+def rule_type(name: str, label: str, params: dict[str, str], *,
+              param_kinds: dict[str, str] | None = None, needs_group: bool = False,
+              help: str = ""):
+    """Registriert eine Regelart. params: Feldname -> Beschriftung (für die Oberfläche).
+
+    param_kinds: Feldname -> Eingabeart ("date", "group"); sonst Textfeld.
+    needs_group: Regel kann nur für eine Gruppe gelten (nicht kanzleiweit/Person).
+    """
     def deco(fn: RuleFn) -> RuleFn:
-        RULE_TYPES[name] = {"fn": fn, "label": label, "params": params}
+        RULE_TYPES[name] = {"fn": fn, "label": label, "params": params,
+                            "param_kinds": param_kinds or {}, "needs_group": needs_group,
+                            "help": help}
         return fn
     return deco
 
@@ -129,11 +137,15 @@ def run_checks(conn: sqlite3.Connection, req: Request) -> dict:
             problems += check_groups(ctx, ACTIVE_STATUS, audience=FOR_PARTNERS)
             problems += check_groups(ctx, ("genehmigt",), audience=FOR_SELF)
         problems += check_configured_rules(ctx)
+        problems += check_own_substitutions(ctx)
         if req.start_date < local_today() and ctx.type["needs_approval"]:
             problems.append(_problem("vergangenheit", "Der Antrag betrifft Tage in der "
                                      "Vergangenheit (Nachtrag).", "info"))
+    need = None
+    if not errors and ctx.type["needs_approval"]:
+        need = substitution_need(ctx)
     return {"days": ctx.total, "errors": errors, "problems": problems,
-            "days_by_year": _by_year(ctx.days), "after": ctx.after}
+            "days_by_year": _by_year(ctx.days), "after": ctx.after, "substitution": need}
 
 
 def _halves_only(a, req: Request) -> bool:
@@ -271,7 +283,8 @@ def check_configured_rules(ctx: Context) -> list[dict]:
 
 
 @rule_type("sperrzeit", "Sperrzeit (kein Urlaub in diesem Zeitraum)",
-           {"von": "von (Datum)", "bis": "bis (Datum)", "text": "Hinweistext (optional)"})
+           {"von": "von (Datum)", "bis": "bis (Datum)", "text": "Hinweistext (optional)"},
+           param_kinds={"von": "date", "bis": "date"})
 def rule_blackout(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
     # Gilt nur für genehmigungspflichtige Abwesenheiten (nicht für Krankheit).
     if not ctx.type["needs_approval"]:
@@ -286,6 +299,121 @@ def rule_blackout(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
     text = params.get("text") or rule["note"] or ""
     return [_problem("sperrzeit", f"Sperrzeit {fmt_d(von)}–{fmt_d(bis)}"
                      f"{': ' + text if text else ''} – betrifft {fmt_ranges(hit)}.")]
+
+
+# ------------------------------------------------------- Vertretung ist Pflicht
+VERTRETUNG_PFLICHT = "vertretung_pflicht"
+
+
+@rule_type(VERTRETUNG_PFLICHT, "Vertretung ist Pflicht, wenn sonst niemand aus der Gruppe da ist",
+           {"pool": "Vertretung kommt aus"}, param_kinds={"pool": "group"}, needs_group=True,
+           help="Wäre durch einen Antrag an einem Tag niemand sonst aus der Gruppe da, muss die "
+                "antragstellende Person eine Vertretung anfragen – eine bestimmte Person oder "
+                "offen an alle, die infrage kommen. Erst wenn die Vertretung selbst bestätigt hat, "
+                "geht der Antrag an die Partner.")
+def rule_substitute(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
+    # Wird gesondert über substitution_need() ausgewertet (Ablauf statt Problempunkt).
+    return []
+
+
+def _absent_ids(conn: sqlite3.Connection, user_ids: list[int], d: date,
+                exclude_id: int | None = None) -> set[int]:
+    """Personen mit Abwesenheit (beantragt oder genehmigt, auch halber Tag) am Tag d."""
+    if not user_ids:
+        return set()
+    rows = conn.execute(
+        f"""SELECT * FROM absences WHERE user_id IN ({",".join("?" * len(user_ids))})
+              AND status IN ({",".join("?" * len(ACTIVE_STATUS))})
+              AND start_date <= ? AND end_date >= ? AND id != ?""",
+        (*user_ids, *ACTIVE_STATUS, d.isoformat(), d.isoformat(), exclude_id or -1)).fetchall()
+    return {r["user_id"] for r in rows if absence_fraction(r, d)}
+
+
+def available_on(conn: sqlite3.Connection, uid: int, days: list[date],
+                 exclude_id: int | None = None) -> list[date]:
+    """Tage aus `days`, an denen die Person NICHT da ist (frei, abwesend, nicht beschäftigt)."""
+    p = Person(conn, uid)
+    return [d for d in days if not p.workday_fraction(d)
+            or uid in _absent_ids(conn, [uid], d, exclude_id)]
+
+
+def substitution_need(ctx: Context) -> dict | None:
+    """Muss für diesen Antrag eine Vertretung bestätigt werden?
+
+    Ja, wenn für eine Gruppe der Antragsteller die Regel „Vertretung ist Pflicht“ gilt und an
+    mindestens einem beantragten Tag niemand sonst aus der Gruppe arbeitet (frei, Teilzeit,
+    Urlaub, Krankheit oder offener Antrag – auch ein halber Tag zählt als „nicht da“).
+    Ergebnis: Gruppe, betroffene Tage und die Personen, die an allen diesen Tagen da sind.
+    """
+    conn, req = ctx.conn, ctx.req
+    rules = [r for r in applicable_rules(conn, req.user_id)
+             if r["rule_type"] == VERTRETUNG_PFLICHT and r["group_id"]]
+    if not rules:
+        return None
+    need_days: set[date] = set()
+    groups: list[str] = []
+    pools: list[str | None] = []
+    for r in rules:
+        g = conn.execute("SELECT * FROM org_groups WHERE id = ?", (r["group_id"],)).fetchone()
+        others = [m["user_id"] for m in conn.execute(
+            """SELECT m.user_id FROM org_group_members m JOIN users u ON u.id = m.user_id
+               WHERE m.group_id = ? AND u.active = 1 AND u.id != ?""", (g["id"], req.user_id))]
+        people = {uid: Person(conn, uid) for uid in others}
+        hit = []
+        for d in ctx.days:
+            absent = _absent_ids(conn, others, d, req.exclude_id)
+            if not any(uid not in absent and p.workday_fraction(d) for uid, p in people.items()):
+                hit.append(d)
+        if hit:
+            need_days.update(hit)
+            groups.append(g["name"])
+            try:
+                pools.append(json.loads(r["params"] or "{}").get("pool") or None)
+            except ValueError:
+                pools.append(None)
+    if not need_days:
+        return None
+    days = sorted(need_days)
+    # Wer kommt infrage? Mitglieder der eingestellten Gruppe(n), sonst alle aktiven
+    # Mitarbeitenden ohne Partnerrolle (Annahme).
+    pool_ids: set[int] = set()
+    for pool in pools:
+        if pool:
+            pool_ids.update(m["user_id"] for m in conn.execute(
+                "SELECT user_id FROM org_group_members WHERE group_id = ?", (int(pool),)))
+        else:
+            pool_ids.update(r["id"] for r in conn.execute(
+                "SELECT id FROM users WHERE active = 1 AND role != 'partner'"))
+    pool_ids.discard(req.user_id)
+    candidates = []
+    for u in conn.execute(
+            f"""SELECT id, display_name FROM users WHERE active = 1
+                AND id IN ({",".join("?" * len(pool_ids)) or "NULL"}) ORDER BY display_name""",
+            tuple(pool_ids)):
+        if not available_on(conn, u["id"], days):
+            candidates.append({"id": u["id"], "name": u["display_name"]})
+    return {"group": ", ".join(groups), "days": [d.isoformat() for d in days],
+            "days_text": fmt_ranges(days), "candidates": candidates}
+
+
+def check_own_substitutions(ctx: Context) -> list[dict]:
+    """Wer als Vertretung zugesagt hat, bekommt bei eigenem Urlaub an diesen Tagen einen Hinweis."""
+    if not ctx.type["needs_approval"]:
+        return []
+    out = []
+    for a in ctx.conn.execute(
+            """SELECT a.sub_days, u.display_name FROM absences a JOIN users u ON u.id = a.user_id
+               WHERE a.sub_user_id = ? AND a.sub_status = 'bestaetigt'
+                 AND a.status IN ('beantragt','genehmigt')
+                 AND a.start_date <= ? AND a.end_date >= ?""",
+            (ctx.req.user_id, ctx.req.end_date.isoformat(), ctx.req.start_date.isoformat())):
+        days = [date.fromisoformat(x) for x in json.loads(a["sub_days"] or "[]")]
+        hit = [d for d in days if d in ctx.days]
+        if hit:
+            out.append(_problem("vertretung_zugesagt",
+                                f"Als Vertretung für {a['display_name']} zugesagt an "
+                                f"{fmt_ranges(hit)}."))
+    return out
 
 
 __all__ = ["RULE_TYPES", "run_checks", "public_label", "problems_for", "iter_dates"]

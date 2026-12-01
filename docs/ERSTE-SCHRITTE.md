@@ -46,9 +46,10 @@
 2. **Resturlaub bei Einführung**: Urlaub › Jahresübersicht › Person anklicken › **+ Abweichung**
    › „Resturlaub bei Einführung“. Im Einführungsjahr vorher schon genommene Tage mit
    „Vor Einführung bereits genommen“ eintragen.
-3. **Urlaub › Stellen & Regeln › + Gruppe**: Stellen bzw. Vertretungsgruppen mit Mitgliedern
+3. **Urlaub › Gruppen & Regeln › + Gruppe**: Gruppen (z. B. „Empfang“) mit Mitgliedern
    anlegen, optional „höchstens … gleichzeitig abwesend“ oder „mindestens … anwesend“.
-4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle.
+4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle, oder
+   „Vertretung ist Pflicht“ für eine Gruppe wie den Empfang.
 
 ## 5. Urlaub im Alltag
 
