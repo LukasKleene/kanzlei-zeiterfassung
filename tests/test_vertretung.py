@@ -1,5 +1,5 @@
-"""Regel „Vertretung ist Pflicht“ (z. B. Empfang): Wäre sonst niemand aus der Gruppe da,
-muss eine Vertretung selbst bestätigen, bevor der Antrag an die Partner geht."""
+"""Gruppe mit „Vertretung aus der Gruppe muss bestätigen“ (z. B. Empfang): Bevor ein Antrag an
+die Partner geht, muss ein anderes Gruppenmitglied, das an den Tagen da ist, selbst bestätigen."""
 
 from test_vacation import req
 
@@ -14,15 +14,21 @@ def setup(make_user):
     otto, otto_id = make_user("otto")
     carl, carl_id = make_user("carl")
     paula, _ = make_user("paula", role="partner")
-    g = paula.post("/api/org-groups", {"name": "Empfang", "member_ids": [anna_id, bert_id]}).json()
-    r = paula.post("/api/check-rules", {"rule_type": "vertretung_pflicht", "group_id": g["id"]})
-    assert r.status_code == 200, r.text
-    # Bert ist 01.–05.03.2027 im Urlaub (genehmigt), Carl am 04.03.
+    g = paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1, "needs_substitute": True,
+                                       "member_ids": [anna_id, bert_id, otto_id, carl_id]}).json()
+    assert g["needs_substitute"] == 1
+    # Vor der Regel: Bert ist 01.–05.03.2027 im Urlaub (genehmigt), Carl am 04.03.
+    paula.put(f"/api/org-groups/{g['id']}", {"name": "Empfang", "min_present": 1,
+                                            "member_ids": [anna_id, bert_id, otto_id, carl_id]})
     for api, s, e in ((bert, "2027-03-01", "2027-03-05"), (carl, "2027-03-04", "2027-03-04")):
         a = req(api, s, e).json()
         assert a["waiting_substitute"] is False
         assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
-    return dict(anna=anna, bert=bert, otto=otto, carl=carl, paula=paula, otto_id=otto_id,
+    g = paula.put(f"/api/org-groups/{g['id']}", {"name": "Empfang", "min_present": 1,
+                                                "needs_substitute": True,
+                                                "member_ids": [anna_id, bert_id, otto_id, carl_id]}).json()
+    dora, _ = make_user("dora")          # nicht in der Gruppe
+    return dict(dora=dora, anna=anna, bert=bert, otto=otto, carl=carl, paula=paula, otto_id=otto_id,
                 carl_id=carl_id, anna_id=anna_id, group=g)
 
 
@@ -32,10 +38,10 @@ def test_full_flow(make_user):
     body = {"type_code": "urlaub", "start_date": "2027-03-03", "end_date": "2027-03-10",
             "comment": "Familienfeier"}
 
-    # Vorschau: Vertretung nötig nur an den Tagen ohne Bert; Carl fehlt am 04.03.
+    # Vorschau: Vertretung für alle Arbeitstage; nur Otto ist an allen da (Bert/Carl im Urlaub)
     need = anna.post("/api/absences/check", body).json()["substitution"]
-    assert need["group"] == "Empfang" and need["days"] == ["2027-03-03", "2027-03-04", "2027-03-05"]
-    assert [c["name"] for c in need["candidates"]] == ["Otto"]   # ohne Partner, Bert, Carl
+    assert need["group"] == "Empfang" and len(need["days"]) == 6
+    assert [c["name"] for c in need["candidates"]] == ["Otto"]
 
     # ohne Vertretung geht es nicht; Carl kommt nicht infrage
     assert anna.post("/api/absences", body).status_code == 400
@@ -54,6 +60,7 @@ def test_full_flow(make_user):
     assert [x["id"] for x in s["open"]] == [a["id"]] and "Familienfeier" not in str(s)
     assert "vertretung_anfrage" in kinds(otto)
     assert carl.get("/api/substitutions").json()["open"] == []
+    assert p["dora"].post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 403
     assert carl.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 403
 
     # Otto lehnt ab -> zurück an Anna
@@ -84,17 +91,17 @@ def test_full_flow(make_user):
     probs = otto.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-03-04",
                                               "end_date": "2027-03-04"}).json()["problems"]
     assert any(q["code"] == "vertretung_zugesagt" and "Anna" in q["text"] for q in probs)
-    # Bert (Gruppenkollege) sieht von der Vertretung nichts
+    # Bert (nicht angefragt) sieht von der Vertretung nichts
     assert bert.get("/api/substitutions").json() == {"open": [], "confirmed": []}
 
 
-def test_no_substitute_needed_when_colleague_present(make_user):
+def test_only_for_groups_with_setting_and_not_for_sickness(make_user):
     p = setup(make_user)
-    r = p["anna"].post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-03-08",
-                                               "end_date": "2027-03-12"}).json()
-    assert r["substitution"] is None
-    # Krankheit braucht keine Vertretungsbestätigung
     r = p["anna"].post("/api/absences/check", {"type_code": "krank", "start_date": "2027-03-03",
+                                               "end_date": "2027-03-03"}).json()
+    assert r["substitution"] is None
+    # Dora ist in keiner solchen Gruppe
+    r = p["dora"].post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-03-03",
                                                "end_date": "2027-03-03"}).json()
     assert r["substitution"] is None
 
@@ -115,23 +122,16 @@ def test_substitute_must_be_present_and_withdraw_informs(make_user):
     assert paula.get("/api/absences/pending").json() == []
 
 
-def test_rule_needs_group_and_pool_group(make_user):
+def test_nobody_in_group_available(make_user):
     p = setup(make_user)
-    paula = p["paula"]
-    assert paula.post("/api/check-rules", {"rule_type": "vertretung_pflicht"}).status_code == 400
-    # Vertretung nur aus Gruppe „Springer“ (nur Carl)
-    pool = paula.post("/api/org-groups", {"name": "Springer", "member_ids": [p["carl_id"]]}).json()
-    for r in paula.get("/api/check-rules").json():
-        paula.delete(f"/api/check-rules/{r['id']}")
-    assert paula.post("/api/check-rules", {"rule_type": "vertretung_pflicht", "group_id": p["group"]["id"],
-                                           "params": {"pool": str(pool["id"])}}).status_code == 200
-    rules = paula.get("/api/check-rules").json()
-    assert rules[0]["params_shown"] == {"Vertretung kommt aus": "Springer"}
-    need = p["anna"].post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-03-03",
-                                                  "end_date": "2027-03-03"}).json()["substitution"]
-    assert [c["name"] for c in need["candidates"]] == ["Carl"]
-    # niemand verfügbar (Carl am 04.03. im Urlaub) -> Antrag geht mit Problempunkt an die Partner
-    a = req(p["anna"], "2027-03-04", "2027-03-04").json()
+    anna, paula = p["anna"], p["paula"]
+    # Otto ist am 04.03. ebenfalls weg -> niemand aus der Gruppe an allen Tagen da
+    o = req(p["otto"], "2027-03-04", "2027-03-04", substitute_id=p["anna_id"]).json()
+    assert o["waiting_substitute"]
+    need = anna.post("/api/absences/check", {"type_code": "urlaub", "start_date": "2027-03-04",
+                                             "end_date": "2027-03-04"}).json()["substitution"]
+    assert need["candidates"] == []
+    a = req(anna, "2027-03-04", "2027-03-04").json()
     assert a["waiting_substitute"] is False
     pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
     assert any(q["code"] == "vertretung_fehlt" for q in pend[a["id"]]["problems"])
@@ -141,3 +141,33 @@ def test_group_without_kind(make_user):
     paula, _ = make_user("paula", role="partner")
     g = paula.post("/api/org-groups", {"name": "Empfang"}).json()
     assert "Empfang" == g["name"]
+
+
+def test_support_group_can_substitute_and_counts_as_present(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    eva, eva_id = make_user("eva")
+    paula, _ = make_user("paula", role="partner")
+    azubis = paula.post("/api/org-groups", {"name": "Auszubildende", "member_ids": [eva_id]}).json()
+    emp = paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1,
+                                         "member_ids": [anna_id, bert_id]}).json()
+    b = req(bert, "2027-03-01", "2027-03-05").json()
+    paula.post(f"/api/absences/{b['id']}/decision", {"approve": True})
+    body = {"type_code": "urlaub", "start_date": "2027-03-03", "end_date": "2027-03-03"}
+    # ohne übergreifende Gruppe: „mindestens 1 anwesend“ verletzt, keine Vertretungspflicht
+    r = paula.post("/api/absences/check", body | {"user_id": anna_id}).json()
+    assert [q["level"] for q in r["problems"] if q["code"] == "vertretung"] == ["problem"]
+
+    g = paula.put(f"/api/org-groups/{emp['id']}", {
+        "name": "Empfang", "min_present": 1, "needs_substitute": True,
+        "member_ids": [anna_id, bert_id], "support_group_ids": [azubis["id"]]}).json()
+    assert [s["name"] for s in g["support_groups"]] == ["Auszubildende"]
+    r = paula.post("/api/absences/check", body | {"user_id": anna_id}).json()
+    # Eva ist da -> nur noch Hinweis; und Eva kann vertreten
+    assert [q["level"] for q in r["problems"] if q["code"] == "vertretung"] == ["info"]
+    assert [c["name"] for c in r["substitution"]["candidates"]] == ["Eva"]
+    a = anna.post("/api/absences", body | {"substitute_id": eva_id}).json()
+    assert eva.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 200
+    # Gruppe löschen entfernt auch die Verknüpfung
+    assert paula.delete(f"/api/org-groups/{azubis['id']}").status_code == 200
+    assert paula.get("/api/org-groups").json()[0]["support_groups"] == []

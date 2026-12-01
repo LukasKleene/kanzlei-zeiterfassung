@@ -1367,16 +1367,16 @@ function substituteHtml(a) {
 /* Auswahl der Vertretung (im Antrag und beim erneuten Anfragen) */
 function substituteChoiceHtml(need, chosen) {
   if (!need) return "";
-  if (!need.candidates.length) return `<div class="hint" style="margin-top:.5rem">Am ${esc(need.days_text)} wäre sonst niemand aus „${esc(need.group)}“ da,
-    und es ist auch niemand als Vertretung verfügbar. Der Antrag geht mit diesem Hinweis direkt an die Partner.</div>`;
+  if (!need.candidates.length) return `<div class="hint" style="margin-top:.5rem">Für diesen Antrag ist eine Vertretung aus „${esc(need.group)}“ nötig, aber niemand aus der Gruppe
+    ist an allen Tagen (${esc(need.days_text)}) da. Der Antrag geht mit diesem Hinweis direkt an die Partner.</div>`;
   const val = chosen || "";
   return `<div class="card" style="margin:.6rem 0 0;padding:.7rem">
     <b>Vertretung nötig</b>
-    <p class="small" style="margin:.2rem 0 .5rem">Am ${esc(need.days_text)} wäre sonst niemand aus „${esc(need.group)}“ da.
-      Bitte eine Vertretung anfragen. Der Antrag geht erst an die Partner, wenn die Vertretung selbst bestätigt hat.</p>
+    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss eine Vertretung aus der Gruppe bestätigen, dass sie am ${esc(need.days_text)} da ist.
+      Der Antrag geht erst an die Partner, wenn die Vertretung selbst bestätigt hat.</p>
     <label>Vertretung<select name="sub" required>
       <option value="" ${val === "" ? "selected" : ""} disabled>– bitte wählen –</option>
-      <option value="team" ${val === "team" ? "selected" : ""}>Offene Anfrage an alle, die können (${need.candidates.length})</option>
+      <option value="team" ${val === "team" ? "selected" : ""}>Offene Anfrage an alle aus der Gruppe, die da sind (${need.candidates.length})</option>
       <optgroup label="Bestimmte Person anfragen">${need.candidates.map((c) => `<option value="${c.id}" ${val === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>
     </select></label></div>`;
 }
@@ -1391,7 +1391,7 @@ async function resubDialog(a, onDone) {
   openDialog({
     title: "Vertretung anfragen",
     body: `<p>${esc(a.type_label)}, ${esc(period(a))}</p>${need ? substituteChoiceHtml(need, "")
-      : `<div class="info">Inzwischen ist an allen Tagen jemand aus der Gruppe da – eine Vertretung ist nicht mehr nötig. Der Antrag geht direkt an die Partner.</div>`}`,
+      : `<div class="info">Eine Vertretung ist nicht mehr nötig. Der Antrag geht direkt an die Partner.</div>`}`,
     submitLabel: need && need.candidates.length ? "Anfragen" : "Weiter an die Partner",
     onSubmit: async (f) => {
       const v = f.sub ? f.sub.value : "";
@@ -1726,15 +1726,16 @@ async function viewVacGroups() {
         ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b>${g.note ? `<div class="muted small">${esc(g.note)}</div>` : ""}</td>
           <td>${g.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
           <td class="small">${g.max_absent !== null ? `höchstens ${g.max_absent} gleichzeitig abwesend<br>` : ""}${g.min_present !== null ? `mindestens ${g.min_present} anwesend` : ""}
-            ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}</td>
+            ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}
+            ${g.needs_substitute ? `<br><b>Vertretung aus der Gruppe muss bestätigen</b>` : ""}
+            ${g.support_groups.length ? `<br>übergreifend: ${g.support_groups.map((x) => esc(x.name)).join(", ")}` : ""}</td>
           <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
     </div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Weitere Prüfregeln</h2><span class="spacer"></span><button id="addrule">+ Regel</button></div>
       <p class="muted small">Zusätzliche Problempunkte, kanzleiweit, für eine Gruppe oder für eine einzelne Person – z. B. Sperrzeiten.
-        Regeln verhindern keinen Antrag; sie werden den Partnern bei der Entscheidung angezeigt.
-        Mit „Vertretung ist Pflicht“ muss eine Vertretung bestätigen, bevor der Antrag an die Partner geht.</p>
+        Regeln verhindern keinen Antrag; sie werden den Partnern bei der Entscheidung angezeigt.</p>
       ${rules.length ? `<table><thead><tr><th>Regel</th><th>gilt für</th><th>Einstellungen</th><th></th></tr></thead><tbody>
         ${rules.map((r) => `<tr><td>${esc(r.type_label)}</td><td>${r.user_name ? esc(r.user_name) : r.group_name ? `Gruppe ${esc(r.group_name)}` : "alle"}</td>
           <td class="small">${Object.entries(r.params_shown || {}).map(([k, v]) => `${esc(k)}: ${esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v)}`).join("<br>")}</td>
@@ -1747,6 +1748,14 @@ async function viewVacGroups() {
         <label>Name<input name="name" required value="${esc(g?.name || "")}" placeholder="z. B. Empfang oder Sekretariat RA Müller"></label>
         <label>höchstens gleichzeitig abwesend<input name="max_absent" type="number" min="0" value="${g?.max_absent ?? ""}" placeholder="leer = keine Grenze"></label>
         <label>mindestens anwesend<input name="min_present" type="number" min="0" value="${g?.min_present ?? ""}" placeholder="leer = keine Grenze"></label></div>
+      <label class="check"><input type="checkbox" name="needs_substitute" ${g?.needs_substitute ? "checked" : ""}>
+        Vertretung aus der Gruppe muss bestätigen</label>
+      <p class="muted small" style="margin-top:0">Für Gruppen wie den Empfang, in denen immer jemand da sein muss: Bei jedem Antrag wählt die Person eine Vertretung
+        aus dieser Gruppe (oder fragt alle in der Gruppe offen an). Erst wenn die Vertretung selbst bestätigt hat, geht der Antrag an die Partner.</p>
+      ${groups.filter((x) => !g || x.id !== g.id).length ? `<div class="label-like">Übergreifend einsetzbar (z. B. Auszubildende)</div>
+      <p class="muted small" style="margin-top:0">Mitglieder dieser Gruppen können hier ebenfalls vertreten und zählen für „mindestens anwesend“ mit.</p>
+      <div class="checklist">${groups.filter((x) => !g || x.id !== g.id).map((x) => `<label class="check"><input type="checkbox" name="sg" value="${x.id}"
+        ${g && g.support_groups.some((s) => s.id === x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div>` : ""}
       <label>Notiz<input name="note" value="${esc(g?.note || "")}"></label>
       <div class="label-like">Mitglieder</div>
       <div class="checklist">${active.map((p) => `<label class="check"><input type="checkbox" name="m" value="${p.id}"
@@ -1755,8 +1764,9 @@ async function viewVacGroups() {
     onSubmit: async (f) => {
       const num = (v) => (v === "" ? null : parseInt(v, 10));
       const body = { name: f.name.value.trim(), max_absent: num(f.max_absent.value),
-        min_present: num(f.min_present.value), note: f.note.value.trim() || null,
-        member_ids: $$("input[name=m]:checked", f).map((x) => +x.value) };
+        min_present: num(f.min_present.value), note: f.note.value.trim() || null, needs_substitute: f.needs_substitute.checked,
+        member_ids: $$("input[name=m]:checked", f).map((x) => +x.value),
+        support_group_ids: $$("input[name=sg]:checked", f).map((x) => +x.value) };
       if (g) await api("PUT", `/api/org-groups/${g.id}`, body);
       else await api("POST", "/api/org-groups", body);
       viewVacGroups();
@@ -1780,8 +1790,6 @@ async function viewVacGroups() {
       ${t.needs_group ? "" : `<optgroup label="Person">${active.map((p) => `<option value="u${p.id}">${esc(p.display_name)}</option>`).join("")}</optgroup>`}`;
     const paramHtml = (t) => `${t.help ? `<p class="muted small">${esc(t.help)}</p>` : ""}<div class="form-grid">${Object.entries(t.params).map(([k, l]) => {
       const kind = (t.param_kinds || {})[k];
-      if (kind === "group") return `<label>${esc(l)}<select name="p_${esc(k)}"><option value="">allen Mitarbeitenden (ohne Partner)</option>
-        ${groups.map((g) => `<option value="${g.id}">Gruppe ${esc(g.name)}</option>`).join("")}</select></label>`;
       return `<label>${esc(l)}<input name="p_${esc(k)}" ${kind === "date" ? `type="date" required` : ""}></label>`;
     }).join("")}</div>`;
     const dlg = openDialog({

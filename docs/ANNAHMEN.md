@@ -191,32 +191,31 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     sehen nur die antragstellende Person und die Partner (Seite „Korrekturanträge“, erreichbar über
     „Meine Zeiten“ bzw. die Übersicht). Offene Anträge können zurückgezogen werden.
 
-### Vertretung ist Pflicht (z. B. Empfang)
-53. **Regel je Gruppe** unter Urlaub › Gruppen & Regeln › + Regel › „Vertretung ist Pflicht …“.
-    Sie greift, wenn durch einen genehmigungspflichtigen Antrag (Urlaub, Gleittag, Fortbildung …,
-    nicht Krankheit) an mindestens einem Tag **niemand sonst aus der Gruppe da** wäre. „Nicht da“
-    heißt: frei laut Sollzeit (Teilzeit), Feiertag, Urlaub, Krankheit oder offener Antrag – auch
-    ein halber Tag zählt als „nicht da“.
-54. **Wer vertreten kann:** Standard sind alle aktiven Mitarbeitenden ohne Partnerrolle; in der
-    Regel kann stattdessen eine Gruppe eingestellt werden (z. B. „Springer“). Angeboten wird nur,
-    wer an **allen** betroffenen Tagen selbst arbeitet und nicht abwesend ist (auch keinen offenen
-    Antrag hat). Das wird beim Bestätigen noch einmal geprüft.
-55. **Ablauf:** Beim Antrag wählt die Person eine bestimmte Vertretung oder stellt eine **offene
+### Vertretung aus der Gruppe (z. B. Empfang)
+53. **Einstellung je Gruppe** unter Urlaub › Gruppen & Regeln › Gruppe bearbeiten › „Vertretung aus
+    der Gruppe muss bestätigen“ (gedacht zusammen mit „mindestens 1 anwesend“). Dann braucht **jeder**
+    genehmigungspflichtige Antrag eines Gruppenmitglieds (Urlaub, Gleittag, Fortbildung …, nicht
+    Krankheit) eine bestätigte Vertretung – die Zusage sorgt dafür, dass jemand da ist.
+54. **Wer vertreten kann:** nur andere Mitglieder derselben Gruppe sowie Mitglieder der dort als
+    **übergreifend einsetzbar** eingetragenen Gruppen (z. B. Auszubildende) – keine Partner von
+    außen. Angeboten wird nur, wer an **allen** Arbeitstagen des Antrags selbst arbeitet und nicht
+    abwesend ist (auch kein offener Antrag, kein halber Tag). Beim Bestätigen wird das erneut geprüft.
+55. **Übergreifende Gruppen zählen für „mindestens anwesend“ mit:** Sind Mitglieder der
+    übergreifenden Gruppe an einem Tag da, zählen sie bei der Prüfung „mindestens … anwesend“ der
+    Gruppe als anwesend. Für „höchstens … gleichzeitig abwesend“ zählen sie nicht.
+56. **Ablauf:** Beim Antrag wählt die Person eine bestimmte Vertretung oder stellt eine **offene
     Anfrage** an alle, die infrage kommen. Die Vertretung muss **immer selbst bestätigen** (Glocke,
-    Seite Urlaub › Vertretung). Erst dann geht der Antrag an die Partner („wartet auf Vertretung“
-    bis dahin; Partner sehen ihn nur in einer Liste, entscheiden können sie noch nicht).
-    Lehnt die angefragte Person ab, geht der Antrag mit Hinweis an die antragstellende Person zurück;
-    sie fragt jemand anderen an oder zieht zurück. Bei einer offenen Anfrage verschwindet sie nur für
-    die Person, die „kann nicht“ klickt; erst wenn alle abgesagt haben, geht sie zurück.
-56. **Ist niemand verfügbar**, kann der Antrag trotzdem gestellt werden; er geht dann sofort mit dem
-    Problempunkt „Vertretung nötig, aber niemand verfügbar“ an die Partner.
-57. **Sichtbarkeit:** Die angefragte Vertretung sieht nur Name, Zeitraum und die zu vertretenden
-    Tage – keine Begründung und als Art nur „Urlaub“ oder „abwesend“. Partner sehen bei der
-    Entscheidung, wer wann bestätigt hat, und einen Problempunkt, falls die Vertretung inzwischen
-    selbst nicht mehr da ist.
-58. **Die Vertretung wird informiert,** wenn der Urlaub genehmigt (Vertretung steht fest), abgelehnt
-    oder zurückgezogen wird (Vertretung entfällt) – ohne Begründung. Plant sie später selbst Urlaub an
+    Seite Urlaub › Vertretung). Erst dann geht der Antrag an die Partner (bis dahin „wartet auf
+    Vertretung“; Partner sehen ihn in einer Liste, entscheiden können sie noch nicht). Lehnt die
+    angefragte Person ab, geht er mit Hinweis zurück; die Person fragt jemand anderen an oder zieht
+    zurück. Bei einer offenen Anfrage verschwindet sie nur für die Person, die „kann nicht“ klickt;
+    erst wenn alle abgesagt haben, geht sie zurück.
+57. **Ist niemand verfügbar**, kann der Antrag trotzdem gestellt werden; er geht dann sofort mit dem
+    Problempunkt „Vertretung nötig, aber niemand aus der Gruppe an allen Tagen da“ an die Partner.
+58. **Sichtbarkeit:** Die angefragte Vertretung sieht nur Name, Zeitraum und Tage – keine Begründung,
+    als Art nur „Urlaub“ oder „abwesend“. Partner sehen bei der Entscheidung, wer wann bestätigt hat,
+    und einen Problempunkt, falls die Vertretung inzwischen selbst nicht mehr da ist. Die Vertretung
+    erfährt Genehmigung, Ablehnung oder Rückzug (ohne Begründung). Plant sie später selbst Urlaub an
     einem zugesagten Tag, erscheint ein Problempunkt.
-59. **Eine Vertretung je Antrag.** Gelten für eine Person mehrere solche Regeln (mehrere Gruppen),
-    werden die Tage zusammengefasst. Partner, die für jemanden eintragen, genehmigen direkt – dann
-    ist keine Bestätigung nötig.
+59. **Eine Vertretung je Antrag.** Partner, die für jemanden eintragen, genehmigen direkt – dann ist
+    keine Bestätigung nötig.

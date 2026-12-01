@@ -210,7 +210,7 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
         p = {"code": "vertretung_bestaetigt", "level": level, "text": txt}
     else:
         txt = f"Vertretung ({need['group']}) nötig für {need['days_text']}, aber nicht bestätigt"
-        txt += " – niemand verfügbar." if not need["candidates"] else "."
+        txt += " – niemand aus der Gruppe ist an allen Tagen da." if not need["candidates"] else "."
         p = {"code": "vertretung_fehlt", "level": "problem", "text": txt}
     p["audience"] = FOR_PARTNERS
     return [p]
@@ -230,11 +230,11 @@ def _ask_substitute(c, row, need: dict, sub_id: int | None, team: bool) -> bool:
     elif sub_id in cands:
         pool = [sub_id]
     elif sub_id:
-        raise HTTPException(400, "Die gewählte Person ist an den betroffenen Tagen nicht da oder "
-                                 "kommt als Vertretung nicht infrage.")
+        raise HTTPException(400, "Die gewählte Person gehört nicht zur Gruppe oder ist an den "
+                                 "betroffenen Tagen nicht da.")
     else:
-        raise HTTPException(400, f"Am {need['days_text']} ist sonst niemand aus „{need['group']}“ "
-                                 "da. Bitte eine Vertretung auswählen oder offen anfragen.")
+        raise HTTPException(400, f"In „{need['group']}“ muss eine Vertretung aus der Gruppe "
+                                 "bestätigen. Bitte eine Person auswählen oder offen anfragen.")
     c.execute("""UPDATE absences SET sub_status = 'offen', sub_user_id = ?, sub_team = ?,
                      sub_pool = ?, sub_days = ?, sub_group = ?, sub_at = NULL, sub_note = NULL
                  WHERE id = ?""",
@@ -616,7 +616,7 @@ def choose_substitute(absence_id: int, data: SubstituteIn,
         res = _recheck(c, row)
         need = res.get("substitution")
         if not need:
-            # Inzwischen ist wieder jemand aus der Gruppe da: keine Vertretung mehr nötig.
+            # Inzwischen keine Vertretung mehr nötig (z. B. Gruppe umgestellt).
             c.execute("UPDATE absences SET sub_status = NULL, sub_user_id = NULL, sub_team = 0, "
                       "sub_pool = NULL WHERE id = ?", (absence_id,))
             waiting = False

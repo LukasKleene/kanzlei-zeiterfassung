@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..checks import RULE_TYPES, VERTRETUNG_PFLICHT
+from ..checks import RULE_TYPES
 from ..db import Database
 from ..deps import CurrentUser, get_db, partner_or_admin
 
@@ -25,6 +25,8 @@ class GroupIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     max_absent: int | None = Field(None, ge=0, le=100)
     min_present: int | None = Field(None, ge=0, le=100)
+    needs_substitute: bool = False      # Vertretung aus der Gruppe muss bestätigen
+    support_group_ids: list[int] = []   # übergreifend einsetzbare Gruppen (z. B. Auszubildende)
     note: str | None = Field(None, max_length=500)
     member_ids: list[int] = []
 
@@ -53,7 +55,21 @@ def _group(c, gid: int) -> dict:
     d["members"] = [dict(r) for r in c.execute(
         """SELECT u.id, u.display_name, u.active FROM org_group_members m
            JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY u.display_name""", (gid,))]
+    d["support_groups"] = [dict(r) for r in c.execute(
+        """SELECT g.id, g.name FROM org_group_support s JOIN org_groups g ON g.id = s.support_group_id
+           WHERE s.group_id = ? ORDER BY g.name""", (gid,))]
     return d
+
+
+def _save_support(c, gid: int, ids: list[int]) -> None:
+    ids = sorted(set(ids) - {gid})
+    for sid in ids:
+        if not c.execute("SELECT 1 FROM org_groups WHERE id = ?", (sid,)).fetchone():
+            raise HTTPException(400, "Unbekannte Gruppe bei „übergreifend einsetzbar“.")
+    c.execute("DELETE FROM org_group_support WHERE group_id = ?", (gid,))
+    for sid in ids:
+        c.execute("INSERT INTO org_group_support (group_id, support_group_id) VALUES (?, ?)",
+                  (gid, sid))
 
 
 @router.get("/org-groups")
@@ -77,6 +93,8 @@ def _save_members(c, gid: int, member_ids: list[int]) -> None:
 def _audit_group(g: dict) -> dict:
     return {"name": g["name"], "max_absent": g["max_absent"],
             "min_present": g["min_present"], "note": g["note"],
+            "vertretung_bestaetigen": bool(g["needs_substitute"]),
+            "uebergreifend": ", ".join(s["name"] for s in g["support_groups"]),
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
 
 
@@ -86,10 +104,12 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
     with db.tx() as c:
         if c.execute("SELECT 1 FROM org_groups WHERE name = ?", (data.name.strip(),)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
-        cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note) "
-                        "VALUES (?, 'vertretung', ?, ?, ?)",
-                        (data.name.strip(), data.min_present, data.max_absent, data.note))
+        cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note, "
+                        "needs_substitute) VALUES (?, 'vertretung', ?, ?, ?, ?)",
+                        (data.name.strip(), data.min_present, data.max_absent, data.note,
+                         int(data.needs_substitute)))
         _save_members(c, cur.lastrowid, data.member_ids)
+        _save_support(c, cur.lastrowid, data.support_group_ids)
         g = _group(c, cur.lastrowid)
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=g["id"],
                   action="angelegt", new=_audit_group(g))
@@ -105,9 +125,11 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
                      (data.name.strip(), gid)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
         c.execute("UPDATE org_groups SET name = ?, min_present = ?, max_absent = ?, "
-                  "note = ? WHERE id = ?",
-                  (data.name.strip(), data.min_present, data.max_absent, data.note, gid))
+                  "note = ?, needs_substitute = ? WHERE id = ?",
+                  (data.name.strip(), data.min_present, data.max_absent, data.note,
+                   int(data.needs_substitute), gid))
         _save_members(c, gid, data.member_ids)
+        _save_support(c, gid, data.support_group_ids)
         new = _group(c, gid)
         if _audit_group(old) != _audit_group(new):
             audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
@@ -122,6 +144,8 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
         old = _group(c, gid)
         c.execute("DELETE FROM check_rules WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
+        c.execute("DELETE FROM org_group_support WHERE group_id = ? OR support_group_id = ?",
+                  (gid, gid))
         c.execute("DELETE FROM org_groups WHERE id = ?", (gid,))
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
                   action="geloescht", old=_audit_group(old))
@@ -142,7 +166,6 @@ def list_rules(user: CurrentUser = Depends(partner_or_admin), db: Database = Dep
             """SELECT r.*, u.display_name AS user_name, g.name AS group_name FROM check_rules r
                LEFT JOIN users u ON u.id = r.user_id LEFT JOIN org_groups g ON g.id = r.group_id
                ORDER BY r.id""").fetchall()
-        group_names = {str(r["id"]): r["name"] for r in c.execute("SELECT id, name FROM org_groups")}
     out = []
     for r in rows:
         d = dict(r)
@@ -150,17 +173,9 @@ def list_rules(user: CurrentUser = Depends(partner_or_admin), db: Database = Dep
         d["active"] = bool(r["active"])
         spec = RULE_TYPES.get(r["rule_type"], {})
         d["type_label"] = spec.get("label", r["rule_type"])
-        # Anzeige: Beschriftung -> Wert (Gruppen mit Namen statt Nummer)
-        shown = {}
-        for k, label in spec.get("params", {}).items():
-            v = d["params"].get(k)
-            if spec["param_kinds"].get(k) == "group":
-                v = group_names.get(str(v)) if v else None
-                if r["rule_type"] == VERTRETUNG_PFLICHT and not v:
-                    v = "allen Mitarbeitenden (ohne Partner)"
-            if v:
-                shown[label] = v
-        d["params_shown"] = shown
+        # Anzeige: Beschriftung -> Wert
+        d["params_shown"] = {label: d["params"][k] for k, label in spec.get("params", {}).items()
+                             if d["params"].get(k)}
         out.append(d)
     return out
 
@@ -181,11 +196,6 @@ def _validate_rule(c, data: RuleIn) -> dict:
             raise HTTPException(400, "„bis“ liegt vor „von“.")
     if spec["needs_group"] and not data.group_id:
         raise HTTPException(400, "Diese Regel gilt immer für eine Gruppe – bitte eine Gruppe wählen.")
-    for k, kind in spec["param_kinds"].items():
-        if kind == "group" and params.get(k):
-            if not params[k].isdigit() or not c.execute(
-                    "SELECT 1 FROM org_groups WHERE id = ?", (int(params[k]),)).fetchone():
-                raise HTTPException(400, "Unbekannte Gruppe.")
     if data.group_id and not c.execute("SELECT 1 FROM org_groups WHERE id = ?",
                                        (data.group_id,)).fetchone():
         raise HTTPException(400, "Unbekannte Gruppe.")

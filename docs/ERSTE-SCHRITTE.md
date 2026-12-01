@@ -47,9 +47,10 @@
    › „Resturlaub bei Einführung“. Im Einführungsjahr vorher schon genommene Tage mit
    „Vor Einführung bereits genommen“ eintragen.
 3. **Urlaub › Gruppen & Regeln › + Gruppe**: Gruppen (z. B. „Empfang“) mit Mitgliedern
-   anlegen, optional „höchstens … gleichzeitig abwesend“ oder „mindestens … anwesend“.
-4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle, oder
-   „Vertretung ist Pflicht“ für eine Gruppe wie den Empfang.
+   anlegen, optional „höchstens … gleichzeitig abwesend“ oder „mindestens … anwesend“. Für den
+   Empfang zusätzlich „Vertretung aus der Gruppe muss bestätigen“ und ggf. die Auszubildenden als
+   übergreifend einsetzbar ankreuzen.
+4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle.
 
 ## 5. Urlaub im Alltag
 

@@ -32,7 +32,7 @@ def rule_type(name: str, label: str, params: dict[str, str], *,
               help: str = ""):
     """Registriert eine Regelart. params: Feldname -> Beschriftung (für die Oberfläche).
 
-    param_kinds: Feldname -> Eingabeart ("date", "group"); sonst Textfeld.
+    param_kinds: Feldname -> Eingabeart ("date"); sonst Textfeld.
     needs_group: Regel kann nur für eine Gruppe gelten (nicht kanzleiweit/Person).
     """
     def deco(fn: RuleFn) -> RuleFn:
@@ -212,6 +212,7 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
         if not absences:
             continue
         limit, min_present = g["max_absent"], g["min_present"]
+        helpers = support_members(conn, g["id"], exclude={req.user_id, *others})
         conflict_days: list[date] = []
         overlap_days: list[date] = []
         involved: dict[int, sqlite3.Row] = {}
@@ -227,7 +228,8 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
                 involved.setdefault(a["id"], a)
             n_absent = len(absent) + 1
             too_many = limit is not None and n_absent > limit
-            too_few = min_present is not None and (len(others) + 1 - n_absent) < min_present
+            too_few = min_present is not None and (
+                len(others) + 1 - n_absent + _present_count(conn, helpers, d, statuses)) < min_present
             if (limit is None and min_present is None) or too_many or too_few:
                 conflict_days.append(d)
         if not overlap_days:
@@ -301,19 +303,29 @@ def rule_blackout(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
                      f"{': ' + text if text else ''} – betrifft {fmt_ranges(hit)}.")]
 
 
-# ------------------------------------------------------- Vertretung ist Pflicht
-VERTRETUNG_PFLICHT = "vertretung_pflicht"
+# ------------------------------------------------ Vertretung aus der Gruppe
+def support_members(conn: sqlite3.Connection, group_id: int, exclude: set[int] = frozenset()
+                    ) -> list[int]:
+    """Aktive Mitglieder der übergreifend einsetzbaren Gruppen (z. B. Auszubildende)."""
+    return [r["user_id"] for r in conn.execute(
+        """SELECT DISTINCT m.user_id FROM org_group_support s
+           JOIN org_group_members m ON m.group_id = s.support_group_id
+           JOIN users u ON u.id = m.user_id
+           WHERE s.group_id = ? AND u.active = 1""", (group_id,)) if r["user_id"] not in exclude]
 
 
-@rule_type(VERTRETUNG_PFLICHT, "Vertretung ist Pflicht, wenn sonst niemand aus der Gruppe da ist",
-           {"pool": "Vertretung kommt aus"}, param_kinds={"pool": "group"}, needs_group=True,
-           help="Wäre durch einen Antrag an einem Tag niemand sonst aus der Gruppe da, muss die "
-                "antragstellende Person eine Vertretung anfragen – eine bestimmte Person oder "
-                "offen an alle, die infrage kommen. Erst wenn die Vertretung selbst bestätigt hat, "
-                "geht der Antrag an die Partner.")
-def rule_substitute(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
-    # Wird gesondert über substitution_need() ausgewertet (Ablauf statt Problempunkt).
-    return []
+def _present_count(conn: sqlite3.Connection, uids: list[int], d: date,
+                   statuses: tuple[str, ...]) -> int:
+    """Wie viele dieser Personen arbeiten am Tag d und sind nicht abwesend?"""
+    if not uids:
+        return 0
+    absent = {r["user_id"] for r in conn.execute(
+        f"""SELECT * FROM absences WHERE user_id IN ({",".join("?" * len(uids))})
+              AND status IN ({",".join("?" * len(statuses))})
+              AND start_date <= ? AND end_date >= ?""",
+        (*uids, *statuses, d.isoformat(), d.isoformat())) if absence_fraction(r, d)}
+    return sum(1 for u in uids if u not in absent and Person(conn, u).workday_fraction(d))
+
 
 
 def _absent_ids(conn: sqlite3.Connection, user_ids: list[int], d: date,
@@ -338,61 +350,32 @@ def available_on(conn: sqlite3.Connection, uid: int, days: list[date],
 
 
 def substitution_need(ctx: Context) -> dict | None:
-    """Muss für diesen Antrag eine Vertretung bestätigt werden?
+    """Muss für diesen Antrag eine Vertretung aus der Gruppe bestätigen?
 
-    Ja, wenn für eine Gruppe der Antragsteller die Regel „Vertretung ist Pflicht“ gilt und an
-    mindestens einem beantragten Tag niemand sonst aus der Gruppe arbeitet (frei, Teilzeit,
-    Urlaub, Krankheit oder offener Antrag – auch ein halber Tag zählt als „nicht da“).
-    Ergebnis: Gruppe, betroffene Tage und die Personen, die an allen diesen Tagen da sind.
+    Ja, wenn die antragstellende Person einer Gruppe mit „Vertretung muss bestätigen“ angehört
+    (z. B. Empfang). Vertreten können nur andere Mitglieder dieser Gruppe – und Mitglieder
+    der dort als übergreifend eingetragenen Gruppen (z. B. Auszubildende) –, die an allen
+    Arbeitstagen des Antrags selbst arbeiten und nicht abwesend sind (auch kein offener Antrag,
+    kein halber Tag). Ergebnis: Gruppe, Tage und die infrage kommenden Personen.
     """
     conn, req = ctx.conn, ctx.req
-    rules = [r for r in applicable_rules(conn, req.user_id)
-             if r["rule_type"] == VERTRETUNG_PFLICHT and r["group_id"]]
-    if not rules:
+    groups = [g for g in user_groups(conn, req.user_id) if g["needs_substitute"]]
+    if not groups or not ctx.days:
         return None
-    need_days: set[date] = set()
-    groups: list[str] = []
-    pools: list[str | None] = []
-    for r in rules:
-        g = conn.execute("SELECT * FROM org_groups WHERE id = ?", (r["group_id"],)).fetchone()
-        others = [m["user_id"] for m in conn.execute(
-            """SELECT m.user_id FROM org_group_members m JOIN users u ON u.id = m.user_id
-               WHERE m.group_id = ? AND u.active = 1 AND u.id != ?""", (g["id"], req.user_id))]
-        people = {uid: Person(conn, uid) for uid in others}
-        hit = []
-        for d in ctx.days:
-            absent = _absent_ids(conn, others, d, req.exclude_id)
-            if not any(uid not in absent and p.workday_fraction(d) for uid, p in people.items()):
-                hit.append(d)
-        if hit:
-            need_days.update(hit)
-            groups.append(g["name"])
-            try:
-                pools.append(json.loads(r["params"] or "{}").get("pool") or None)
-            except ValueError:
-                pools.append(None)
-    if not need_days:
-        return None
-    days = sorted(need_days)
-    # Wer kommt infrage? Mitglieder der eingestellten Gruppe(n), sonst alle aktiven
-    # Mitarbeitenden ohne Partnerrolle (Annahme).
-    pool_ids: set[int] = set()
-    for pool in pools:
-        if pool:
-            pool_ids.update(m["user_id"] for m in conn.execute(
-                "SELECT user_id FROM org_group_members WHERE group_id = ?", (int(pool),)))
-        else:
-            pool_ids.update(r["id"] for r in conn.execute(
-                "SELECT id FROM users WHERE active = 1 AND role != 'partner'"))
-    pool_ids.discard(req.user_id)
+    days = sorted(ctx.days)
+    gids = [g["id"] for g in groups]
+    gids += [r[0] for r in conn.execute(
+        f"""SELECT support_group_id FROM org_group_support
+            WHERE group_id IN ({",".join("?" * len(groups))})""", [g["id"] for g in groups])]
     candidates = []
     for u in conn.execute(
-            f"""SELECT id, display_name FROM users WHERE active = 1
-                AND id IN ({",".join("?" * len(pool_ids)) or "NULL"}) ORDER BY display_name""",
-            tuple(pool_ids)):
-        if not available_on(conn, u["id"], days):
+            f"""SELECT DISTINCT u.id, u.display_name FROM org_group_members m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.group_id IN ({",".join("?" * len(gids))}) AND u.active = 1 AND u.id != ?
+                ORDER BY u.display_name""", (*gids, req.user_id)):
+        if not available_on(conn, u["id"], days, req.exclude_id):
             candidates.append({"id": u["id"], "name": u["display_name"]})
-    return {"group": ", ".join(groups), "days": [d.isoformat() for d in days],
+    return {"group": ", ".join(g["name"] for g in groups), "days": [d.isoformat() for d in days],
             "days_text": fmt_ranges(days), "candidates": candidates}
 
 
