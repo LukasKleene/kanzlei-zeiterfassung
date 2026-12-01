@@ -427,3 +427,17 @@ def test_oberflaeche_mit_versionsnummer(app):
     sw = client.get("/sw.js").text
     assert f'"{__version__}"' in sw and "__VERSION__" not in sw
     assert client.get(f"/app.js?v={__version__}").status_code == 200
+
+
+def test_ui_has_only_one_live_timer():
+    """Nach „Zeit nachtragen“ wird die Stempeluhr neu aufgebaut. Ohne Aufräumen liefen
+    alte Takte weiter und die Anzeige sprang zwischen mehreren Werten hin und her.
+    Jeder Takt muss daher über startTimer() laufen, das den vorherigen beendet."""
+    import re
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "zeiterfassung" / "static" / "app.js").read_text("utf-8")
+    assert js.count("setInterval(") == 1, "setInterval nur in startTimer() verwenden"
+    m = re.search(r"function startTimer\([^)]*\)\s*\{(.*?)\n\}", js, re.S)
+    assert m and m.group(1).index("stopTimer()") < m.group(1).index("setInterval(")
+    clock = js[js.index("async function viewClock()"):]
+    assert clock.index("stopTimer()") < clock.index('await api("GET", "/api/clock/status")')
