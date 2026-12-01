@@ -35,8 +35,10 @@ def test_workdays_skip_weekend_and_nrw_holidays(app, make_user):
 
 def test_part_time_counts_own_workdays_and_half_days(app, make_user, admin_api):
     _, uid = make_user("tina", schedule=PART_TIME)
-    admin_api.post("/api/admin/special-days", {"date": "2026-12-24", "name": "Heiligabend",
-                                               "target_factor": 0.5})
+    paula, _ = make_user("paula", role="partner")
+    r = paula.post("/api/vacation/special-days", {"date": "2026-12-24", "name": "Heiligabend",
+                                                   "target_factor": 0.5})
+    assert r.status_code == 200, r.text
     p = person(app, uid)
     week = {"start_date": "2026-11-16", "end_date": "2026-11-22", "start_half": 0, "end_half": 0}
     assert sum(p.days_of(week).values()) == 3

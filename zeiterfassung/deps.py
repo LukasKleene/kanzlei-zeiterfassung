@@ -104,6 +104,13 @@ def partner_or_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
     return user
 
 
+def partner(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    """Nur Partner (nicht die Verwaltung ohne Partnerrolle)."""
+    if not user.is_partner:
+        raise HTTPException(403, "Nur für Partner.")
+    return user
+
+
 def admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
     if not user.is_admin:
         raise HTTPException(403, "Nur für die Verwaltung.")

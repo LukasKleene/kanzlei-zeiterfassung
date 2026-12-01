@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..calc import month_range
+from ..calc import WEEKDAY_COLS, month_range
 from ..checks import problems_for, public_label, run_checks
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
@@ -487,7 +487,7 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                       AND a.status IN ('beantragt','genehmigt')
                       AND a.start_date <= ? AND a.end_date >= ?""",
                 (*ids, last.isoformat(), first.isoformat())).fetchall()
-        specials = {r["date"]: r["name"] for r in c.execute(
+        specials = {r["date"]: dict(r) for r in c.execute(
             "SELECT * FROM special_days WHERE date BETWEEN ? AND ?",
             (first.isoformat(), last.isoformat()))}
         people = _People(c)
@@ -515,8 +515,18 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                         "s": a["status"], "h": absence_fraction(a, d) < 1,
                     }
             workdays = [d.isoformat() for d in iter_dates(first, last) if p.workday_fraction(d)]
+            # Sondertage (nur Anzeige) an Tagen, an denen die Person sonst arbeiten würde
+            special_cells = {}
+            for ds, sp in specials.items():
+                d = date.fromisoformat(ds)
+                sched = p.calc.schedule_for(d) if p.calc._employed(d) else None
+                if sched is None or not sched[WEEKDAY_COLS[d.weekday()]] or holiday_name(d):
+                    continue
+                special_cells[ds] = {"l": sp["name"], "h": sp["target_factor"] > 0}
             out_users.append({"id": u["id"], "display_name": u["display_name"], "cells": cells,
-                              "workdays": workdays})
+                              "workdays": workdays, "specials": special_cells})
     days = [{"date": d.isoformat(), "weekday": d.weekday(), "holiday": holiday_name(d),
-             "special": specials.get(d.isoformat())} for d in iter_dates(first, last)]
+             "special": (specials.get(d.isoformat()) or {}).get("name"),
+             "special_factor": (specials.get(d.isoformat()) or {}).get("target_factor")}
+            for d in iter_dates(first, last)]
     return {"month": monat, "days": days, "users": out_users, "full": boss}
