@@ -90,6 +90,36 @@ def test_correction_is_logged_and_visible_to_partners(app, make_user):
     assert len(mia.get("/api/audit").json()) >= 3
 
 
+def test_adjacent_entries_are_no_overlap(app, make_user):
+    """Ende des einen Abschnitts = Beginn des nächsten ist keine Überschneidung –
+    auch nicht, wenn die Stempeluhr Sekunden gespeichert hat (Anzeige nur minutengenau)."""
+    from zeiterfassung.timeutil import parse_local, to_db
+    mia, mia_id = make_user("mia")
+    day = (local_today() - timedelta(days=1)).isoformat()
+    with app.state.db.tx() as c:
+        # Gestempelt 07:10:05 bis 12:00:40, danach seit 12:30:12 laufend (nicht ausgestempelt)
+        for start, end in ((f"{day}T07:10:05", f"{day}T12:00:40"), (f"{day}T12:30:12", None)):
+            c.execute("INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, "
+                      "updated_at) VALUES (?, ?, ?, 'web', ?, ?)",
+                      (mia_id, to_db(parse_local(start)), to_db(parse_local(end)) if end else None,
+                       to_db(parse_local(start)), to_db(parse_local(start))))
+    running = [e for e in mia.get(f"/api/entries?von={day}&bis={day}").json() if e["running"]][0]
+    # Korrektur des offenen Abschnitts: Beginn genau beim angezeigten Ende des vorigen (12:00)
+    r = mia.put(f"/api/entries/{running['id']}", {"start": f"{day}T12:00", "end": f"{day}T17:00"})
+    assert r.status_code == 200, r.text
+    # Nachtrag direkt im Anschluss (17:00 bis 18:00) grenzt ebenfalls nur an
+    r = mia.post("/api/entries", {"start": f"{day}T17:00", "end": f"{day}T18:00"})
+    assert r.status_code == 200, r.text
+    # Nachtrag davor, endet genau um 07:10
+    r = mia.post("/api/entries", {"start": f"{day}T06:30", "end": f"{day}T07:10"})
+    assert r.status_code == 200, r.text
+    # Echte Überschneidungen (eine Minute) werden weiter abgelehnt
+    r = mia.post("/api/entries", {"start": f"{day}T17:59", "end": f"{day}T18:30"})
+    assert r.status_code == 409
+    r = mia.post("/api/entries", {"start": f"{day}T11:59", "end": f"{day}T12:00"})
+    assert r.status_code == 409
+
+
 def test_cannot_edit_others_or_future(make_user):
     mia, mia_id = make_user("mia")
     partner, _ = make_user("paula", role="partner")
