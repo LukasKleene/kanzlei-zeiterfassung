@@ -31,14 +31,20 @@ class ScheduleIn(BaseModel):
     vacation_days_per_year: float | None = Field(None, ge=0, le=60)
     note: str | None = None
     # Eingabe: Wochenarbeitszeit in Minuten. Abgerechnet wird je Woche (Ist gegen Soll); wann in
-    # der Woche gearbeitet wird, ist egal. Intern wird das Wochensoll rechnerisch auf Mo–Fr
-    # verteilt – nur damit Feiertage, Urlaub und Krankheit das Wochensoll anteilig mindern
-    # (je Tag 1/5).
+    # der Woche gearbeitet wird, ist egal. Die Verteilung auf Tage ist freiwillig; ohne sie wird
+    # das Wochensoll rechnerisch auf Mo–Fr verteilt – nur damit Feiertage, Urlaub und Krankheit
+    # das Wochensoll anteilig mindern (je Tag 1/5).
     weekly_minutes: int | None = Field(None, ge=0, le=60 * 60)
 
     @model_validator(mode="after")
     def _distribute(self):
         if self.weekly_minutes is None:
+            return self
+        days = sum(getattr(self, d) for d in DAYS)
+        if days:                               # freiwillige Verteilung angegeben
+            if days != self.weekly_minutes:
+                raise ValueError("Die Stunden der einzelnen Tage ergeben nicht die "
+                                 "Wochenarbeitszeit.")
             return self
         base, rest = divmod(self.weekly_minutes, 5)
         for d in DAYS:
