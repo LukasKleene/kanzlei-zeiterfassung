@@ -222,3 +222,16 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     einem zugesagten Tag, erscheint ein Problempunkt.
 59. **Eine Vertretung je Antrag.** Partner, die für jemanden eintragen, genehmigen direkt – dann ist
     keine Bestätigung nötig.
+
+## Anwesenheit je Gruppe (Version 0.2.12)
+
+60. **Nur Partner** sehen die Seite „Anwesenheit“ (auch nicht die Verwaltung ohne Partnerrolle), weil
+    dort der Grund steht, also auch Krankheit.
+61. **„Da“ heißt eingestempelt.** Alle anderen: Urlaub, krank (auch Kind krank), abwesend (andere
+    genehmigte Abwesenheit), heute frei (kein Arbeitstag laut Sollzeit, Feiertag, Sondertag frei)
+    oder „nicht eingestempelt“. Beantragte, noch nicht genehmigte Abwesenheiten zählen nicht.
+62. **Ampel** gegen „mindestens anwesend“ der Gruppe: grün = erreicht; gelb = zu wenige da, aber mit
+    den noch nicht Eingestempelten erreichbar; rot = wegen Abwesenheiten nicht erreichbar. Ohne
+    Mindestbesetzung keine Ampel. Personen übergreifender Gruppen (z. B. Auszubildende) zählen mit
+    und sind als „hilft aus“ markiert. Personen ohne Gruppe stehen unter „Ohne Gruppe“. Die Seite
+    aktualisiert sich alle 30 Sekunden.
