@@ -39,6 +39,13 @@ def required_break(worked: int) -> int:
     return 0
 
 
+def _gap(end: datetime, start: datetime) -> int:
+    """Länge einer Unterbrechung in Minuten, so wie sie angezeigt wird (ohne Sekunden):
+    Pause von 12:00:40 bis 12:15:10 wird als 12:00–12:15 angezeigt und zählt 15 Minuten."""
+    return minutes_between(end.replace(second=0, microsecond=0),
+                           start.replace(second=0, microsecond=0))
+
+
 def _fmt(m: int) -> str:
     sign = "-" if m < 0 else ""
     m = abs(m)
@@ -270,7 +277,7 @@ class Calculator:
         gross = sum(minutes_between(s, e) for s, e in merged)
         r.break_duration = min(break_duration, gross)
         r.worked = gross - r.break_duration
-        gaps = [minutes_between(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
+        gaps = [_gap(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
         r.breaks = sum(gaps) + r.break_duration
         # § 4 ArbZG: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
         # in Abschnitten von mindestens 15 Minuten genommen)
@@ -308,7 +315,7 @@ class Calculator:
             if block_start is None:
                 block_start = s
             nxt = merged[i + 1][0] if i + 1 < len(merged) else None
-            if nxt is None or minutes_between(e, nxt) >= MIN_BREAK_SEGMENT:
+            if nxt is None or _gap(e, nxt) >= MIN_BREAK_SEGMENT:
                 if minutes_between(block_start, e) > MAX_BLOCK:
                     r.hints.append("Mehr als 6 Stunden am Stück ohne Pause (§ 4 ArbZG).")
                     break

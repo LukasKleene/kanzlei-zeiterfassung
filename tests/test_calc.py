@@ -55,6 +55,19 @@ def test_missing_break_hint_and_short_breaks(app, make_user):
     assert any("6 Stunden am Stück" in h for h in d.hints)
 
 
+def test_stamped_break_counts_as_displayed_minutes(app, make_user):
+    """Gestempelte Pause 12:00:40–12:15:10 wird als 12:00–12:15 angezeigt und muss als
+    15-Minuten-Pause zählen (vorher 14 Min. -> Warnung trotz Pause)."""
+    _, uid = make_user()
+    db = app.state.db
+    add(db, uid, "2026-11-30T08:00:05", "2026-11-30T12:00:40")
+    add(db, uid, "2026-11-30T12:15:10", "2026-11-30T15:00:20")
+    add(db, uid, "2026-11-30T15:15:50", "2026-11-30T17:30:00")
+    d = calc(app, uid).days(date(2026, 11, 30), date(2026, 11, 30))[0]
+    assert d.qualifying_breaks == 30 and d.missing_break == 0
+    assert not any("6 Stunden am Stück" in h for h in d.hints)
+
+
 def test_auto_deduct_capped(app, make_user):
     _, uid = make_user()
     db = app.state.db
