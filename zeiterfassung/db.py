@@ -273,6 +273,19 @@ MIGRATIONS: list[str] = [
     CREATE INDEX absences_dates ON absences(start_date, end_date);
     CREATE INDEX absences_status ON absences(status);
     """,
+    # ------------------------------------------------------------------ 3
+    # Pause als reine Dauer je Tag (ohne Uhrzeit), zusätzlich zu den Lücken zwischen
+    # den Abschnitten. Wird von der Arbeitszeit des Tages abgezogen.
+    """
+    CREATE TABLE day_breaks (
+        user_id    INTEGER NOT NULL REFERENCES users(id),
+        date       TEXT NOT NULL,              -- Ortsdatum JJJJ-MM-TT
+        minutes    INTEGER NOT NULL CHECK (minutes > 0),
+        updated_at TEXT NOT NULL,
+        updated_by INTEGER REFERENCES users(id),
+        PRIMARY KEY (user_id, date)
+    );
+    """,
 ]
 
 DEFAULT_SETTINGS = {
