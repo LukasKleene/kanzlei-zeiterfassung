@@ -28,10 +28,13 @@ Was eingerichtet wird: Programm in `C:\Kanzlei-Zeiterfassung\programm`, Daten in
 (nur Domänen-/Privatnetz). Protokoll des Servers: `...\daten\server.log`.
 
 **Aktualisieren:** neue Version entpacken, Skript erneut ausführen. Daten bleiben erhalten;
-die Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht.
-Prüfen: `http://<Server>:8080/api/health` zeigt die laufende Version (auch unter „Mein Konto“
-unten). Zeigt sie noch die alte Nummer, läuft der alte Server-Prozess noch – Server-Rechner
-neu starten. Im Browser danach einmal **Strg+F5** drücken.
+die Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht. Angemeldet bleibt man
+dabei, weil die Anmeldungen im Datenordner liegen.
+Das Skript beendet den alten Server vollständig, ersetzt die Programmdateien und fragt am Ende
+die laufende Version ab. Grün „Fertig … Version x.y.z“ heißt: Update hat geklappt. Rot
+„ACHTUNG: Die Aktualisierung hat NICHT geklappt“ heißt: Server-Rechner neu starten und Skript
+erneut ausführen. Die laufende Version steht auch unter „Mein Konto“ unten bzw.
+`http://<Server>:8080/api/health`. Im Browser danach einmal **Strg+F5** drücken.
 
 ## Variante B: Linux oder Windows mit Docker
 
