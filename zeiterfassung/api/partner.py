@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..calc import Calculator, month_range
 from ..db import Database
-from ..deps import CurrentUser, current_user, get_db, partner_or_admin
+from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
+from ..presence import presence_by_group
 from ..timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
 
 router = APIRouter(prefix="/api", tags=["Partner"])
@@ -45,6 +46,13 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
                 "open_hints": sum(len(d.hints) for d in month_days),
             })
     return out
+
+
+@router.get("/partner/anwesenheit")
+def anwesenheit(user: CurrentUser = Depends(partner), db: Database = Depends(get_db)):
+    """Dashboard: wer ist je Gruppe gerade da? Nur Partner (zeigt auch Krankheit)."""
+    with db.conn() as c:
+        return presence_by_group(c)
 
 
 @router.get("/audit")

@@ -154,6 +154,7 @@ function renderNav() {
   document.title = `Zeiterfassung – ${state.kanzlei}`;
   const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
   if (me.role === "partner" || me.is_admin) items.push(["#/partner", "Übersicht"]);
+  if (me.role === "partner") items.push(["#/anwesenheit", "Anwesenheit"]);
   if (me.role === "partner") items.push(["#/protokoll", "Protokoll"]);
   if (me.is_admin) items.push(["#/verwaltung", "Verwaltung"]);
   const cur = "#/" + (location.hash.slice(2).split("?")[0].split("/")[0] || "");
@@ -211,7 +212,7 @@ function route() {
   const views = {
     "": viewClock, zeiten: viewMonth, protokoll: viewAudit, partner: viewPartner,
     verwaltung: viewAdmin, konto: viewAccount, urlaub: viewVacation, nachrichten: viewNotifications,
-    korrekturen: viewCorrections,
+    korrekturen: viewCorrections, anwesenheit: viewPresence,
   };
   const view = views[parts[0] || ""] || viewClock;
   view(parts.slice(1)).catch((e) => {
@@ -806,6 +807,61 @@ async function viewPartner() {
     location.hash = `#/zeiten?monat=${month}&user=${tr.dataset.user}`;
   });
 }
+
+/* ------------------------------------------- Anwesenheit je Gruppe (Partner) */
+const PRES = {
+  da: ["da", "ok"], fehlt: ["nicht eingestempelt", "warn"], urlaub: ["Urlaub", ""],
+  krank: ["krank", "bad"], abwesend: ["abwesend", ""], frei: ["heute frei", ""],
+};
+const AMPEL = { gruen: ["Besetzung erreicht", "ok"], gelb: ["noch zu wenige eingestempelt", "warn"],
+  rot: ["Mindestbesetzung unterschritten", "bad"] };
+function presCounts(c) {
+  return ["da", "fehlt", "urlaub", "krank", "abwesend", "frei"].filter((k) => c[k])
+    .map((k) => `<span class="badge ${PRES[k][1]}">${c[k]} ${PRES[k][0]}</span>`).join(" ");
+}
+function presDetail(m) {
+  if (m.status === "da") return `seit ${esc(timeOf(m.since))}${m.detail ? ` (${esc(m.detail)})` : ""}`;
+  if (m.status === "fehlt") return `nicht eingestempelt${m.detail ? ` (${esc(m.detail)})` : ""}`;
+  if (m.status === "frei") return `heute frei (${esc(m.detail)})`;
+  return esc(m.detail || PRES[m.status][0]);
+}
+const onPresence = () => (location.hash.slice(1).split("?")[0] || "") === "/anwesenheit";
+async function viewPresence() {
+  if (!isPartner()) { app.innerHTML = `<div class="error">Nur für Partner.</div>`; return; }
+  const data = await api("GET", "/api/partner/anwesenheit");
+  if (!onPresence()) return;
+  const open = state.presOpen || (state.presOpen = new Set());
+  app.innerHTML = `
+    <h1>Anwesenheit</h1>
+    <p class="muted small">Stand ${esc(data.updated)} Uhr · aktualisiert sich alle 30 Sekunden ·
+      insgesamt ${data.all.da} ${data.all.da === 1 ? "Person" : "Personen"} da</p>
+    ${data.groups.some((g) => g.id !== null) ? "" : `<div class="hint">Noch keine Gruppen angelegt (Urlaub › Gruppen).</div>`}
+    <div class="grid">${data.groups.map((g) => {
+      const key = String(g.id ?? "rest");
+      const a = g.ampel ? AMPEL[g.ampel] : null;
+      return `<div class="card pres-card ${a ? "pres-" + g.ampel : ""}">
+        <div class="row"><b>${esc(g.name)}</b><span class="spacer"></span>
+          ${a ? `<span class="ampel ${g.ampel}" title="${esc(a[0])}" role="img" aria-label="${esc(a[0])}"></span>` : ""}</div>
+        <div class="pres-big"><b>${g.counts.da}</b> <span class="muted">von ${g.total} da</span></div>
+        <div class="small">${g.min_present !== null ? `${a ? `<span class="badge ${a[1]}">${esc(a[0])}</span> ` : ""}mindestens ${g.min_present} nötig`
+          : `<span class="muted">${g.id === null ? "Personen ohne Gruppe" : "keine Mindestbesetzung festgelegt"}</span>`}</div>
+        <div class="small" style="margin-top:.4rem">${presCounts(g.counts)}</div>
+        <details data-key="${esc(key)}" ${open.has(key) ? "open" : ""}><summary class="small">Personen</summary>
+          <ul class="pres-list">${g.members.map((m) => `<li><span class="dot ${m.status === "da" ? "on" : ""}"></span>${esc(m.display_name)}${m.support ? ` <span class="badge" title="aus einer übergreifenden Gruppe, zählt mit">hilft aus</span>` : ""}
+            <span class="muted small">– ${presDetail(m)}</span></li>`).join("") || `<li class="muted">keine Mitglieder</li>`}</ul></details>
+      </div>`;
+    }).join("")}</div>
+    <p class="muted small">„Da“ heißt: gerade eingestempelt. Die Ampel vergleicht das mit der Mindestbesetzung der Gruppe
+      (einstellbar unter Urlaub › Gruppen): grün = erreicht, gelb = noch zu wenige eingestempelt, aber noch erreichbar,
+      rot = wegen Urlaub, Krankheit oder anderer Abwesenheit nicht erreichbar. Nur für Partner sichtbar.</p>`;
+  $$("details[data-key]").forEach((d) => d.ontoggle = () => {
+    if (d.open) open.add(d.dataset.key); else open.delete(d.dataset.key);
+  });
+  startTimer(() => { if (!document.hidden && !$("#dialog")?.open && onPresence()) viewPresence().catch(() => {}); }, 30000);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.me && !state.me.must_change_password && onPresence()) viewPresence().catch(() => {});
+});
 
 /* ------------------------------------------------------ Korrekturanträge */
 const CORR_STATUS = { beantragt: ["offen", "warn"], genehmigt: ["genehmigt", "ok"], abgelehnt: ["abgelehnt", "bad"],
