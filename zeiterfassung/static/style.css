@@ -67,6 +67,9 @@ h2 { font-size: 1.1rem; margin: 1.4rem 0 .6rem; }
 #nav a.active, #nav a:hover, .who a:hover { background: rgba(255,255,255,.14); color: #fff; }
 
 main { max-width: 1100px; margin: 0 auto; padding: 1.2rem 1rem 3rem; }
+/* Schmale Seiten (z. B. Mein Konto) mittig */
+.narrow-page { max-width: 480px; margin: 0 auto; }
+.narrow-page > h1 { text-align: center; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
         padding: 1rem 1.1rem; box-shadow: var(--shadow); margin-bottom: 1rem; }
 .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(220px, 44%), 1fr)); }
