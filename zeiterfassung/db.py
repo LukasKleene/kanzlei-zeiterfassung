@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -288,10 +289,23 @@ DEFAULT_SETTINGS = {
 }
 
 
+def username_key(name: str | None) -> str | None:
+    """Vergleichsschlüssel für Benutzernamen: Unicode-NFC und Kleinschreibung.
+
+    SQLites COLLATE NOCASE kennt nur A–Z; damit „Müller“ und „MÜLLER“ als gleich
+    gelten, vergleichen Anmeldung und Doppelprüfung über diese Funktion
+    (in SQL als ``username_key(...)``). ß bleibt ß (kein „ss“).
+    """
+    if name is None:
+        return None
+    return unicodedata.normalize("NFC", name).lower()
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=15, isolation_level=None,
                            check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("username_key", 1, username_key, deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 15000")
     return conn

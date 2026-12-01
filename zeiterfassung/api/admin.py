@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import audit
 from ..db import DEFAULT_SETTINGS, Database
@@ -47,8 +48,20 @@ class ScheduleIn(BaseModel):
         return self
 
 
+USERNAME_PATTERN = r"^[A-Za-z0-9ÄÖÜäöüß._-]+$"
+
+
+def _nfc_strip(v):
+    # Mac/Handy-Tastaturen liefern „ü“ teils zerlegt (u + Trema): vor der
+    # Prüfung auf die zusammengesetzte Form (NFC) bringen.
+    if isinstance(v, str):
+        return unicodedata.normalize("NFC", v.strip())
+    return v
+
+
 class UserCreate(BaseModel):
-    username: str = Field(..., min_length=2, max_length=50, pattern=r"^[A-Za-z0-9._-]+$")
+    # Buchstaben inkl. Umlaute und ß, Ziffern, Punkt, Unterstrich, Bindestrich.
+    username: str = Field(..., min_length=2, max_length=50, pattern=USERNAME_PATTERN)
     display_name: str = Field(..., min_length=2, max_length=100)
     email: str | None = None
     personnel_number: str | None = None
@@ -58,8 +71,12 @@ class UserCreate(BaseModel):
     tracking_start: date | None = None
     schedule: ScheduleIn | None = None
 
+    _normalize_username = field_validator("username", mode="before")(_nfc_strip)
+
 
 class UserUpdate(BaseModel):
+    # Leer/fehlend = Benutzername bleibt unverändert.
+    username: str | None = Field(None, min_length=2, max_length=50, pattern=USERNAME_PATTERN)
     display_name: str = Field(..., min_length=2, max_length=100)
     email: str | None = None
     personnel_number: str | None = None
@@ -69,6 +86,8 @@ class UserUpdate(BaseModel):
     entry_date: date | None = None
     exit_date: date | None = None
     tracking_start: date
+
+    _normalize_username = field_validator("username", mode="before")(_nfc_strip)
 
 
 class BookingIn(BaseModel):
@@ -157,7 +176,8 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
     today = local_today()
     tracking = data.tracking_start or max(data.entry_date or today, today)
     with db.tx() as c:
-        if c.execute("SELECT 1 FROM users WHERE username = ?", (data.username,)).fetchone():
+        if c.execute("SELECT 1 FROM users WHERE username_key(username) = username_key(?)",
+                     (data.username,)).fetchone():
             raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
         cur = c.execute(
             """INSERT INTO users (username, display_name, email, personnel_number, role, is_admin,
@@ -185,11 +205,18 @@ def update_user(user_id: int, data: UserUpdate, user: CurrentUser = Depends(admi
             raise HTTPException(404, "Unbekannte Person.")
         if old["is_admin"] and (not data.is_admin or not data.active):
             _ensure_other_admin(c, user_id)
+        # Alle Daten hängen an der internen Nummer (id), nicht am Namen: Zeiten,
+        # Urlaub, Protokoll und angemeldete Geräte bleiben beim Umbenennen erhalten.
+        username = data.username or old["username"]
+        if c.execute("SELECT 1 FROM users WHERE username_key(username) = username_key(?) "
+                     "AND id <> ?", (username, user_id)).fetchone():
+            raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
         c.execute(
-            """UPDATE users SET display_name = ?, email = ?, personnel_number = ?, role = ?,
+            """UPDATE users SET username = ?, display_name = ?, email = ?, personnel_number = ?, role = ?,
                    is_admin = ?, active = ?, entry_date = ?, exit_date = ?, tracking_start = ?
                WHERE id = ?""",
-            (data.display_name, data.email, data.personnel_number, data.role, int(data.is_admin),
+            (username, data.display_name, data.email, data.personnel_number, data.role,
+             int(data.is_admin),
              int(data.active), _iso(data.entry_date), _iso(data.exit_date),
              data.tracking_start.isoformat(), user_id),
         )

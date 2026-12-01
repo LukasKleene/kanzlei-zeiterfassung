@@ -109,6 +109,9 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 input[type=checkbox] { width: auto; display: inline; margin-right: .4rem; }
 .check { color: var(--text); display: flex; align-items: center; }
 .form-grid { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+/* Felder einer Zeile auf einer Höhe, auch wenn eine Beschriftung zweizeilig umbricht */
+.form-grid > label { display: flex; flex-direction: column; justify-content: space-between; gap: .25rem; }
+.form-grid > label > input, .form-grid > label > select, .form-grid > label > textarea { margin-top: 0; }
 .week { display: grid; grid-template-columns: repeat(7, minmax(52px, 1fr)); gap: .4rem; }
 .week label { margin: 0; text-align: center; }
 .week input { text-align: center; padding: .45rem .2rem; }

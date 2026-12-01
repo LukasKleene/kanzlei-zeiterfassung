@@ -44,7 +44,8 @@ def user_public(row) -> dict:
 def login(data: LoginIn, request: Request, response: Response, db: Database = Depends(get_db)):
     now = now_utc()
     with db.tx() as c:
-        u = c.execute("SELECT * FROM users WHERE username = ?", (data.username.strip(),)).fetchone()
+        u = c.execute("SELECT * FROM users WHERE username_key(username) = username_key(?)",
+                      (data.username.strip(),)).fetchone()
         if u is not None and u["locked_until"] and from_db(u["locked_until"]) > now:
             raise HTTPException(429, f"Zu viele Fehlversuche. Bitte in {LOCK_MINUTES} Minuten "
                                      "erneut versuchen.")
