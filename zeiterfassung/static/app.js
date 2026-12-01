@@ -683,7 +683,7 @@ const ACTIONS = {
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
-  gruppe: "Stelle/Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
+  gruppe: "Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -1209,14 +1209,20 @@ function vacationTabs(active) {
   if (isBoss()) {
     t.push(["#/urlaub/antraege", `Anträge${state.pendingCount ? ` (${state.pendingCount})` : ""}`, "antraege"],
       ["#/urlaub/uebersicht", "Jahresübersicht", "uebersicht"],
-      ["#/urlaub/gruppen", "Stellen & Regeln", "gruppen"]);
+      ["#/urlaub/gruppen", "Gruppen & Regeln", "gruppen"]);
   }
+  if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/sondertage", "Sondertage", "sondertage"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
+  try {
+    const s = await api("GET", "/api/substitutions");
+    state.subCount = s.open.length;
+    state.subConfirmed = s.confirmed.length;
+  } catch { /* egal */ }
   if (!isBoss()) return;
-  try { state.pendingCount = (await api("GET", "/api/absences/pending")).length; } catch { /* egal */ }
+  try { state.pendingCount = (await api("GET", "/api/absences/pending")).filter((a) => !a.waiting_substitute).length; } catch { /* egal */ }
 }
 
 async function viewVacation(parts) {
@@ -1225,6 +1231,7 @@ async function viewVacation(parts) {
   if (parts[0] === "uebersicht") return viewVacOverview();
   if (parts[0] === "gruppen") return viewVacGroups();
   if (parts[0] === "sondertage") return viewVacSpecialDays();
+  if (parts[0] === "vertretung") return viewVacSubstitutions();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   return viewVacPerson(state.me.id);
 }
@@ -1275,7 +1282,7 @@ async function viewVacPerson(uid) {
       <div class="card stat"><div class="label">Resturlaub</div><div class="value ${acc.available < 0 ? "neg" : ""}">${fmtDays(acc.available)}</div>
         <div class="muted small">${acc.pending ? `beantragt: ${fmtDays(acc.pending)} · danach ${fmtDays(acc.available_after_pending)}` : "keine offenen Anträge"}</div></div>
     </div>
-    ${acc.groups.length ? `<p class="muted small">Stellen/Vertretungsgruppen: ${acc.groups.map(esc).join(", ")}</p>` : ""}
+    ${acc.groups.length ? `<p class="muted small">Gruppen: ${acc.groups.map(esc).join(", ")}</p>` : ""}
     <div class="card table-wrap">
       <h2 style="margin-top:0">Abwesenheiten ${year}</h2>
       ${list.length ? `<table><thead><tr><th>Zeitraum</th><th>Art</th><th class="num">Tage</th><th>Status</th><th>Hinweise / Entscheidung</th><th></th></tr></thead>
@@ -1283,10 +1290,12 @@ async function viewVacPerson(uid) {
           <td style="white-space:nowrap">${esc(period(a))}</td>
           <td>${esc(a.type_label)}${a.comment ? `<div class="muted small">${esc(a.comment)}</div>` : ""}</td>
           <td class="num">${fmtDays(a.days)}</td>
-          <td>${statusBadge(a.status)}${a.created_by !== a.user_id && a.created_by_name ? `<div class="muted small">eingetragen von ${esc(a.created_by_name)}</div>` : ""}</td>
+          <td>${a.waiting_substitute ? `<span class="badge warn">wartet auf Vertretung</span>` : statusBadge(a.status)}${a.created_by !== a.user_id && a.created_by_name ? `<div class="muted small">eingetragen von ${esc(a.created_by_name)}</div>` : ""}
+            ${substituteHtml(a)}</td>
           <td>${a.status === "beantragt" ? problemsHtml(a.problems) : ""}
             ${a.decided_by_name ? `<div class="small">${esc(a.status === "abgelehnt" ? "Abgelehnt" : "Entschieden")} von ${esc(a.decided_by_name)} am ${esc(fmtDateTime(a.decided_at))}${a.decision_note ? `: „${esc(a.decision_note)}“` : ""}</div>` : ""}</td>
           <td style="white-space:nowrap">${["beantragt", "genehmigt"].includes(a.status) ? `<a class="small" href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">im Kalender</a> ` : ""}
+            ${a.waiting_substitute && (own || isBoss()) ? `<button class="link" data-resub="${a.id}">${a.substitute.status === "abgelehnt" ? "neue Vertretung anfragen" : "Vertretung ändern"}</button> ` : ""}
             ${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
         </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
     </div>
@@ -1300,6 +1309,7 @@ async function viewVacPerson(uid) {
         : `<p class="muted">Keine.</p>`}
     </div>` : ""}`;
   const reload = () => viewVacPerson(uid);
+  $$("[data-resub]").forEach((b) => b.onclick = () => resubDialog(list.find((x) => x.id === +b.dataset.resub), reload));
   $$("[data-new]").forEach((b) => b.onclick = () => absenceDialog({ userId: uid, type: b.dataset.new, onDone: reload }));
   $$("[data-cancel]").forEach((b) => b.onclick = () => {
     const a = list.find((x) => x.id === +b.dataset.cancel);
@@ -1345,6 +1355,107 @@ async function viewVacPerson(uid) {
   }));
 }
 
+/* Vertretung: Stand für antragstellende Person und Partner */
+function substituteHtml(a) {
+  const s = a.substitute;
+  if (!s || ["abgelehnt", "storniert"].includes(a.status) && s.status !== "bestaetigt") return "";
+  if (s.status === "bestaetigt") return `<div class="small pos">✓ Vertretung: ${esc(s.name)} (bestätigt ${esc(s.at ? fmtDate(s.at.slice(0, 10)) : "")})</div>`;
+  if (s.status === "abgelehnt") return `<div class="small neg">${s.team ? "Niemand hat die offene Anfrage übernommen" : `${esc(s.name)} kann nicht vertreten`}${s.note ? `: „${esc(s.note)}“` : ""}</div>`;
+  return `<div class="muted small">Vertretung angefragt: ${s.team ? "offene Anfrage" : esc(s.name)} – für ${esc(s.days_text)}</div>`;
+}
+
+/* Auswahl der Vertretung (im Antrag und beim erneuten Anfragen) */
+function substituteChoiceHtml(need, chosen) {
+  if (!need) return "";
+  if (!need.candidates.length) return `<div class="hint" style="margin-top:.5rem">Für diesen Antrag ist eine Vertretung aus „${esc(need.group)}“ nötig, aber niemand aus der Gruppe
+    ist an allen Tagen (${esc(need.days_text)}) da. Der Antrag geht mit diesem Hinweis direkt an die Partner.</div>`;
+  const val = chosen || "";
+  return `<div class="card" style="margin:.6rem 0 0;padding:.7rem">
+    <b>Vertretung nötig</b>
+    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss eine Vertretung aus der Gruppe bestätigen, dass sie am ${esc(need.days_text)} da ist.
+      Der Antrag geht erst an die Partner, wenn die Vertretung selbst bestätigt hat.</p>
+    <label>Vertretung<select name="sub" required>
+      <option value="" ${val === "" ? "selected" : ""} disabled>– bitte wählen –</option>
+      <option value="team" ${val === "team" ? "selected" : ""}>Offene Anfrage an alle aus der Gruppe, die da sind (${need.candidates.length})</option>
+      <optgroup label="Bestimmte Person anfragen">${need.candidates.map((c) => `<option value="${c.id}" ${val === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>
+    </select></label></div>`;
+}
+function readSub(v) {
+  if (v === "team") return { substitute_team: true };
+  if (v) return { substitute_id: +v };
+  return {};
+}
+
+async function resubDialog(a, onDone) {
+  const { substitution: need } = await api("GET", `/api/absences/${a.id}/substitute-options`);
+  openDialog({
+    title: "Vertretung anfragen",
+    body: `<p>${esc(a.type_label)}, ${esc(period(a))}</p>${need ? substituteChoiceHtml(need, "")
+      : `<div class="info">Eine Vertretung ist nicht mehr nötig. Der Antrag geht direkt an die Partner.</div>`}`,
+    submitLabel: need && need.candidates.length ? "Anfragen" : "Weiter an die Partner",
+    onSubmit: async (f) => {
+      const v = f.sub ? f.sub.value : "";
+      if (need && need.candidates.length && !v) throw new Error("Bitte eine Vertretung wählen.");
+      const res = await api("POST", `/api/absences/${a.id}/substitute`, readSub(v));
+      toast(res.waiting_substitute ? "Vertretung angefragt." : "Der Antrag liegt jetzt den Partnern vor.");
+      onDone();
+    },
+  });
+}
+
+/* Vertretungsanfragen an mich */
+async function viewVacSubstitutions() {
+  const s = await api("GET", "/api/substitutions");
+  state.subCount = s.open.length;
+  state.subConfirmed = s.confirmed.length;
+  await refreshPendingCount();
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("vertretung")}
+    <div class="card"><h2 style="margin-top:0">Anfragen an Sie</h2>
+      ${s.open.length ? s.open.map((x) => `<div class="row" style="border-bottom:1px solid var(--line, #ddd);padding:.5rem 0">
+        <div><b>${esc(x.user_name)}</b>: ${esc(x.type_label)} ${esc(period(x))}
+          <div class="small">Vertretung nötig am <b>${esc(x.days_text)}</b> (${esc(x.group)})${x.team ? " · offene Anfrage an mehrere" : " · an Sie persönlich"}</div></div>
+        <span class="spacer"></span>
+        <button class="go" data-acc="${x.id}">${x.team ? "Ich übernehme" : "Bestätigen"}</button>
+        <button class="stop" data-dec="${x.id}">${x.team ? "Kann nicht" : "Ablehnen"}</button></div>`).join("")
+        : `<p class="muted">Keine offenen Anfragen.</p>`}
+    </div>
+    <div class="card"><h2 style="margin-top:0">Ihre Zusagen</h2>
+      ${s.confirmed.length ? `<table><thead><tr><th>für</th><th>Tage</th><th>Stand</th></tr></thead><tbody>
+        ${s.confirmed.map((x) => `<tr><td>${esc(x.user_name)}</td><td>${esc(x.days_text)}</td>
+          <td>${x.status === "genehmigt" ? `<span class="badge ok">steht fest</span>` : `<span class="badge warn">liegt den Partnern vor</span>`}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Keine.</p>`}
+    </div>`;
+  $$("[data-acc]").forEach((b) => b.onclick = async () => {
+    const x = s.open.find((y) => y.id === +b.dataset.acc);
+    openDialog({
+      title: "Vertretung bestätigen",
+      body: `<p>Sie vertreten <b>${esc(x.user_name)}</b> am <b>${esc(x.days_text)}</b>.</p>
+        <p class="muted small">Danach geht der Antrag an die Partner. Sie werden benachrichtigt, wenn entschieden ist.</p>`,
+      submitLabel: "Bestätigen",
+      onSubmit: async () => {
+        await api("POST", `/api/absences/${x.id}/substitution`, { accept: true });
+        toast("Danke – Vertretung bestätigt.");
+        viewVacSubstitutions();
+      },
+    });
+  });
+  $$("[data-dec]").forEach((b) => b.onclick = () => {
+    const x = s.open.find((y) => y.id === +b.dataset.dec);
+    openDialog({
+      title: x.team ? "Kann nicht vertreten" : "Vertretung ablehnen",
+      body: `<p>${esc(x.user_name)}, ${esc(x.days_text)}</p>
+        <label>Kurze Nachricht an ${esc(x.user_name)} (optional)<input name="note" maxlength="500"></label>`,
+      submitLabel: "Ablehnen", danger: true,
+      onSubmit: async (f) => {
+        await api("POST", `/api/absences/${x.id}/substitution`, { accept: false, note: f.note.value.trim() || null });
+        toast(x.team ? "Erledigt – die Anfrage wird Ihnen nicht mehr angezeigt." : `Abgelehnt – ${x.user_name} wird benachrichtigt.`);
+        viewVacSubstitutions();
+      },
+    });
+  });
+}
+
 /* Dialog: Urlaub beantragen / Krankheit melden / andere Abwesenheit – mit Live-Prüfung */
 async function absenceDialog({ userId, type, onDone }) {
   if (!state.absenceTypes) state.absenceTypes = await api("GET", "/api/absence-types");
@@ -1372,8 +1483,10 @@ async function absenceDialog({ userId, type, onDone }) {
     submitLabel: "Absenden",
     onSubmit: async (f) => {
       const body = readAbs(f);
+      if (need && need.candidates.length && !subChoice) throw new Error("Bitte eine Vertretung wählen oder offen anfragen.");
       const r = await api("POST", "/api/absences", body);
-      toast(r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt." : "Eingetragen.");
+      toast(r.waiting_substitute ? "Antrag gestellt – zuerst muss die Vertretung bestätigen, danach geht er an die Partner."
+        : r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt." : "Eingetragen.");
       state.pendingCount = undefined;
       onDone();
     },
@@ -1383,9 +1496,12 @@ async function absenceDialog({ userId, type, onDone }) {
     type_code: form.type.value, start_date: form.start.value, end_date: form.end.value,
     start_half: form.sh.checked, end_half: form.eh.checked,
     comment: form.comment.value.trim() || null, ...(forOther ? { user_id: userId } : {}),
+    ...(need ? readSub(subChoice) : {}),
   });
   const preview = $("#preview", dlg);
   let seq = 0;
+  let need = null;          // Vertretung nötig? (aus der Prüfung)
+  let subChoice = "";       // gewählte Vertretung bleibt beim erneuten Prüfen erhalten
   const check = async () => {
     if (!f.start.value || !f.end.value) return;
     if (f.end.value < f.start.value) f.end.value = f.start.value;
@@ -1405,8 +1521,12 @@ async function absenceDialog({ userId, type, onDone }) {
         html += r.problems.length ? `<div style="margin-top:.4rem"><b>Automatische Prüfung:</b></div>${problemsHtml(r.problems)}`
           : `<div class="small pos" style="margin-top:.4rem">✓ Keine Problempunkte gefunden.</div>`;
       }
+      need = r.errors.length ? null : r.substitution || null;
+      if (need && subChoice && subChoice !== "team" && !need.candidates.some((c) => String(c.id) === subChoice)) subChoice = "";
+      html += substituteChoiceHtml(need, subChoice);
       preview.className = "";
       preview.innerHTML = html;
+      if (f.sub) f.sub.onchange = () => { subChoice = f.sub.value; };
     } catch (e) { if (my === seq) { preview.className = "error"; preview.textContent = e.message; } }
   };
   ["type", "start", "end", "sh", "eh"].forEach((n) => f[n].addEventListener("change", check));
@@ -1415,7 +1535,9 @@ async function absenceDialog({ userId, type, onDone }) {
 
 /* Partner: offene Anträge entscheiden */
 async function viewVacPending() {
-  const list = await api("GET", "/api/absences/pending");
+  const all = await api("GET", "/api/absences/pending");
+  const list = all.filter((a) => !a.waiting_substitute);
+  const waiting = all.filter((a) => a.waiting_substitute);
   state.pendingCount = list.length;
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("antraege")}
@@ -1438,7 +1560,11 @@ async function viewVacPending() {
           <span class="spacer"></span><a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
           <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
         </div></div>`;
-    }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}`;
+    }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
+    ${waiting.length ? `<div class="card"><h2 style="margin-top:0">Warten noch auf die Vertretung (${waiting.length})</h2>
+      <p class="muted small">Diese Anträge kommen zur Entscheidung, sobald die Vertretung bestätigt hat.</p>
+      <table><tbody>${waiting.map((a) => `<tr><td><b>${esc(a.user_name)}</b></td><td>${esc(a.type_label)} ${esc(period(a))}</td>
+        <td>${substituteHtml(a)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   const decide = (id, approve) => {
     const a = list.find((x) => x.id === id);
     openDialog({
@@ -1537,7 +1663,7 @@ async function viewVacCalendar() {
       }).join("")}</tr>`).join("")}</tbody></table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
     <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
-      : "Sie sehen sich selbst und die Personen Ihrer Stellen/Vertretungsgruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
+      : "Sie sehen sich selbst und die Personen Ihrer Gruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
   // Entscheidungen aus einem anderen Fenster (z. B. Partner genehmigt) ohne Neuladen übernehmen
@@ -1584,8 +1710,7 @@ async function viewVacSpecialDays() {
   });
 }
 
-/* Partner/Verwaltung: Stellen/Vertretungsgruppen und Prüfregeln */
-const GROUP_KINDS = { stelle: "Stelle", vertretung: "Vertretungsgruppe", team: "Team" };
+/* Partner/Verwaltung: Gruppen und Prüfregeln */
 async function viewVacGroups() {
   const [groups, rules, types, people] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
     api("GET", "/api/check-rules/types"), api("GET", "/api/people"), refreshPendingCount()]);
@@ -1593,15 +1718,17 @@ async function viewVacGroups() {
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("gruppen")}
     <div class="card">
-      <div class="row"><h2 style="margin:0">Stellen und Vertretungsgruppen</h2><span class="spacer"></span><button class="primary" id="addgroup">+ Gruppe</button></div>
+      <div class="row"><h2 style="margin:0">Gruppen</h2><span class="spacer"></span><button class="primary" id="addgroup">+ Gruppe</button></div>
       <p class="muted small">Bei jedem Antrag wird geprüft, ob gleichzeitig andere Personen derselben Gruppe abwesend sind.
         Ohne Grenze gilt jede Überschneidung als Problempunkt. Mit „höchstens … gleichzeitig abwesend“ (einschließlich der antragstellenden Person)
         oder „mindestens … anwesend“ erst, wenn die Grenze überschritten wird. Eine Person kann mehreren Gruppen angehören.</p>
-      ${groups.length ? `<table><thead><tr><th>Name</th><th>Art</th><th>Mitglieder</th><th>Grenze</th><th></th></tr></thead><tbody>
-        ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b>${g.note ? `<div class="muted small">${esc(g.note)}</div>` : ""}</td><td>${esc(GROUP_KINDS[g.kind])}</td>
+      ${groups.length ? `<table><thead><tr><th>Name</th><th>Mitglieder</th><th>Grenze</th><th></th></tr></thead><tbody>
+        ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b>${g.note ? `<div class="muted small">${esc(g.note)}</div>` : ""}</td>
           <td>${g.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
           <td class="small">${g.max_absent !== null ? `höchstens ${g.max_absent} gleichzeitig abwesend<br>` : ""}${g.min_present !== null ? `mindestens ${g.min_present} anwesend` : ""}
-            ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}</td>
+            ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}
+            ${g.needs_substitute ? `<br><b>Vertretung aus der Gruppe muss bestätigen</b>` : ""}
+            ${g.support_groups.length ? `<br>übergreifend: ${g.support_groups.map((x) => esc(x.name)).join(", ")}` : ""}</td>
           <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
     </div>
@@ -1611,17 +1738,24 @@ async function viewVacGroups() {
         Regeln verhindern keinen Antrag; sie werden den Partnern bei der Entscheidung angezeigt.</p>
       ${rules.length ? `<table><thead><tr><th>Regel</th><th>gilt für</th><th>Einstellungen</th><th></th></tr></thead><tbody>
         ${rules.map((r) => `<tr><td>${esc(r.type_label)}</td><td>${r.user_name ? esc(r.user_name) : r.group_name ? `Gruppe ${esc(r.group_name)}` : "alle"}</td>
-          <td class="small">${Object.entries(r.params).map(([k, v]) => `${esc(k)}: ${esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v)}`).join("<br>")}</td>
+          <td class="small">${Object.entries(r.params_shown || {}).map(([k, v]) => `${esc(k)}: ${esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v)}`).join("<br>")}</td>
           <td><button class="link danger" data-delrule="${r.id}">entfernen</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Keine weiteren Regeln eingetragen.</p>`}
     </div>`;
   const groupDialog = (g) => openDialog({
     title: g ? "Gruppe bearbeiten" : "Gruppe anlegen",
     body: `<div class="form-grid">
-        <label>Name<input name="name" required value="${esc(g?.name || "")}" placeholder="z. B. Sekretariat RA Müller"></label>
-        <label>Art<select name="kind">${Object.entries(GROUP_KINDS).map(([k, l]) => `<option value="${k}" ${(g?.kind || "vertretung") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>Name<input name="name" required value="${esc(g?.name || "")}" placeholder="z. B. Empfang oder Sekretariat RA Müller"></label>
         <label>höchstens gleichzeitig abwesend<input name="max_absent" type="number" min="0" value="${g?.max_absent ?? ""}" placeholder="leer = keine Grenze"></label>
         <label>mindestens anwesend<input name="min_present" type="number" min="0" value="${g?.min_present ?? ""}" placeholder="leer = keine Grenze"></label></div>
+      <label class="check"><input type="checkbox" name="needs_substitute" ${g?.needs_substitute ? "checked" : ""}>
+        Vertretung aus der Gruppe muss bestätigen</label>
+      <p class="muted small" style="margin-top:0">Für Gruppen wie den Empfang, in denen immer jemand da sein muss: Bei jedem Antrag wählt die Person eine Vertretung
+        aus dieser Gruppe (oder fragt alle in der Gruppe offen an). Erst wenn die Vertretung selbst bestätigt hat, geht der Antrag an die Partner.</p>
+      ${groups.filter((x) => !g || x.id !== g.id).length ? `<div class="label-like">Übergreifend einsetzbar (z. B. Auszubildende)</div>
+      <p class="muted small" style="margin-top:0">Mitglieder dieser Gruppen können hier ebenfalls vertreten und zählen für „mindestens anwesend“ mit.</p>
+      <div class="checklist">${groups.filter((x) => !g || x.id !== g.id).map((x) => `<label class="check"><input type="checkbox" name="sg" value="${x.id}"
+        ${g && g.support_groups.some((s) => s.id === x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div>` : ""}
       <label>Notiz<input name="note" value="${esc(g?.note || "")}"></label>
       <div class="label-like">Mitglieder</div>
       <div class="checklist">${active.map((p) => `<label class="check"><input type="checkbox" name="m" value="${p.id}"
@@ -1629,9 +1763,10 @@ async function viewVacGroups() {
       ${g ? `<p><button type="button" class="link danger" data-delgroup>Gruppe löschen …</button></p>` : ""}`,
     onSubmit: async (f) => {
       const num = (v) => (v === "" ? null : parseInt(v, 10));
-      const body = { name: f.name.value.trim(), kind: f.kind.value, max_absent: num(f.max_absent.value),
-        min_present: num(f.min_present.value), note: f.note.value.trim() || null,
-        member_ids: $$("input[name=m]:checked", f).map((x) => +x.value) };
+      const body = { name: f.name.value.trim(), max_absent: num(f.max_absent.value),
+        min_present: num(f.min_present.value), note: f.note.value.trim() || null, needs_substitute: f.needs_substitute.checked,
+        member_ids: $$("input[name=m]:checked", f).map((x) => +x.value),
+        support_group_ids: $$("input[name=sg]:checked", f).map((x) => +x.value) };
       if (g) await api("PUT", `/api/org-groups/${g.id}`, body);
       else await api("POST", "/api/org-groups", body);
       viewVacGroups();
@@ -1650,16 +1785,22 @@ async function viewVacGroups() {
     };
   });
   $("#addrule").onclick = () => {
-    const t = types[0];
-    openDialog({
+    const scopeHtml = (t) => `${t.needs_group ? "" : `<option value="">alle</option>`}
+      <optgroup label="Gruppe">${groups.map((g) => `<option value="g${g.id}">${esc(g.name)}</option>`).join("")}</optgroup>
+      ${t.needs_group ? "" : `<optgroup label="Person">${active.map((p) => `<option value="u${p.id}">${esc(p.display_name)}</option>`).join("")}</optgroup>`}`;
+    const paramHtml = (t) => `${t.help ? `<p class="muted small">${esc(t.help)}</p>` : ""}<div class="form-grid">${Object.entries(t.params).map(([k, l]) => {
+      const kind = (t.param_kinds || {})[k];
+      return `<label>${esc(l)}<input name="p_${esc(k)}" ${kind === "date" ? `type="date" required` : ""}></label>`;
+    }).join("")}</div>`;
+    const dlg = openDialog({
       title: "Prüfregel anlegen",
       body: `<label>Regel<select name="rule_type">${types.map((x) => `<option value="${esc(x.code)}">${esc(x.label)}</option>`).join("")}</select></label>
-        <label>gilt für<select name="scope"><option value="">alle</option>
-          <optgroup label="Gruppe">${groups.map((g) => `<option value="g${g.id}">${esc(g.name)}</option>`).join("")}</optgroup>
-          <optgroup label="Person">${active.map((p) => `<option value="u${p.id}">${esc(p.display_name)}</option>`).join("")}</optgroup></select></label>
-        <div class="form-grid">${Object.entries(t.params).map(([k, l]) => `<label>${esc(l)}<input name="p_${esc(k)}" ${k === "von" || k === "bis" ? `type="date" required` : ""}></label>`).join("")}</div>`,
+        <label>gilt für<select name="scope">${scopeHtml(types[0])}</select></label>
+        <div id="ruleparams">${paramHtml(types[0])}</div>`,
       onSubmit: async (f) => {
+        const t = types.find((x) => x.code === f.rule_type.value);
         const scope = f.scope.value;
+        if (t.needs_group && !scope.startsWith("g")) throw new Error("Bitte eine Gruppe wählen.");
         const params = {};
         Object.keys(t.params).forEach((k) => { params[k] = f["p_" + k].value; });
         await api("POST", "/api/check-rules", { rule_type: f.rule_type.value, params,
@@ -1667,6 +1808,12 @@ async function viewVacGroups() {
         viewVacGroups();
       },
     });
+    const f = $("form", dlg);
+    f.rule_type.onchange = () => {
+      const t = types.find((x) => x.code === f.rule_type.value);
+      f.scope.innerHTML = scopeHtml(t);
+      $("#ruleparams", dlg).innerHTML = paramHtml(t);
+    };
   };
   $$("[data-delrule]").forEach((b) => b.onclick = async () => {
     await api("DELETE", `/api/check-rules/${b.dataset.delrule}`);

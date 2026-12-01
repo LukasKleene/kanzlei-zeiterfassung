@@ -193,8 +193,8 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
             f"{d['date'][8:10]}.{d['date'][5:7]}. {d['special']}{' (halber Tag)' if (d.get('special_factor') or 0) > 0 else ''}"
             for d in specials))
     notes.append("Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
-                 if full else "Sie sehen sich selbst und die Personen Ihrer Stellen/Vertretungs"
-                 "gruppen. Bei anderen wird kein Grund angezeigt.")
+                 if full else "Sie sehen sich selbst und die Personen Ihrer "
+                 "Gruppen. Bei anderen wird kein Grund angezeigt.")
     holidays = [d for d in days if d.get("holiday")]
     if holidays:
         notes.append("Feiertage: " + ", ".join(f"{d['date'][8:10]}.{d['date'][5:7]}. {d['holiday']}" for d in holidays))

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .. import audit
 from ..calc import WEEKDAY_COLS, month_range
-from ..checks import problems_for, public_label, run_checks
+from ..checks import FOR_PARTNERS, available_on, problems_for, public_label, run_checks
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
 from ..holidays import holiday_name
@@ -19,7 +19,7 @@ from ..notify import notify, partner_ids
 from ..pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, absence_fraction, fmt_d, fmt_days, \
-    iter_dates, user_groups
+    fmt_ranges, iter_dates, user_groups
 
 router = APIRouter(prefix="/api", tags=["Urlaub"])
 
@@ -32,6 +32,18 @@ class AbsenceIn(BaseModel):
     end_half: bool = False
     comment: str | None = Field(None, max_length=1000)
     user_id: int | None = None          # Partner/Verwaltung: für eine andere Person eintragen
+    substitute_id: int | None = None    # Vertretung: bestimmte Person anfragen …
+    substitute_team: bool = False       # … oder offene Anfrage an alle, die infrage kommen
+
+
+class SubstituteIn(BaseModel):
+    substitute_id: int | None = None
+    substitute_team: bool = False
+
+
+class SubstitutionAnswerIn(BaseModel):
+    accept: bool
+    note: str | None = Field(None, max_length=500)
 
 
 class DecisionIn(BaseModel):
@@ -86,12 +98,31 @@ class _People:
 
 ABSENCE_SQL = """SELECT a.*, t.label AS type_label, t.counts_vacation, t.needs_approval,
                         t.credits_target, u.display_name AS user_name,
-                        cb.display_name AS created_by_name, db.display_name AS decided_by_name
+                        cb.display_name AS created_by_name, db.display_name AS decided_by_name,
+                        su.display_name AS sub_user_name
                  FROM absences a
                  JOIN absence_types t ON t.code = a.type_code
                  JOIN users u ON u.id = a.user_id
                  LEFT JOIN users cb ON cb.id = a.created_by
-                 LEFT JOIN users db ON db.id = a.decided_by"""
+                 LEFT JOIN users db ON db.id = a.decided_by
+                 LEFT JOIN users su ON su.id = a.sub_user_id"""
+
+# Anträge, die erst noch eine Vertretung brauchen, liegen den Partnern noch nicht vor.
+WAITING_SUB = ("offen", "abgelehnt")
+
+
+def _sub_days(row) -> list[date]:
+    return [date.fromisoformat(x) for x in json.loads(row["sub_days"] or "[]")]
+
+
+def _substitute_view(row) -> dict | None:
+    """Stand der Vertretung (für antragstellende Person und Partner)."""
+    if not row["sub_status"]:
+        return None
+    return {"status": row["sub_status"], "team": bool(row["sub_team"]),
+            "user_id": row["sub_user_id"], "name": row["sub_user_name"],
+            "group": row["sub_group"], "days_text": fmt_ranges(_sub_days(row)),
+            "at": to_local_str(from_db(row["sub_at"])), "note": row["sub_note"]}
 
 
 def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = None) -> dict:
@@ -113,6 +144,8 @@ def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = 
         "created_by": row["created_by"], "created_by_name": row["created_by_name"],
         "decided_at": to_local_str(from_db(row["decided_at"])),
         "decided_by_name": row["decided_by_name"], "decision_note": row["decision_note"],
+        "substitute": _substitute_view(row),
+        "waiting_substitute": row["status"] == "beantragt" and row["sub_status"] in WAITING_SUB,
     }
 
 
@@ -158,6 +191,82 @@ def _recheck(c, row) -> dict:
                   start_half=bool(row["start_half"]), end_half=bool(row["end_half"]),
                   exclude_id=row["id"])
     return run_checks(c, req)
+
+
+def _substitute_problem(c, row, need: dict | None) -> list[dict]:
+    """Problempunkt für die Partner: Vertretung nötig – wer hat bestätigt, passt das noch?"""
+    if not need and row["sub_status"] != "bestaetigt":
+        return []
+    if row["sub_status"] == "bestaetigt":
+        days = [date.fromisoformat(x) for x in need["days"]] if need else _sub_days(row)
+        txt = (f"Vertretung ({row['sub_group']}): {row['sub_user_name']} hat am "
+               f"{fmt_d(to_local_str(from_db(row['sub_at']))[:10])} bestätigt – für {fmt_ranges(days)}.")
+        level = "info"
+        missing = available_on(c, row["sub_user_id"], days)
+        if missing:
+            txt += (f" Achtung: {row['sub_user_name']} ist inzwischen selbst nicht da am "
+                    f"{fmt_ranges(missing)}.")
+            level = "problem"
+        p = {"code": "vertretung_bestaetigt", "level": level, "text": txt}
+    else:
+        txt = f"Vertretung ({need['group']}) nötig für {need['days_text']}, aber nicht bestätigt"
+        txt += " – niemand aus der Gruppe ist an allen Tagen da." if not need["candidates"] else "."
+        p = {"code": "vertretung_fehlt", "level": "problem", "text": txt}
+    p["audience"] = FOR_PARTNERS
+    return [p]
+
+
+def _ask_substitute(c, row, need: dict, sub_id: int | None, team: bool) -> bool:
+    """Vertretung anfragen. Gibt False zurück, wenn niemand infrage kommt (der Antrag geht
+    dann gleich mit Problempunkt an die Partner)."""
+    cands = {x["id"]: x["name"] for x in need["candidates"]}
+    if not cands:
+        c.execute("UPDATE absences SET sub_status = NULL, sub_user_id = NULL, sub_team = 0, "
+                  "sub_pool = NULL, sub_days = ?, sub_group = ? WHERE id = ?",
+                  (json.dumps(need["days"]), need["group"], row["id"]))
+        return False
+    if team:
+        pool, sub_id = list(cands), None
+    elif sub_id in cands:
+        pool = [sub_id]
+    elif sub_id:
+        raise HTTPException(400, "Die gewählte Person gehört nicht zur Gruppe oder ist an den "
+                                 "betroffenen Tagen nicht da.")
+    else:
+        raise HTTPException(400, f"In „{need['group']}“ muss eine Vertretung aus der Gruppe "
+                                 "bestätigen. Bitte eine Person auswählen oder offen anfragen.")
+    c.execute("""UPDATE absences SET sub_status = 'offen', sub_user_id = ?, sub_team = ?,
+                     sub_pool = ?, sub_days = ?, sub_group = ?, sub_at = NULL, sub_note = NULL
+                 WHERE id = ?""",
+              (sub_id, int(team), json.dumps(pool), json.dumps(need["days"]), need["group"],
+               row["id"]))
+    if team:
+        title = f"Vertretung gesucht: {row['user_name']}, {_period(row)}"
+        body = f"Vertretung nötig am {need['days_text']}. Wer kann, übernimmt."
+    else:
+        title = f"{row['user_name']} bittet Sie um Vertretung: {_period(row)}"
+        body = f"Vertretung nötig am {need['days_text']}. Bitte bestätigen oder ablehnen."
+    notify(c, pool, kind="vertretung_anfrage", title=title, body=body, link="#/urlaub/vertretung")
+    return True
+
+
+def _notify_partners_new(c, row, problems: list[dict], days: float) -> None:
+    n_prob = sum(1 for p in problems_for(problems, full=True) if p["level"] == "problem")
+    notify(c, partner_ids(c, exclude=row["user_id"]), kind="antrag_neu",
+           title=f"Neuer Antrag: {row['user_name']} – {row['type_label']} {_period(row)}",
+           body=f"{fmt_days(days)} Arbeitstag(e). "
+                + (f"{n_prob} Problempunkt(e)." if n_prob else "Keine Problempunkte."),
+           link="#/urlaub/antraege")
+
+
+def _sub_audit(row) -> dict:
+    return {"vertretung": row["sub_user_name"] or ("offene Anfrage" if row["sub_team"] else None),
+            "vertretung_status": row["sub_status"]}
+
+
+def _store_checks(c, absence_id: int, problems: list[dict]) -> None:
+    c.execute("UPDATE absences SET check_result = ? WHERE id = ?",
+              (json.dumps({"problems": problems}, ensure_ascii=False), absence_id))
 
 
 # ---------------------------------------------------------------- Endpunkte
@@ -218,18 +327,18 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
              json.dumps({"problems": res["problems"]}, ensure_ascii=False), now, user.id,
              decided_at, decided_by))
         row = _get(c, cur.lastrowid)
+        need = res.get("substitution") if status == "beantragt" else None
+        waiting = False
+        if need:
+            waiting = _ask_substitute(c, row, need, data.substitute_id, data.substitute_team)
+            row = _get(c, row["id"])
+            res["problems"] += _substitute_problem(c, row, need)
+            _store_checks(c, row["id"], res["problems"])
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="abwesenheit",
                   entity_id=row["id"], action="beantragt" if status == "beantragt" else "eingetragen",
-                  new=_audit_view(row))
-        n_prob = sum(1 for p in problems_for(res["problems"], full=True)
-                     if p["level"] == "problem")
-        days = fmt_days(res["days"])
-        if status == "beantragt":
-            notify(c, partner_ids(c, exclude=uid), kind="antrag_neu",
-                   title=f"Neuer Antrag: {target['display_name']} – {t['label']} {_period(row)}",
-                   body=f"{days} Arbeitstag(e). "
-                        + (f"{n_prob} Problempunkt(e)." if n_prob else "Keine Problempunkte."),
-                   link="#/urlaub/antraege")
+                  new=_audit_view(row) | (_sub_audit(row) if need else {}))
+        if status == "beantragt" and not waiting:
+            _notify_partners_new(c, row, res["problems"], res["days"])
         elif data.type_code == "krank" and not for_other:
             notify(c, partner_ids(c, exclude=uid), kind="krankmeldung",
                    title=f"Krankmeldung: {target['display_name']} {_period(row)}",
@@ -237,7 +346,9 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
         if for_other:
             notify(c, [uid], kind="abwesenheit_eingetragen",
                    title=f"{user.display_name} hat für Sie eingetragen: {t['label']} {_period(row)}",
-                   body=None if status != "beantragt" else "Der Antrag liegt den Partnern vor.",
+                   body=None if status != "beantragt" else
+                   "Der Antrag wartet auf die Bestätigung der Vertretung." if waiting else
+                   "Der Antrag liegt den Partnern vor.",
                    link=_cal_link(row) if status == "genehmigt" else _own_link(row))
         out = _public(row, _People(c), user)
     return out
@@ -273,17 +384,23 @@ def list_absences(user_id: int | None = None, jahr: int | None = Query(None, ge=
 
 @router.get("/absences/pending")
 def pending(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
-    """Offene Anträge mit aktuell neu berechneten Problempunkten."""
+    """Offene Anträge mit aktuell neu berechneten Problempunkten.
+
+    Anträge, die noch auf eine Vertretung warten, sind mit waiting_substitute gekennzeichnet
+    und können noch nicht entschieden werden.
+    """
     with db.conn() as c:
         people = _People(c)
         rows = c.execute(ABSENCE_SQL + " WHERE a.status = 'beantragt' ORDER BY a.start_date").fetchall()
         out = []
         for r in rows:
             res = _recheck(c, r)
+            res["problems"] += _substitute_problem(c, r, res.get("substitution"))
             d = _public(r, people, user, checks=res)
             d["errors"] = res["errors"]
             d["after"] = res.get("after") or {}
-            d["can_decide"] = user.is_partner and r["user_id"] != user.id
+            d["can_decide"] = (user.is_partner and r["user_id"] != user.id
+                               and not d["waiting_substitute"])
             out.append(d)
     return out
 
@@ -304,8 +421,11 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
         if row["status"] != "beantragt":
             raise HTTPException(409, "Über diesen Antrag wurde bereits entschieden "
                                      f"(Status: {row['status']}).")
+        if row["sub_status"] in WAITING_SUB:
+            raise HTTPException(409, "Der Antrag wartet noch auf die Bestätigung der Vertretung.")
         _check_locked(c, date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"]))
         res = _recheck(c, row)
+        res["problems"] += _substitute_problem(c, row, res.get("substitution"))
         if data.approve and res["errors"]:
             raise HTTPException(409, "Der Antrag kann so nicht genehmigt werden: "
                                 + " ".join(res["errors"]))
@@ -321,6 +441,15 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
         notify(c, [row["user_id"]], kind=f"antrag_{status}",
                title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
                body=note, link=_cal_link(row) if data.approve else _own_link(row))
+        if row["sub_status"] == "bestaetigt":
+            # Die Vertretung erfährt nur, ob es dabei bleibt – nicht die Begründung.
+            days = fmt_ranges(_sub_days(row))
+            notify(c, [row["sub_user_id"]], kind="vertretung_steht" if data.approve else
+                   "vertretung_entfaellt",
+                   title=(f"Vertretung steht fest: Sie vertreten {row['user_name']} am {days}"
+                          if data.approve else
+                          f"Vertretung entfällt: {row['user_name']} am {days}"),
+                   link="#/urlaub/vertretung")
         out = _public(new, _People(c), user)
     return out
 
@@ -364,7 +493,144 @@ def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_
             notify(c, [row["user_id"]], kind="storniert",
                    title=f"{user.display_name} hat storniert: {row['type_label']} {_period(row)}",
                    body=data.reason.strip(), link=_own_link(row))
+        if row["sub_status"] in ("offen", "bestaetigt"):
+            whom = ([row["sub_user_id"]] if row["sub_status"] == "bestaetigt"
+                    else json.loads(row["sub_pool"] or "[]"))
+            notify(c, [u for u in whom if u != user.id], kind="vertretung_entfaellt",
+                   title=f"Vertretung entfällt: {row['user_name']} {_period(row)}",
+                   link="#/urlaub/vertretung")
     return {"ok": True}
+
+
+# ------------------------------------------------------------- Vertretung
+def _sub_request_view(row, viewer_id: int) -> dict:
+    """Was die (angefragte) Vertretung sehen darf: Person, Zeitraum, Tage – keine Begründung,
+    keine Art außer „Urlaub“."""
+    return {"id": row["id"], "user_name": row["user_name"],
+            "type_label": public_label(row["type_code"], row["type_label"]),
+            "start_date": row["start_date"], "end_date": row["end_date"],
+            "start_half": bool(row["start_half"]), "end_half": bool(row["end_half"]),
+            "group": row["sub_group"], "days_text": fmt_ranges(_sub_days(row)),
+            "team": bool(row["sub_team"]), "sub_status": row["sub_status"],
+            "status": row["status"] if row["sub_user_id"] == viewer_id else None,
+            "mine": row["sub_user_id"] == viewer_id}
+
+
+@router.get("/substitutions")
+def substitutions(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Vertretungsanfragen an mich (offen) und meine Zusagen (laufend/künftig)."""
+    today = local_today().isoformat()
+    with db.conn() as c:
+        rows = c.execute(ABSENCE_SQL + """ WHERE a.status = 'beantragt' AND a.sub_status = 'offen'
+                         AND a.user_id != ? ORDER BY a.start_date""", (user.id,)).fetchall()
+        open_ = [_sub_request_view(r, user.id) for r in rows
+                 if user.id in json.loads(r["sub_pool"] or "[]")]
+        rows = c.execute(ABSENCE_SQL + """ WHERE a.sub_user_id = ? AND a.sub_status = 'bestaetigt'
+                         AND a.status IN ('beantragt','genehmigt') AND a.end_date >= ?
+                         ORDER BY a.start_date""", (user.id, today)).fetchall()
+        confirmed = [_sub_request_view(r, user.id) for r in rows]
+    return {"open": open_, "confirmed": confirmed}
+
+
+@router.post("/absences/{absence_id}/substitution")
+def answer_substitution(absence_id: int, data: SubstitutionAnswerIn,
+                        user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Die angefragte Person bestätigt oder lehnt ab. Bestätigen muss sie immer selbst."""
+    note = (data.note or "").strip() or None
+    now = to_db(now_utc())
+    with db.tx() as c:
+        row = _get(c, absence_id)
+        if row["status"] != "beantragt" or row["sub_status"] != "offen":
+            raise HTTPException(409, "Diese Anfrage ist nicht mehr offen.")
+        if user.id not in json.loads(row["sub_pool"] or "[]") or row["user_id"] == user.id:
+            raise HTTPException(403, "Diese Anfrage richtet sich nicht an Sie.")
+        if data.accept:
+            missing = available_on(c, user.id, _sub_days(row))
+            if missing:
+                raise HTTPException(409, f"Sie sind selbst nicht da am {fmt_ranges(missing)} und "
+                                         "können deshalb nicht vertreten.")
+            c.execute("UPDATE absences SET sub_status = 'bestaetigt', sub_user_id = ?, "
+                      "sub_at = ?, sub_note = NULL WHERE id = ?", (user.id, now, absence_id))
+        else:
+            if row["sub_team"]:
+                # Offene Anfrage: wer nicht kann, wird nur aus der Liste genommen.
+                pool = [u for u in json.loads(row["sub_pool"]) if u != user.id]
+                if pool:
+                    c.execute("UPDATE absences SET sub_pool = ? WHERE id = ?",
+                              (json.dumps(pool), absence_id))
+                    audit.log(c, actor_id=user.id, target_user_id=row["user_id"],
+                              entity="abwesenheit", entity_id=absence_id,
+                              action="vertretung_abgelehnt", reason=note)
+                    return {"ok": True}
+            c.execute("UPDATE absences SET sub_status = 'abgelehnt', sub_user_id = ?, sub_at = ?, "
+                      "sub_note = ? WHERE id = ?", (user.id, now, note, absence_id))
+        new = _get(c, absence_id)
+        audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
+                  entity_id=absence_id,
+                  action="vertretung_bestaetigt" if data.accept else "vertretung_abgelehnt",
+                  old=_sub_audit(row), new=_sub_audit(new), reason=note)
+        if data.accept:
+            notify(c, [row["user_id"]], kind="vertretung_bestaetigt",
+                   title=f"{user.display_name} vertritt Sie: {_period(row)}",
+                   body="Ihr Antrag liegt jetzt den Partnern vor.", link=_own_link(row))
+            if row["sub_team"]:
+                others = [u for u in json.loads(row["sub_pool"]) if u != user.id]
+                notify(c, others, kind="vertretung_vergeben",
+                       title=f"Vertretung für {row['user_name']} ({_period(row)}) übernimmt "
+                             f"{user.display_name}", link="#/urlaub/vertretung")
+            res = _recheck(c, new)
+            res["problems"] += _substitute_problem(c, new, res.get("substitution"))
+            _store_checks(c, absence_id, res["problems"])
+            _notify_partners_new(c, new, res["problems"], res["days"])
+        else:
+            who = "Niemand hat die offene Anfrage übernommen" if row["sub_team"] else \
+                f"{user.display_name} kann Sie nicht vertreten"
+            notify(c, [row["user_id"]], kind="vertretung_abgelehnt",
+                   title=f"{who}: {_period(row)}",
+                   body=(note + " – " if note else "") + "Bitte eine andere Vertretung anfragen.",
+                   link=_own_link(row))
+    return {"ok": True}
+
+
+@router.get("/absences/{absence_id}/substitute-options")
+def substitute_options(absence_id: int, user: CurrentUser = Depends(current_user),
+                       db: Database = Depends(get_db)):
+    """Wer kommt (jetzt) als Vertretung für diesen Antrag infrage?"""
+    with db.conn() as c:
+        row = _get(c, absence_id)
+        if row["user_id"] != user.id and not _can_enter_for_others(user):
+            raise HTTPException(403, "Keine Berechtigung.")
+        return {"substitution": _recheck(c, row).get("substitution")}
+
+
+@router.post("/absences/{absence_id}/substitute")
+def choose_substitute(absence_id: int, data: SubstituteIn,
+                      user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Antragsteller (oder Partner/Verwaltung) fragt eine (andere) Vertretung an."""
+    with db.tx() as c:
+        row = _get(c, absence_id)
+        if row["user_id"] != user.id and not _can_enter_for_others(user):
+            raise HTTPException(403, "Keine Berechtigung.")
+        if row["status"] != "beantragt" or row["sub_status"] not in WAITING_SUB:
+            raise HTTPException(409, "Für diesen Antrag kann keine Vertretung mehr angefragt werden.")
+        res = _recheck(c, row)
+        need = res.get("substitution")
+        if not need:
+            # Inzwischen keine Vertretung mehr nötig (z. B. Gruppe umgestellt).
+            c.execute("UPDATE absences SET sub_status = NULL, sub_user_id = NULL, sub_team = 0, "
+                      "sub_pool = NULL WHERE id = ?", (absence_id,))
+            waiting = False
+        else:
+            waiting = _ask_substitute(c, row, need, data.substitute_id, data.substitute_team)
+        new = _get(c, absence_id)
+        res["problems"] += _substitute_problem(c, new, need)
+        _store_checks(c, absence_id, res["problems"])
+        audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
+                  entity_id=absence_id, action="vertretung_angefragt",
+                  old=_sub_audit(row), new=_sub_audit(new))
+        if not waiting:
+            _notify_partners_new(c, new, res["problems"], res["days"])
+        return _public(new, _People(c), user)
 
 
 # ----------------------------------------------------------- Urlaubskonto

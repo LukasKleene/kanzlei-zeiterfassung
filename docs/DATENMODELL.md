@@ -24,7 +24,7 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 | `absence_types` | Arten: Urlaub, Krankheit, Kind krank, Sonderurlaub, Fortbildung, Überstundenabbau – je mit „Soll wird gutgeschrieben“, „braucht Genehmigung“, „zählt als Urlaubstag“ |
 | `absences` | Anträge/Einträge mit Zeitraum, halben Tagen, Status (beantragt/genehmigt/abgelehnt/storniert), Ergebnis der automatischen Prüfung (Problempunkte, Stand Antrag bzw. Entscheidung), Entscheidung von wem/wann/mit welchem Kommentar |
 | `vacation_adjustments` | Abweichungen am Urlaubskonto je Jahr: Resturlaub bei Einführung, vor Einführung genommen, Zusatzurlaub, Korrektur |
-| `org_groups`, `org_group_members` | Stellen und Vertretungsgruppen mit Grenze „höchstens gleichzeitig abwesend“ (`max_absent`) und/oder „mindestens anwesend“ (`min_present`) |
+| `org_groups`, `org_group_members` | Gruppen mit Grenze „höchstens gleichzeitig abwesend“ (`max_absent`) und/oder „mindestens anwesend“ (`min_present`) |
 | `check_rules` | Weitere Prüfregeln kanzleiweit, je Gruppe oder je Person, Parameter als JSON. Regelart „sperrzeit“ ist eingebaut; neue Regelarten in `zeiterfassung/checks.py` |
 | `notifications` | Benachrichtigungen im Programm; `emailed_at` für den späteren E-Mail-Versand (siehe `zeiterfassung/notify.py`) |
 

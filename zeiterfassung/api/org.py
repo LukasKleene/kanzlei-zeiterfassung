@@ -1,4 +1,9 @@
-"""Stellen/Vertretungsgruppen und Prüfregeln (konfigurierbar durch Partner und Verwaltung)."""
+"""Gruppen (z. B. Empfang, Sekretariat) und Prüfregeln (konfigurierbar durch Partner und
+Verwaltung).
+
+Früher gab es die Auswahl „Stelle / Vertretungsgruppe / Team“. Sie hatte keine Wirkung und
+wurde auf Wunsch abgeschafft; die Spalte org_groups.kind bleibt nur in der Datenbank stehen.
+"""
 
 from __future__ import annotations
 
@@ -18,9 +23,10 @@ router = APIRouter(prefix="/api", tags=["Stellen und Regeln"])
 
 class GroupIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
-    kind: str = Field("vertretung", pattern="^(stelle|vertretung|team)$")
     max_absent: int | None = Field(None, ge=0, le=100)
     min_present: int | None = Field(None, ge=0, le=100)
+    needs_substitute: bool = False      # Vertretung aus der Gruppe muss bestätigen
+    support_group_ids: list[int] = []   # übergreifend einsetzbare Gruppen (z. B. Auszubildende)
     note: str | None = Field(None, max_length=500)
     member_ids: list[int] = []
 
@@ -49,7 +55,21 @@ def _group(c, gid: int) -> dict:
     d["members"] = [dict(r) for r in c.execute(
         """SELECT u.id, u.display_name, u.active FROM org_group_members m
            JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY u.display_name""", (gid,))]
+    d["support_groups"] = [dict(r) for r in c.execute(
+        """SELECT g.id, g.name FROM org_group_support s JOIN org_groups g ON g.id = s.support_group_id
+           WHERE s.group_id = ? ORDER BY g.name""", (gid,))]
     return d
+
+
+def _save_support(c, gid: int, ids: list[int]) -> None:
+    ids = sorted(set(ids) - {gid})
+    for sid in ids:
+        if not c.execute("SELECT 1 FROM org_groups WHERE id = ?", (sid,)).fetchone():
+            raise HTTPException(400, "Unbekannte Gruppe bei „übergreifend einsetzbar“.")
+    c.execute("DELETE FROM org_group_support WHERE group_id = ?", (gid,))
+    for sid in ids:
+        c.execute("INSERT INTO org_group_support (group_id, support_group_id) VALUES (?, ?)",
+                  (gid, sid))
 
 
 @router.get("/org-groups")
@@ -71,8 +91,10 @@ def _save_members(c, gid: int, member_ids: list[int]) -> None:
 
 
 def _audit_group(g: dict) -> dict:
-    return {"name": g["name"], "kind": g["kind"], "max_absent": g["max_absent"],
+    return {"name": g["name"], "max_absent": g["max_absent"],
             "min_present": g["min_present"], "note": g["note"],
+            "vertretung_bestaetigen": bool(g["needs_substitute"]),
+            "uebergreifend": ", ".join(s["name"] for s in g["support_groups"]),
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
 
 
@@ -82,10 +104,12 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
     with db.tx() as c:
         if c.execute("SELECT 1 FROM org_groups WHERE name = ?", (data.name.strip(),)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
-        cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note))
+        cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note, "
+                        "needs_substitute) VALUES (?, 'vertretung', ?, ?, ?, ?)",
+                        (data.name.strip(), data.min_present, data.max_absent, data.note,
+                         int(data.needs_substitute)))
         _save_members(c, cur.lastrowid, data.member_ids)
+        _save_support(c, cur.lastrowid, data.support_group_ids)
         g = _group(c, cur.lastrowid)
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=g["id"],
                   action="angelegt", new=_audit_group(g))
@@ -100,10 +124,12 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
         if c.execute("SELECT 1 FROM org_groups WHERE name = ? AND id != ?",
                      (data.name.strip(), gid)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
-        c.execute("UPDATE org_groups SET name = ?, kind = ?, min_present = ?, max_absent = ?, "
-                  "note = ? WHERE id = ?",
-                  (data.name.strip(), data.kind, data.min_present, data.max_absent, data.note, gid))
+        c.execute("UPDATE org_groups SET name = ?, min_present = ?, max_absent = ?, "
+                  "note = ?, needs_substitute = ? WHERE id = ?",
+                  (data.name.strip(), data.min_present, data.max_absent, data.note,
+                   int(data.needs_substitute), gid))
         _save_members(c, gid, data.member_ids)
+        _save_support(c, gid, data.support_group_ids)
         new = _group(c, gid)
         if _audit_group(old) != _audit_group(new):
             audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
@@ -118,6 +144,8 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
         old = _group(c, gid)
         c.execute("DELETE FROM check_rules WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
+        c.execute("DELETE FROM org_group_support WHERE group_id = ? OR support_group_id = ?",
+                  (gid, gid))
         c.execute("DELETE FROM org_groups WHERE id = ?", (gid,))
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
                   action="geloescht", old=_audit_group(old))
@@ -127,7 +155,8 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
 # ----------------------------------------------------------------- Prüfregeln
 @router.get("/check-rules/types")
 def rule_types(user: CurrentUser = Depends(partner_or_admin)):
-    return [{"code": k, "label": v["label"], "params": v["params"]} for k, v in RULE_TYPES.items()]
+    return [{"code": k, "label": v["label"], "params": v["params"], "param_kinds": v["param_kinds"],
+             "needs_group": v["needs_group"], "help": v["help"]} for k, v in RULE_TYPES.items()]
 
 
 @router.get("/check-rules")
@@ -142,12 +171,16 @@ def list_rules(user: CurrentUser = Depends(partner_or_admin), db: Database = Dep
         d = dict(r)
         d["params"] = json.loads(r["params"] or "{}")
         d["active"] = bool(r["active"])
-        d["type_label"] = RULE_TYPES.get(r["rule_type"], {}).get("label", r["rule_type"])
+        spec = RULE_TYPES.get(r["rule_type"], {})
+        d["type_label"] = spec.get("label", r["rule_type"])
+        # Anzeige: Beschriftung -> Wert
+        d["params_shown"] = {label: d["params"][k] for k, label in spec.get("params", {}).items()
+                             if d["params"].get(k)}
         out.append(d)
     return out
 
 
-def _validate_rule(data: RuleIn) -> dict:
+def _validate_rule(c, data: RuleIn) -> dict:
     spec = RULE_TYPES.get(data.rule_type)
     if spec is None:
         raise HTTPException(400, "Unbekannte Regelart.")
@@ -161,6 +194,11 @@ def _validate_rule(data: RuleIn) -> dict:
             raise HTTPException(400, "Bitte „von“ und „bis“ als Datum angeben.")
         if bis < von:
             raise HTTPException(400, "„bis“ liegt vor „von“.")
+    if spec["needs_group"] and not data.group_id:
+        raise HTTPException(400, "Diese Regel gilt immer für eine Gruppe – bitte eine Gruppe wählen.")
+    if data.group_id and not c.execute("SELECT 1 FROM org_groups WHERE id = ?",
+                                       (data.group_id,)).fetchone():
+        raise HTTPException(400, "Unbekannte Gruppe.")
     return params
 
 
@@ -168,8 +206,8 @@ def _validate_rule(data: RuleIn) -> dict:
 def create_rule(data: RuleIn, user: CurrentUser = Depends(partner_or_admin),
                 db: Database = Depends(get_db)):
     from ..timeutil import now_utc, to_db
-    params = _validate_rule(data)
     with db.tx() as c:
+        params = _validate_rule(c, data)
         cur = c.execute(
             """INSERT INTO check_rules (user_id, group_id, rule_type, params, active, note,
                    created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",

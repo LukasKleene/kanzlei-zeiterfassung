@@ -311,6 +311,30 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX correction_requests_status ON correction_requests(status, user_id);
     """,
+    # ------------------------------------------------------------------ 5
+    # Vertretung als Pflicht (Einstellung der Gruppe): Bevor ein Antrag an die Partner geht,
+    # muss eine Vertretung aus derselben Gruppe selbst bestätigen.
+    """
+    ALTER TABLE absences ADD COLUMN sub_status TEXT
+        CHECK (sub_status IS NULL OR sub_status IN ('offen','bestaetigt','abgelehnt'));
+    ALTER TABLE absences ADD COLUMN sub_user_id INTEGER REFERENCES users(id);  -- angefragt/bestätigt
+    ALTER TABLE absences ADD COLUMN sub_team INTEGER NOT NULL DEFAULT 0;       -- offene Anfrage
+    ALTER TABLE absences ADD COLUMN sub_pool TEXT;     -- JSON: Personen, die angefragt wurden
+    ALTER TABLE absences ADD COLUMN sub_days TEXT;     -- JSON: Tage, an denen vertreten wird
+    ALTER TABLE absences ADD COLUMN sub_group TEXT;    -- Name der Gruppe(n)
+    ALTER TABLE absences ADD COLUMN sub_at TEXT;       -- Zeitpunkt der Zusage/Absage
+    ALTER TABLE absences ADD COLUMN sub_note TEXT;     -- Begründung einer Absage
+    CREATE INDEX absences_sub ON absences(sub_status, sub_user_id);
+    -- Gruppe: Bei jedem Antrag muss eine Vertretung aus der Gruppe selbst bestätigen.
+    ALTER TABLE org_groups ADD COLUMN needs_substitute INTEGER NOT NULL DEFAULT 0;
+    -- Übergreifend einsetzbare Gruppen (z. B. Auszubildende): Ihre Mitglieder können
+    -- vertreten und zählen für „mindestens anwesend“ der Gruppe mit.
+    CREATE TABLE org_group_support (
+        group_id         INTEGER NOT NULL REFERENCES org_groups(id),
+        support_group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        PRIMARY KEY (group_id, support_group_id)
+    );
+    """,
 ]
 
 DEFAULT_SETTINGS = {
