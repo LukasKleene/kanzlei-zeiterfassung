@@ -80,10 +80,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ### Übertrag und Verfall
 26. **Resturlaub wird automatisch ins Folgejahr übertragen** und dort zuerst verbraucht.
 27. **Verfall am 31.03. des Folgejahres** (einstellbar unter Verwaltung › Einstellungen; leer =
-    kein Verfall). Bitte rechtlich prüfen: Nach der Rechtsprechung des BAG verfällt Urlaub nur,
-    wenn die Kanzlei rechtzeitig auf den drohenden Verfall hingewiesen hat. Das Programm zeigt den
-    drohenden Verfall an, ersetzt diesen Hinweis aber nicht. (Ein automatischer Hinweis per
-    Benachrichtigung ist eine mögliche Erweiterung.)
+    kein Verfall) – aber nur nach Hinweis durch einen Partner, siehe 64–67 (von Alexander am
+    01.12.2026 so festgelegt).
 28. **Überzogener Urlaub** (Rest unter 0) mindert den Anspruch des Folgejahres.
 
 ### Antrag und Entscheidung
@@ -146,7 +144,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     gearbeitete Stunden der Woche gegen die Wochenstunden. Wann und an welchen Tagen gearbeitet
     wird, spielt für das Konto keine Rolle. Das Überstundenkonto zeigt den Stand am Ende der
     letzten abgeschlossenen Woche; für die laufende Woche wird „gearbeitet“ und „noch offen“ angezeigt.
-44. **Feiertage, Urlaub, Krankheit usw. mindern das Wochensoll um 1/5 je Tag (Mo–Fr)**, z. B. bei
+44. **Feiertage, Urlaub, Krankheit usw. mindern das Wochensoll um 1/5 je Tag (Mo–Fr)** (von
+    Alexander am 01.12.2026 bestätigt), z. B. bei
     40 Wochenstunden um 8 Stunden. Urlaubstage werden entsprechend als Arbeitstage Mo–Fr gezählt.
     Wer regelmäßig an weniger als 5 Tagen arbeitet, bekommt für den Urlaub trotzdem Mo–Fr gerechnet;
     der Jahresanspruch ist daher wie bei Vollzeit in 5-Tage-Wochen anzugeben (z. B. 30 Tage).
@@ -243,3 +242,19 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     nur an Tagen mit, an denen sie für diesen Antrag oder eine überschneidende Abwesenheit als
     Vertretung **bestätigt** haben. Vor der Zusage zeigt der Antrag deshalb ggf. den Problempunkt,
     nach der Zusage wird neu geprüft.
+
+### Resturlaub: Verfall nur nach Hinweis (Wunsch Alexander, Version 0.2.15)
+64. **Ab dem 01.01. sehen die Partner unter Urlaub › Resturlaub alle Personen mit Übertrag aus dem
+    Vorjahr** und bekommen dazu einmal im Jahr eine Meldung (beim ersten Aufruf des Programms durch
+    einen Partner ab dem 01.01.). Die Meldung kommt nur, wenn ein Stichtag eingestellt ist und noch
+    Personen ohne Entscheidung offenen Resturlaub haben.
+65. **Je Person „Hinweisen“ oder „Nicht melden“**, dazu „Alle benachrichtigen“ und „Alle nicht
+    melden“ für alle noch offenen Personen. Beim Hinweis bekommt die Person sofort eine Meldung im
+    Programm mit Zahl der Tage und Stichtag; Zeitpunkt und Partner werden gespeichert und stehen im
+    Protokoll.
+66. **Nur bei hingewiesenen Personen verfällt der Resturlaub am Stichtag** (Standard 31.03.). Bei
+    „Nicht melden“ und solange nicht entschieden ist, verfällt nichts; der Rest wird ins nächste
+    Jahr mitgenommen.
+67. **Ein Hinweis ist nur bis zum Stichtag möglich und lässt sich nicht zurücknehmen.** „Nicht
+    melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
+    (nicht die Verwaltung ohne Partnerrolle).

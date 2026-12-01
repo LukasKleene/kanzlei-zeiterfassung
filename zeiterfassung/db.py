@@ -335,6 +335,21 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (group_id, support_group_id)
     );
     """,
+    # ------------------------------------------------------------------ 6
+    # Verfall des Resturlaubs nur nach Hinweis: Die Partner entscheiden je Person und Jahr,
+    # ob auf den drohenden Verfall hingewiesen wird. Nur dann verfällt der Übertrag am Stichtag.
+    """
+    CREATE TABLE vacation_expiry_notices (
+        user_id     INTEGER NOT NULL REFERENCES users(id),
+        year        INTEGER NOT NULL,           -- Jahr, in dem der Übertrag verfallen würde
+        decision    TEXT NOT NULL CHECK (decision IN ('hinweisen','nicht_melden')),
+        days        REAL,                       -- offener Übertrag beim Hinweis
+        decided_by  INTEGER REFERENCES users(id),
+        decided_at  TEXT NOT NULL,
+        notified_at TEXT,                       -- Zeitpunkt der Meldung an die Person
+        PRIMARY KEY (user_id, year)
+    );
+    """,
 ]
 
 DEFAULT_SETTINGS = {

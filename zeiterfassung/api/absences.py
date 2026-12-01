@@ -13,7 +13,8 @@ from .. import audit
 from ..calc import WEEKDAY_COLS, month_range
 from ..checks import FOR_PARTNERS, available_on, problems_for, public_label, run_checks
 from ..db import Database, get_setting
-from ..deps import CurrentUser, current_user, get_db, partner_or_admin
+from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
+from ..expiry import candidates, decide as expiry_decide_one, expiry_date
 from ..holidays import holiday_name
 from ..notify import notify, partner_ids
 from ..pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
@@ -53,6 +54,16 @@ class DecisionIn(BaseModel):
 
 class CancelIn(BaseModel):
     reason: str = Field(..., min_length=3, max_length=500)
+
+
+class ExpiryItem(BaseModel):
+    user_id: int
+    decision: str = Field(..., pattern="^(hinweisen|nicht_melden)$")
+
+
+class ExpiryIn(BaseModel):
+    year: int = Field(..., ge=2000, le=2100)
+    items: list[ExpiryItem] = Field(..., min_length=1, max_length=500)
 
 
 class AdjustmentIn(BaseModel):
@@ -692,6 +703,37 @@ def delete_adjustment(adj_id: int, data: CancelIn, user: CurrentUser = Depends(p
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="urlaubskonto",
                   entity_id=adj_id, action="geloescht", old=dict(old), reason=data.reason.strip())
     return {"ok": True}
+
+
+# ------------------------------------------------- Resturlaub: Verfallhinweis
+@router.get("/vacation/expiry")
+def expiry_list(jahr: int | None = Query(None, ge=2000, le=2100),
+                user: CurrentUser = Depends(partner), db: Database = Depends(get_db)):
+    """Übersicht für Partner: Personen mit Übertrag und ob auf den Verfall hingewiesen wird."""
+    today = local_today()
+    year = jahr or today.year
+    with db.conn() as c:
+        exp = expiry_date(c, year)
+        items = candidates(c, year, today)
+    return {"year": year, "expiry": exp.isoformat() if exp else None,
+            "deadline_passed": bool(exp and today > exp), "items": items}
+
+
+@router.post("/vacation/expiry")
+def expiry_decide(data: ExpiryIn, user: CurrentUser = Depends(partner),
+                  db: Database = Depends(get_db)):
+    """Je Person „hinweisen“ (Meldung an die Person) oder „nicht melden“ (kein Verfall)."""
+    with db.tx() as c:
+        out = []
+        for it in data.items:
+            if not c.execute("SELECT 1 FROM users WHERE id = ?", (it.user_id,)).fetchone():
+                raise HTTPException(404, "Unbekannte Person.")
+            try:
+                out.append(expiry_decide_one(c, actor_id=user.id, year=data.year, user_id=it.user_id,
+                                  decision=it.decision))
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+    return {"ok": True, "items": out}
 
 
 # ------------------------------------------------------------- Übersichten

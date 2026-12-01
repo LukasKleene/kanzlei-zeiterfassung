@@ -1230,8 +1230,8 @@ async function viewAdminSettings() {
         (Wochenenden und Feiertage zählen nicht). Partner und Verwaltung sind nicht eingeschränkt.</p>
       <label>Resturlaub aus dem Vorjahr verfällt am (TT.MM., leer = verfällt nicht)
         <input name="verfall" value="${esc(s.urlaub_verfall_stichtag ? s.urlaub_verfall_stichtag.split("-").reverse().join(".") + "." : "")}" placeholder="31.03." style="max-width:10rem"></label>
-      <p class="muted small">Nach der Rechtsprechung (BAG) verfällt Urlaub nur, wenn die Kanzlei rechtzeitig auf den drohenden Verfall
-        hingewiesen hat. Bitte im Zweifel leer lassen oder rechtlich prüfen.</p>
+      <p class="muted small">Resturlaub verfällt nur bei Personen, die ein Partner rechtzeitig darauf hingewiesen hat
+        (Urlaub › Resturlaub). Ohne Hinweis verfällt nichts (Rechtsprechung BAG).</p>
       <div class="error" hidden></div>
       <button class="primary">Speichern</button>
     </form>`;
@@ -1286,7 +1286,7 @@ function vacationTabs(active) {
       ["#/urlaub/gruppen", "Gruppen & Regeln", "gruppen"]);
   }
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
-  if (isPartner()) t.push(["#/urlaub/sondertage", "Sondertage", "sondertage"]);
+  if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
@@ -1305,6 +1305,7 @@ async function viewVacation(parts) {
   if (parts[0] === "uebersicht") return viewVacOverview();
   if (parts[0] === "gruppen") return viewVacGroups();
   if (parts[0] === "sondertage") return viewVacSpecialDays();
+  if (parts[0] === "resturlaub") return viewVacExpiry();
   if (parts[0] === "vertretung") return viewVacSubstitutions();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   return viewVacPerson(state.me.id);
@@ -1700,6 +1701,74 @@ async function viewVacOverview() {
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
   $$("[data-user]").forEach((tr) => tr.onclick = () => { location.hash = `#/urlaub/person/${tr.dataset.user}?jahr=${year}`; });
+}
+
+/* Resturlaub: Hinweis auf den Verfall (nur Partner) */
+async function viewVacExpiry() {
+  if (!isPartner()) { app.innerHTML = `<div class="error">Nur für Partner.</div>`; return; }
+  const year = +(query().jahr || todayIso().slice(0, 4));
+  const [r] = await Promise.all([api("GET", `/api/vacation/expiry?jahr=${year}`), refreshPendingCount()]);
+  const exp = r.expiry ? fmtDate(r.expiry) : null;
+  const locked = !exp || r.deadline_passed;
+  const open = r.items.filter((x) => !x.decision && x.open > 0);
+  const status = (x) => x.decision === "hinweisen"
+    ? `<span class="badge ok">hingewiesen</span><div class="muted small">am ${esc(fmtDateTime(x.notified_at))} von ${esc(x.decided_by_name || "?")}</div>`
+    : x.decision === "nicht_melden"
+      ? `<span class="badge">nicht melden</span><div class="muted small">verfällt nicht · ${esc(fmtDateTime(x.decided_at))} ${esc(x.decided_by_name || "")}</div>`
+      : x.open > 0 ? `<span class="badge warn">offen</span>` : `<span class="muted small">nichts offen</span>`;
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("resturlaub")}
+    <div class="row" style="margin-bottom:.8rem">
+      <a class="btn" href="#/urlaub/resturlaub?jahr=${year - 1}">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
+      <a class="btn" href="#/urlaub/resturlaub?jahr=${year + 1}">›</a></div>
+    <div class="card">
+      <h2 style="margin-top:0">Resturlaub aus ${year - 1}</h2>
+      <p class="muted small">${exp ? `Resturlaub verfällt am <b>${esc(exp)}</b> nur bei Personen, die Sie hier darauf hinweisen.
+        „Hinweisen“ schickt der Person sofort eine Meldung im Programm; der Zeitpunkt wird gespeichert.
+        Bei „nicht melden“ verfällt der Resturlaub nicht. Ein Hinweis lässt sich nicht zurücknehmen.`
+        : `In den Einstellungen ist kein Verfall-Stichtag eingetragen – Resturlaub verfällt nicht.`}</p>
+      ${r.deadline_passed ? `<div class="hint">Der Stichtag ist vorbei. Hinweise sind für ${year} nicht mehr möglich; ohne Hinweis ist nichts verfallen.</div>` : ""}
+      ${!locked && open.length ? `<div class="row" style="margin:.6rem 0">
+        <button class="primary" id="allnotify">Alle benachrichtigen (${open.length})</button>
+        <button id="allskip">Alle nicht melden (${open.length})</button></div>` : ""}
+      ${r.items.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Name</th><th class="num">Übertrag</th><th class="num">davon genommen/verplant</th>
+          <th class="num">offen</th><th>Stand</th><th></th></tr></thead>
+        <tbody>${r.items.map((x) => `<tr>
+          <td><a href="#/urlaub/person/${x.user_id}?jahr=${year}"><b>${esc(x.display_name)}</b></a></td>
+          <td class="num">${fmtDays(x.carried_over)}</td>
+          <td class="num">${fmtDays(x.carryover_used)}</td>
+          <td class="num"><b>${fmtDays(x.open)}</b></td>
+          <td>${status(x)}</td>
+          <td style="white-space:nowrap">${!locked && x.decision !== "hinweisen" && x.open > 0
+            ? `<button class="small" data-dec="hinweisen" data-uid="${x.user_id}">Hinweisen</button>
+               ${x.decision !== "nicht_melden" ? `<button class="small" data-dec="nicht_melden" data-uid="${x.user_id}">Nicht melden</button>` : ""}` : ""}</td>
+        </tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted">Niemand hat Resturlaub aus ${year - 1}.</p>`}
+    </div>`;
+  const send = async (items, msg) => {
+    await api("POST", "/api/vacation/expiry", { year, items });
+    toast(msg); viewVacExpiry();
+  };
+  const ask = (decision, list) => openDialog({
+    title: decision === "hinweisen" ? "Alle benachrichtigen?" : "Alle nicht melden?",
+    body: `<p>${decision === "hinweisen"
+      ? `${list.length} Person(en) bekommen jetzt eine Meldung, dass ihr Resturlaub am ${esc(exp)} verfällt.`
+      : `Bei ${list.length} Person(en) verfällt der Resturlaub nicht. Sie können später noch einzeln hinweisen (bis ${esc(exp)}).`}</p>
+      <p class="muted small">${list.map((x) => esc(x.display_name)).join(", ")}</p>`,
+    submitLabel: decision === "hinweisen" ? "Benachrichtigen" : "Nicht melden",
+    onSubmit: () => send(list.map((x) => ({ user_id: x.user_id, decision })),
+      decision === "hinweisen" ? "Hinweise verschickt." : "Gespeichert – kein Verfall."),
+  });
+  const an = $("#allnotify"); if (an) an.onclick = () => ask("hinweisen", open);
+  const as = $("#allskip"); if (as) as.onclick = () => ask("nicht_melden", open);
+  $$("[data-dec]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await send([{ user_id: +b.dataset.uid, decision: b.dataset.dec }],
+        b.dataset.dec === "hinweisen" ? "Hinweis verschickt." : "Gespeichert – kein Verfall.");
+    } catch (e) { toast(e.message); b.disabled = false; }
+  });
 }
 
 /* Abwesenheitskalender (Monat) */

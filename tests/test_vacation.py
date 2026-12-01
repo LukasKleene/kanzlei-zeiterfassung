@@ -225,6 +225,15 @@ def test_carryover_and_expiry(app, make_user):
                                      "end_date": "2026-02-03", "user_id": mia_id}).json()
     assert a["status"] == "genehmigt"
     p = person(app, mia_id)
+    # Ohne Hinweis eines Partners verfällt nichts
+    assert p.account(2026, today=date(2026, 4, 1))["available"] == 33
+    assert p.account(2026, today=date(2026, 3, 1))["carryover_will_expire"] == 0
+    # Hinweis (vor dem Stichtag) -> Übertrag verfällt am 31.03.
+    from zeiterfassung.expiry import decide
+    with app.state.db.tx() as c:
+        decide(c, actor_id=mia_id, year=2026, user_id=mia_id, decision="hinweisen",
+               today=date(2026, 1, 2))
+    p = person(app, mia_id)
     before = p.account(2026, today=date(2026, 3, 1))
     assert before["carried_over"] == 5 and before["carryover_used"] == 2
     assert before["carryover_will_expire"] == 3 and before["available"] == 33
@@ -235,6 +244,56 @@ def test_carryover_and_expiry(app, make_user):
     with app.state.db.tx() as c:
         c.execute("UPDATE settings SET value = '' WHERE key = 'urlaub_verfall_stichtag'")
     assert person(app, mia_id).account(2026, today=date(2026, 4, 1))["available"] == 33
+
+
+def test_expiry_notice_overview_and_decisions(app, make_user):
+    from zeiterfassung.expiry import expiry_reminder
+    mia, mia_id = make_user("mia", tracking_start="2025-01-01")
+    otto, otto_id = make_user("otto", tracking_start="2025-01-01")
+    paula, _ = make_user("paula", role="partner")
+    for uid in (mia_id, otto_id):           # je 30 Tage für 2025, davon 26 genommen -> 4 Rest
+        paula.post("/api/vacation/adjustments", {"user_id": uid, "year": 2026,
+                                                 "kind": "startbestand", "days": 4,
+                                                 "reason": "Rest 2025"})
+    assert mia.get("/api/vacation/expiry?jahr=2026").status_code == 403
+    # Partner-Meldung einmal im Jahr
+    with app.state.db.tx() as c:
+        assert expiry_reminder(c, today=date(2026, 1, 1)) is True
+        assert expiry_reminder(c, today=date(2026, 1, 5)) is False
+    assert any("Resturlaub" in n["title"] for n in paula.get("/api/notifications").json()["items"])
+
+    # Stichtag 2026 ist (heute) vorbei: keine Hinweise mehr möglich
+    from zeiterfassung.timeutil import local_today
+    y = local_today().year + 1                 # Übertrag ins nächste Jahr anlegen
+    for uid in (mia_id, otto_id):
+        paula.post("/api/vacation/adjustments", {"user_id": uid, "year": y,
+                                                 "kind": "startbestand", "days": 3,
+                                                 "reason": "Rest"})
+    r = paula.get(f"/api/vacation/expiry?jahr={y}").json()
+    assert r["expiry"] == f"{y}-03-31" and not r["deadline_passed"]
+    rows = {x["user_id"]: x for x in r["items"]}
+    assert rows[mia_id]["open"] >= 3 and rows[mia_id]["decision"] is None
+    r = paula.post("/api/vacation/expiry", {"year": y, "items": [
+        {"user_id": mia_id, "decision": "hinweisen"}, {"user_id": otto_id, "decision": "nicht_melden"}]})
+    assert r.status_code == 200, r.text
+    rows = {x["user_id"]: x for x in paula.get(f"/api/vacation/expiry?jahr={y}").json()["items"]}
+    assert rows[mia_id]["decision"] == "hinweisen" and rows[mia_id]["notified_at"]
+    assert rows[otto_id]["decision"] == "nicht_melden" and rows[otto_id]["notified_at"] is None
+    note = mia.get("/api/notifications").json()["items"][0]
+    assert "verfällt" in note["title"] and f"31.03.{y}" in note["title"]
+    assert not any("verfällt" in n["title"] for n in otto.get("/api/notifications").json()["items"])
+    # Hinweis lässt sich nicht zurücknehmen, „nicht melden“ aber in Hinweis ändern
+    assert paula.post("/api/vacation/expiry", {"year": y, "items": [
+        {"user_id": mia_id, "decision": "nicht_melden"}]}).status_code == 400
+    assert paula.post("/api/vacation/expiry", {"year": y, "items": [
+        {"user_id": otto_id, "decision": "hinweisen"}]}).status_code == 200
+    # nur bei Hinweis verfällt der Übertrag
+    acc = person(app, mia_id).account(y, today=date(y, 4, 1))
+    assert acc["carryover_expired"] == acc["carried_over"] > 0
+    assert any(e["action"] == "verfall_hinweis" for e in paula.get("/api/audit").json())
+    # Stichtag vorbei -> 400
+    assert paula.post("/api/vacation/expiry", {"year": 2026, "items": [
+        {"user_id": mia_id, "decision": "hinweisen"}]}).status_code == 400
 
 
 def test_sick_during_vacation_not_counted(app, make_user):

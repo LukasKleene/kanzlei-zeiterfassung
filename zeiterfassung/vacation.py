@@ -10,7 +10,8 @@ Begriffe:
                   Beschäftigungsmonat (1/12), auf halbe Tage aufgerundet.
   Übertrag      – Rest aus dem Vorjahr. Er wird zuerst verbraucht und verfällt am Stichtag
                   (Einstellung „urlaub_verfall_stichtag“, Standard 31.03.), soweit er bis dahin
-                  nicht genommen ist.
+                  nicht genommen ist – aber nur, wenn ein Partner die Person auf den Verfall
+                  hingewiesen hat (Tabelle vacation_expiry_notices, siehe expiry.py).
 """
 
 from __future__ import annotations
@@ -144,7 +145,7 @@ class Person:
     # -------------------------------------------------------- Urlaubskonto
     def account(self, year: int, *, today: date | None = None, include_pending: bool = False,
                 extra: dict[date, float] | None = None, exclude_id: int | None = None,
-                _cache: dict | None = None) -> dict:
+                _cache: dict | None = None, assume_notice: bool = False) -> dict:
         """Urlaubskonto eines Jahres.
 
         include_pending: offene Anträge wie genehmigte verbrauchen (für die Prüfung).
@@ -152,7 +153,7 @@ class Person:
         """
         today = today or local_today()
         cache = _cache if _cache is not None else {}
-        key = (year, include_pending)
+        key = (year, include_pending, assume_notice)
         if extra is None and key in cache:
             return cache[key]
         first_year = self.tracking_year()
@@ -161,6 +162,13 @@ class Person:
         if stichtag:
             mm, dd = (int(x) for x in stichtag.split("-"))
             expiry = date(year, mm, dd)
+        # Verfall nur nach Hinweis durch einen Partner (assume_notice: „was wäre, wenn“)
+        notice = self.conn.execute(
+            "SELECT * FROM vacation_expiry_notices WHERE user_id = ? AND year = ?",
+            (self.id, year)).fetchone()
+        possible_expiry = expiry
+        if expiry and not assume_notice and not (notice and notice["decision"] == "hinweisen"):
+            expiry = None
 
         base, detail = self.entitlement(year)
         adj = {k: 0.0 for k in ADJUSTMENT_KINDS}
@@ -241,6 +249,8 @@ class Person:
             "entitlement": entitlement,
             "carried_over": carry_in,
             "carryover_expires": expiry.isoformat() if expiry and carry_in else None,
+            "expiry_date": possible_expiry.isoformat() if possible_expiry else None,
+            "expiry_notice": notice["decision"] if notice else None,
             "carryover_used": carry_used,
             "carryover_expired": expired,
             "carryover_will_expire": will_expire,
