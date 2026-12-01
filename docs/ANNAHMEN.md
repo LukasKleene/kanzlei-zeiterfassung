@@ -134,6 +134,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     40 Wochenstunden um 8 Stunden. Urlaubstage werden entsprechend als Arbeitstage Mo–Fr gezählt.
     Wer regelmäßig an weniger als 5 Tagen arbeitet, bekommt für den Urlaub trotzdem Mo–Fr gerechnet;
     der Jahresanspruch ist daher wie bei Vollzeit in 5-Tage-Wochen anzugeben (z. B. 30 Tage).
+    (Gilt nur, wenn die Wochenstunden nicht auf Tage verteilt sind, siehe 48.)
 45. **Die gesetzlichen Hinweise (Pausen, 10 Stunden, Ruhezeit) bleiben tagesbezogen**, weil das
     Arbeitszeitgesetz so rechnet.
 46. Ältere Sollzeit-Modelle mit Stunden je Wochentag bleiben gültig und werden als Wochensumme angezeigt.
@@ -145,3 +146,10 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     früherer Beginn von Hand eingegeben wird. Beide Werte sind unter Verwaltung › Einstellungen
     einstellbar (0–15 Minuten, 0 = aus). Der Zuschlag steht direkt in Beginn bzw. Ende des Eintrags,
     ist dort also sichtbar.
+
+### Sollzeit: Verteilung auf Tage
+48. **Die Verteilung der Wochenstunden auf Wochentage ist freiwillig.** Pflicht ist nur die
+    Wochenarbeitszeit. Wer die Tage ausfüllt (z. B. Mo–Mi je 6,5 Std.), bei dem mindern Feiertage
+    und Urlaub nur an diesen Tagen das Wochensoll, und Urlaub zählt nur an diesen Tagen als
+    Urlaubstag. Die Tage müssen zusammen die Wochenarbeitszeit ergeben. Abgerechnet wird weiterhin je
+    Woche.

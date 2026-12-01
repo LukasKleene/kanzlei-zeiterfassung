@@ -277,6 +277,16 @@ def test_schedule_from_weekly_hours(admin_api, make_user):
     a = s["2026-07-01"]
     assert [a[d] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")] == [462] * 5 + [0, 0]
     assert sum(s["2026-09-01"][d] for d in ("mon", "tue", "wed", "thu", "fri")) == 1202
+    # Verteilung auf Tage freiwillig: Mo–Mi je 6,5 Std. = 19,5 Std.
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",
+                       {"valid_from": "2026-10-01", "weekly_minutes": 1170,
+                        "mon": 390, "tue": 390, "wed": 390})
+    assert r.status_code == 200, r.text
+    s = {x["valid_from"]: x for x in admin_api.get(f"/api/admin/users/{uid}/schedules").json()}
+    assert [s["2026-10-01"][d] for d in ("mon", "tue", "wed", "thu", "fri")] == [390] * 3 + [0, 0]
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",           # Summe passt nicht
+                       {"valid_from": "2026-11-01", "weekly_minutes": 1200, "mon": 390})
+    assert r.status_code in (400, 422)
 
 
 def test_weekly_accounting_ignores_distribution(app, make_user):

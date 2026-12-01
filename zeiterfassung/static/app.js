@@ -697,17 +697,45 @@ async function viewAccount() {
 /* ------------------------------------------------------------- Verwaltung */
 const DAYKEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAYNAMES = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-/** Eingabe der Sollzeit: nur Wochenstunden. */
+/** Gleichmäßige Verteilung Mo–Fr (so verteilt der Server, wenn keine Tage angegeben sind). */
+function evenSplit(weekly) {
+  const base = Math.floor(weekly / 5), rest = weekly % 5;
+  return DAYKEYS.map((k, i) => (i < 5 ? base + (i < rest ? 1 : 0) : 0));
+}
+function hoursText(m) { return m ? fmtMin(m).replace(/:00$/, "") : ""; }
+/** Eingabe der Sollzeit: Wochenstunden Pflicht, Verteilung auf Tage freiwillig. */
 function weekInputs(values = {}) {
-  const weekly = DAYKEYS.reduce((a, k) => a + (values[k] || 0), 0);
+  const days = DAYKEYS.map((k) => values[k] || 0);
+  const weekly = days.reduce((a, v) => a + v, 0);
+  const custom = weekly > 0 && evenSplit(weekly).some((v, i) => v !== days[i]);
   return `<label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
-      value="${weekly ? esc(fmtMin(weekly).replace(/:00$/, "")) : ""}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
-    <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>`;
+      value="${esc(hoursText(weekly))}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
+    <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>
+    <details class="days" ${custom ? "open" : ""}><summary>Auf Wochentage verteilen (freiwillig)</summary>
+      <p class="muted small">Nur nötig, wenn jemand regelmäßig an bestimmten Tagen nicht arbeitet (z. B. nur Mo–Mi).
+        Dann mindern Feiertage und Urlaub nur an diesen Tagen das Wochensoll. Leer lassen = gleichmäßig Mo–Fr.</p>
+      <div class="form-grid days-grid">${DAYKEYS.map((k, i) => `<label>${DAYNAMES[i]}<input name="d_${k}" inputmode="decimal"
+        value="${custom ? esc(hoursText(days[i])) : ""}" placeholder="–"></label>`).join("")}</div>
+    </details>`;
 }
 function readWeek(f) {
-  const weekly = parseHours(f.weekly.value);
-  if (weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
-  return { weekly_minutes: weekly };
+  let weekly = f.weekly.value.trim() ? parseHours(f.weekly.value) : null;
+  if (weekly !== null && weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
+  const filled = DAYKEYS.some((k) => f["d_" + k].value.trim());
+  if (!filled) {
+    if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
+    return { weekly_minutes: weekly };
+  }
+  const out = {};
+  for (const k of DAYKEYS) {
+    const v = f["d_" + k].value.trim() ? parseHours(f["d_" + k].value) : 0;
+    if (v < 0) throw new Error("Bitte die Stunden je Tag prüfen.");
+    out[k] = v;
+  }
+  const sum = DAYKEYS.reduce((a, k) => a + out[k], 0);
+  if (weekly === null) weekly = sum;
+  if (sum !== weekly) throw new Error(`Die Tage ergeben ${fmtMin(sum)} Std., die Woche hat aber ${fmtMin(weekly)} Std. Bitte angleichen oder die Tage leer lassen.`);
+  return { ...out, weekly_minutes: weekly };
 }
 function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/sondertage", "Sondertage", "sondertage"],
@@ -815,7 +843,11 @@ async function viewAdminPerson(id) {
       <p class="muted small">Bei Änderung der Arbeitszeit (z. B. Wechsel in Teilzeit) ein neues Modell mit Gültigkeitsdatum anlegen. Frühere Monate bleiben unverändert.</p>
       ${schedules.length ? `<div class="table-wrap"><table><thead><tr><th>gültig ab</th><th class="num">Std./Woche</th><th class="num">Urlaubstage</th><th class="hide-sm">Notiz</th><th></th></tr></thead>
         <tbody>${schedules.map((s) => `<tr><td>${esc(fmtDate(s.valid_from))}</td>
-          <td class="num"><b>${fmtMin(DAYKEYS.reduce((a, k) => a + s[k], 0))}</b></td>
+          <td class="num"><b>${fmtMin(DAYKEYS.reduce((a, k) => a + s[k], 0))}</b>${(() => {
+            const d = DAYKEYS.map((k) => s[k]), w = d.reduce((a, v) => a + v, 0);
+            return w && evenSplit(w).some((v, i) => v !== d[i])
+              ? `<div class="muted small">${DAYKEYS.map((k, i) => d[i] ? `${DAYNAMES[i]} ${hoursText(d[i])}` : "").filter(Boolean).join(" · ")}</div>` : "";
+          })()}</td>
           <td class="num">${s.vacation_days_per_year ?? "–"}</td>
           <td class="hide-sm muted small">${esc(s.note || "")}</td>
           <td><button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
