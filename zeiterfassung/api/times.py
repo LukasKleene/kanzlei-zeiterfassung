@@ -99,19 +99,36 @@ def _validate(c: sqlite3.Connection, user_id: int, start: datetime, end: datetim
         if end - start > timedelta(hours=MAX_ENTRY_HOURS):
             raise HTTPException(400, f"Ein Abschnitt darf höchstens {MAX_ENTRY_HOURS} Stunden "
                                      "lang sein.")
-    # Keine Überschneidung mit anderen Abschnitten derselben Person
+    # Keine Überschneidung mit anderen Abschnitten derselben Person.
+    # Verglichen wird minutengenau, so wie die Zeiten angezeigt und eingegeben werden:
+    # Ein per Stempeluhr beendeter Abschnitt endet z. B. um 17:00:37 (angezeigt 17:00).
+    # Beginnt der nächste um 17:00, grenzen beide aneinander – das ist keine Überschneidung.
+    # Gleiches gilt, wenn das Ende genau dem Beginn des anderen Abschnitts entspricht.
     far_future = "9999-12-31T00:00:00+00:00"
-    overlap = c.execute(
+    s_min = _minute(start)
+    e_min = _minute(end) if end is not None else None
+    candidates = c.execute(
         """SELECT start_utc, end_utc FROM time_entries
            WHERE user_id = ? AND deleted_at IS NULL AND id != ?
-             AND start_utc < ? AND COALESCE(end_utc, ?) > ?""",
-        (user_id, exclude_id or -1, to_db(end) if end else far_future, far_future, to_db(start)),
-    ).fetchone()
-    if overlap:
-        s = to_local_str(from_db(overlap["start_utc"])).replace("T", " ")
-        e = to_local_str(from_db(overlap["end_utc"]))
-        e = e.replace("T", " ") if e else "läuft noch"
-        raise HTTPException(409, f"Überschneidung mit einem anderen Abschnitt ({s} bis {e}).")
+             AND start_utc < ? AND COALESCE(end_utc, ?) > ?
+           ORDER BY start_utc""",
+        (user_id, exclude_id or -1, to_db(end + timedelta(minutes=1)) if end else far_future,
+         far_future, to_db(start)),
+    ).fetchall()
+    for other in candidates:
+        o_start = _minute(from_db(other["start_utc"]))
+        o_end = _minute(from_db(other["end_utc"])) if other["end_utc"] else None
+        # Halboffene Intervalle [Beginn, Ende): Berühren ist erlaubt
+        if (e_min is None or o_start < e_min) and (o_end is None or o_end > s_min):
+            s = to_local_str(from_db(other["start_utc"])).replace("T", " ")
+            e = to_local_str(from_db(other["end_utc"]))
+            e = e.replace("T", " ") if e else "läuft noch"
+            raise HTTPException(409, f"Überschneidung mit einem anderen Abschnitt ({s} bis {e}).")
+
+
+def _minute(dt: datetime) -> datetime:
+    """Auf die volle Minute abrunden (Sekunden aus der Stempeluhr spielen keine Rolle)."""
+    return dt.replace(second=0, microsecond=0)
 
 
 # ---------------------------------------------------------------- Stempeluhr
