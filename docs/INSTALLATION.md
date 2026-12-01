@@ -49,9 +49,8 @@ Aktualisieren: neue Version holen, `docker compose up -d --build`.
 
 ## HTTPS (empfohlen)
 
-Im Kanzleinetz funktioniert alles auch mit `http://`. Zwei Gründe sprechen für HTTPS:
-Passwörter gehen sonst unverschlüsselt durchs Netz, und Handys bieten „Zum Startbildschirm
-hinzufügen“ als vollwertige App (PWA) nur bei HTTPS an.
+Im Kanzleinetz funktioniert alles auch mit `http://`. Für HTTPS spricht: Passwörter gehen sonst
+unverschlüsselt durchs Netz.
 
 Zertifikat und Schlüssel (PEM) in den Datenordner legen, dann
 - Windows: in `C:\Kanzlei-Zeiterfassung\server-starten.cmd` die beiden `KZ_SSL_...`-Zeilen aktivieren,
@@ -59,7 +58,7 @@ Zertifikat und Schlüssel (PEM) in den Datenordner legen, dann
 - Docker: in `docker-compose.yml` `KZ_SSL_CERT`/`KZ_SSL_KEY` eintragen.
 
 Am saubersten ist ein Zertifikat einer internen Zertifizierungsstelle, deren Stammzertifikat
-auf den Kanzlei-PCs und Diensthandys installiert ist. Alternativ kann ein vorhandener
+auf den Kanzlei-PCs installiert ist. Alternativ kann ein vorhandener
 Reverse-Proxy (z. B. auf der Firewall/NAS) HTTPS übernehmen.
 
 ## Datensicherung

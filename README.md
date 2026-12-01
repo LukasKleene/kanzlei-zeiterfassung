@@ -7,14 +7,14 @@ Inhalte aus dem Internet zur Laufzeit.
 | Teil | Wofür | Ort |
 |---|---|---|
 | Server | Datenbank, Regeln, Web-Oberfläche | `zeiterfassung/` |
-| Web-Oberfläche (PWA) | Stempeluhr, Monatsübersicht, Urlaub, Protokoll, Verwaltung – im Browser und auf dem Handy im Kanzlei-WLAN | `zeiterfassung/static/` |
+| Web-Oberfläche | Stempeluhr, Monatsübersicht, Urlaub, Protokoll, Verwaltung – im Browser auf den Kanzlei-PCs | `zeiterfassung/static/` |
 | Tray-Programm | Uhr-Symbol in der Windows-Taskleiste: Arbeit beginnen / Pause / Feierabend | `tray-client/` |
 
 ## Stand: Etappe 1
 
 - **Anmeldung** mit eigener Benutzerverwaltung (kein Active Directory nötig). Rollen:
   Mitarbeitende, Partner, zusätzlich das Recht „Verwaltung“ (Personen und Einstellungen pflegen).
-- **Stempeluhr**: Arbeit beginnen, Pause, Feierabend – im Browser, auf dem Handy oder per Tray-Symbol.
+- **Stempeluhr**: Arbeit beginnen, Pause, Feierabend – im Browser oder per Tray-Symbol.
 - **Korrekturen** darf jede Person für sich selbst vornehmen (z. B. Arbeit vor dem Rechnerstart).
   Eine Begründung ist freiwillig. Jede Korrektur landet mit altem und neuem Wert, Zeitpunkt und
   Urheber im **Änderungsprotokoll**. Das Protokoll ist für alle Partner einsehbar und kann
