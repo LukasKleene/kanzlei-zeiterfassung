@@ -1201,7 +1201,7 @@ async function viewAdminPerson(id) {
     <p><a href="#/verwaltung">← Personen</a></p>
     <h1>${esc(u.display_name)}</h1>
     <div class="card">
-      <h2 style="margin-top:0">Stammdaten</h2>
+      <h2>Stammdaten</h2>
       <form id="stamm">
         <div class="form-grid">
           <label>Name<input name="display_name" value="${esc(u.display_name)}" required></label>
@@ -1380,14 +1380,14 @@ async function viewAdminBackups() {
   app.innerHTML = `
     <h1>Verwaltung</h1>${adminTabs("sicherung")}
     <div class="card" style="max-width:760px">
-      <h2 style="margin-top:0">Stand</h2>
+      <h2>Stand</h2>
       ${status}
       <p class="muted small">Der Server sichert die Datenbank jeden Tag automatisch (die erste Sicherung des Tages entsteht
         kurz nach dem Start bzw. nach Mitternacht). Aufbewahrt werden die letzten ${esc(b.keep_days)} täglichen Sicherungen.</p>
       <button class="primary" id="now">Jetzt sichern</button>
     </div>
     <form class="card" id="bset" style="max-width:760px">
-      <h2 style="margin-top:0">Einstellungen</h2>
+      <h2>Einstellungen</h2>
       <label>Sicherungsordner (leer = Standard: ${esc(b.default_folder)})
         <input name="folder" value="${esc(b.folder)}" placeholder="z. B. D:\\Sicherung oder \\\\NAS\\Sicherung\\Zeiterfassung"></label>
       <p class="muted small">Am besten ein anderes Laufwerk oder ein Netzwerkordner (NAS), damit die Sicherung einen
@@ -1399,7 +1399,7 @@ async function viewAdminBackups() {
       <button class="primary">Speichern</button>
     </form>
     <div class="card table-wrap" style="max-width:760px">
-      <h2 style="margin-top:0">Vorhandene Sicherungen</h2>
+      <h2>Vorhandene Sicherungen</h2>
       <p class="muted small">Ordner: ${esc(b.effective_folder)}</p>
       ${b.entries.length ? `<table><thead><tr><th>erstellt</th><th>Art</th><th class="num">Größe</th><th></th></tr></thead><tbody>
         ${b.entries.map((e) => `<tr><td>${esc(fmtDateTime(e.created))}</td><td>${esc(e.kind_label)}</td>
@@ -1410,7 +1410,7 @@ async function viewAdminBackups() {
   $("#now").onclick = async (e) => {
     e.target.disabled = true;
     try { await api("POST", "/api/admin/backups/now"); toast("Sicherung erstellt."); viewAdminBackups(); }
-    catch (ex) { toast(ex.message); e.target.disabled = false; }
+    catch (ex) { toast(ex.message, "error"); e.target.disabled = false; }
   };
   $("#bset").onsubmit = async (e) => {
     e.preventDefault();
@@ -1541,7 +1541,7 @@ async function viewVacPerson(uid) {
     </div>
     ${acc.groups.length ? `<p class="muted small">Gruppen: ${acc.groups.map(esc).join(", ")}</p>` : ""}
     <div class="card table-wrap">
-      <h2 style="margin-top:0">Abwesenheiten ${year}</h2>
+      <h2>Abwesenheiten ${year}</h2>
       ${list.length ? `<table><thead><tr><th>Zeitraum</th><th>Art</th><th class="num">Tage</th><th>Status</th><th>Hinweise / Entscheidung</th><th></th></tr></thead>
         <tbody>${list.map((a) => `<tr class="${["abgelehnt", "storniert"].includes(a.status) ? "off" : ""}">
           <td style="white-space:nowrap">${esc(period(a))}</td>
@@ -1668,7 +1668,7 @@ async function viewVacSubstitutions() {
   await refreshPendingCount();
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("vertretung")}
-    <div class="card"><h2 style="margin-top:0">Anfragen an Sie</h2>
+    <div class="card"><h2>Anfragen an Sie</h2>
       ${s.open.length ? s.open.map((x) => `<div class="row" style="border-bottom:1px solid var(--line, #ddd);padding:.5rem 0">
         <div><b>${esc(x.user_name)}</b>: ${esc(x.type_label)} ${esc(period(x))}
           <div class="small">Vertretung nötig am <b>${esc(x.days_text)}</b> (${esc(x.group)})${x.team ? " · offene Anfrage an mehrere" : " · an Sie persönlich"}</div></div>
@@ -1677,7 +1677,7 @@ async function viewVacSubstitutions() {
         <button class="stop" data-dec="${x.id}">${x.team ? "Kann nicht" : "Ablehnen"}</button></div>`).join("")
         : `<p class="muted">Keine offenen Anfragen.</p>`}
     </div>
-    <div class="card"><h2 style="margin-top:0">Ihre Zusagen</h2>
+    <div class="card"><h2>Ihre Zusagen</h2>
       ${s.confirmed.length ? `<table><thead><tr><th>für</th><th>Tage</th><th>Stand</th></tr></thead><tbody>
         ${s.confirmed.map((x) => `<tr><td>${esc(x.user_name)}</td><td>${esc(x.days_text)}</td>
           <td>${x.status === "genehmigt" ? `<span class="badge ok">steht fest</span>` : `<span class="badge warn">liegt den Partnern vor</span>`}</td></tr>`).join("")}</tbody></table>`
@@ -1818,7 +1818,7 @@ async function viewVacPending() {
           <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
         </div></div>`;
     }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
-    ${waiting.length ? `<div class="card"><h2 style="margin-top:0">Warten noch auf die Vertretung (${waiting.length})</h2>
+    ${waiting.length ? `<div class="card"><h2>Warten noch auf die Vertretung (${waiting.length})</h2>
       <p class="muted small">Diese Anträge kommen zur Entscheidung, sobald die Vertretung bestätigt hat.</p>
       <table><tbody>${waiting.map((a) => `<tr><td><b>${esc(a.user_name)}</b></td><td>${esc(a.type_label)} ${esc(period(a))}</td>
         <td>${substituteHtml(a)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
@@ -1904,7 +1904,7 @@ async function viewVacExpiry() {
       <a class="btn" href="#/urlaub/resturlaub?jahr=${year - 1}">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
       <a class="btn" href="#/urlaub/resturlaub?jahr=${year + 1}">›</a></div>
     <div class="card">
-      <h2 style="margin-top:0">Resturlaub aus ${year - 1}</h2>
+      <h2>Resturlaub aus ${year - 1}</h2>
       <p class="muted small">${exp ? `Resturlaub verfällt am <b>${esc(exp)}</b> nur bei Personen, die Sie hier darauf hinweisen.
         „Hinweisen“ schickt der Person sofort eine Meldung im Programm; der Zeitpunkt wird gespeichert.
         Bei „nicht melden“ verfällt der Resturlaub nicht. Ein Hinweis lässt sich nicht zurücknehmen.`
@@ -2017,7 +2017,7 @@ async function viewVacSpecialDays() {
           <td><button class="link danger" data-del="${d.date}">entfernen</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Keine Sondertage eingetragen.</p>`}
     </div>
-    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2 style="margin-top:0">Feiertage NRW ${year + i}</h2>
+    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2>Feiertage NRW ${year + i}</h2>
       <table><tbody>${h.holidays.map((x) => `<tr><td>${WD[new Date(x.date + "T12:00").getDay()]} ${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>`;
   $("#add").onclick = () => openDialog({
     title: "Sondertag",
