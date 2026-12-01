@@ -939,21 +939,23 @@ async function viewCorrections() {
 /* ------------------------------------------------------------- Mein Konto */
 async function viewAccount() {
   app.innerHTML = `
+    <div class="narrow-page">
     <h1>Mein Konto</h1>
-    <div class="card" style="max-width:480px">
+    <div class="card">
       <p><b>${esc(state.me.display_name)}</b><br><span class="muted">Benutzername: ${esc(state.me.username)}
         · ${state.me.role === "partner" ? "Partner" : "Mitarbeitende"}${state.me.is_admin ? " · Verwaltung" : ""}</span></p>
       <h2>Passwort ändern</h2>
       ${passwordForm("pw")}
     </div>
-    <div class="card" style="max-width:480px">
+    <div class="card">
       <h2 style="margin-top:0">Auf dem Handy nutzen</h2>
       <p class="muted small">Im Kanzlei-WLAN diese Adresse im Handy-Browser öffnen und über das Browser-Menü
         „Zum Startbildschirm hinzufügen“ wählen.</p>
       <p><code>${esc(location.origin)}</code></p>
     </div>
-    <button id="logout">Abmelden</button>
-    <p class="muted small">Programmversion ${esc(state.version || "?")}</p>`;
+    <div class="center"><button id="logout">Abmelden</button>
+    <p class="muted small">Programmversion ${esc(state.version || "?")}</p></div>
+    </div>`;
   bindPasswordForm("pw", () => viewAccount());
   $("#logout").onclick = async () => {
     await api("POST", "/api/auth/logout").catch(() => {});
