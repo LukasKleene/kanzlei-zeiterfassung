@@ -980,7 +980,9 @@ async function viewAdmin(parts) {
         <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`).join("")}</tbody>
     </table></div>`;
   $$("[data-id]").forEach((tr) => tr.onclick = () => { location.hash = `#/verwaltung/person/${tr.dataset.id}`; });
-  $("#new").onclick = () => openDialog({
+  $("#new").onclick = async () => {
+    const groups = await api("GET", "/api/org-groups");
+    const dlg = openDialog({
     title: "Person anlegen",
     body: `
       <div class="form-grid">
@@ -992,13 +994,19 @@ async function viewAdmin(parts) {
         <label>Überstundenkonto ab<input type="date" name="tracking_start" value="${todayIso()}" required></label>
       </div>
       <label class="check"><input type="checkbox" name="is_admin"> darf Personen und Einstellungen verwalten</label>
+      ${groups.length ? `<div class="label-like">Gruppe / Team <span id="grpreq">(Pflicht, mehrere möglich)</span></div>
+        <div class="checklist">${groups.map((g) => `<label class="check"><input type="checkbox" name="grp" value="${g.id}"> ${esc(g.name)}</label>`).join("")}</div>`
+        : `<p class="muted small">Noch keine Gruppen angelegt (Urlaub › Gruppen & Regeln).</p>`}
       <h2>Sollzeit</h2>
       ${weekInputs({ mon: 480, tue: 480, wed: 480, thu: 480, fri: 480 })}
       <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="30"></label>`,
     submitLabel: "Anlegen",
     onSubmit: async (f) => {
       const week = readWeek(f);
+      const groupIds = $$("input[name=grp]:checked", f).map((x) => +x.value);
+      if (groups.length && f.role.value !== "partner" && !groupIds.length) throw new Error("Bitte mindestens eine Gruppe (Team) auswählen.");
       const body = {
+        group_ids: groupIds,
         username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value,
         is_admin: f.is_admin.checked, personnel_number: f.personnel_number.value.trim() || null,
         entry_date: f.entry_date.value || null, tracking_start: f.tracking_start.value,
@@ -1011,7 +1019,11 @@ async function viewAdmin(parts) {
       setTimeout(() => showPassword(r.user.display_name, r.initial_password), 0);
       return true;
     },
-  });
+    });
+    const f = $("form", dlg);
+    const req = $("#grpreq", dlg);
+    if (req) f.role.onchange = () => { req.textContent = f.role.value === "partner" ? "(optional, mehrere möglich)" : "(Pflicht, mehrere möglich)"; };
+  };
 }
 
 async function viewAdminPerson(id) {
@@ -1372,11 +1384,11 @@ function substituteChoiceHtml(need, chosen) {
   const val = chosen || "";
   return `<div class="card" style="margin:.6rem 0 0;padding:.7rem">
     <b>Vertretung nötig</b>
-    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss eine Vertretung aus der Gruppe bestätigen, dass sie am ${esc(need.days_text)} da ist.
+    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss am ${esc(need.days_text)} eine Vertretung bestätigen, dass sie da ist.
       Der Antrag geht erst an die Partner, wenn die Vertretung selbst bestätigt hat.</p>
     <label>Vertretung<select name="sub" required>
       <option value="" ${val === "" ? "selected" : ""} disabled>– bitte wählen –</option>
-      <option value="team" ${val === "team" ? "selected" : ""}>Offene Anfrage an alle aus der Gruppe, die da sind (${need.candidates.length})</option>
+      <option value="team" ${val === "team" ? "selected" : ""}>Offene Anfrage an alle, die da sind (${need.candidates.length})</option>
       <optgroup label="Bestimmte Person anfragen">${need.candidates.map((c) => `<option value="${c.id}" ${val === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>
     </select></label></div>`;
 }
@@ -1711,6 +1723,7 @@ async function viewVacSpecialDays() {
 }
 
 /* Partner/Verwaltung: Gruppen und Prüfregeln */
+const SUB_MODE_LABEL = { keine: "nein", knapp: "nur wenn sonst zu wenige aus der Gruppe da sind", immer: "bei jedem Antrag" };
 async function viewVacGroups() {
   const [groups, rules, types, people] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
     api("GET", "/api/check-rules/types"), api("GET", "/api/people"), refreshPendingCount()]);
@@ -1727,7 +1740,7 @@ async function viewVacGroups() {
           <td>${g.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
           <td class="small">${g.max_absent !== null ? `höchstens ${g.max_absent} gleichzeitig abwesend<br>` : ""}${g.min_present !== null ? `mindestens ${g.min_present} anwesend` : ""}
             ${g.max_absent === null && g.min_present === null ? `<span class="muted">jede Überschneidung</span>` : ""}
-            ${g.needs_substitute ? `<br><b>Vertretung aus der Gruppe muss bestätigen</b>` : ""}
+            ${g.substitute_mode !== "keine" ? `<br><b>Vertretung: ${esc(SUB_MODE_LABEL[g.substitute_mode])}</b>` : ""}
             ${g.support_groups.length ? `<br>übergreifend: ${g.support_groups.map((x) => esc(x.name)).join(", ")}` : ""}</td>
           <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
@@ -1748,10 +1761,11 @@ async function viewVacGroups() {
         <label>Name<input name="name" required value="${esc(g?.name || "")}" placeholder="z. B. Empfang oder Sekretariat RA Müller"></label>
         <label>höchstens gleichzeitig abwesend<input name="max_absent" type="number" min="0" value="${g?.max_absent ?? ""}" placeholder="leer = keine Grenze"></label>
         <label>mindestens anwesend<input name="min_present" type="number" min="0" value="${g?.min_present ?? ""}" placeholder="leer = keine Grenze"></label></div>
-      <label class="check"><input type="checkbox" name="needs_substitute" ${g?.needs_substitute ? "checked" : ""}>
-        Vertretung aus der Gruppe muss bestätigen</label>
-      <p class="muted small" style="margin-top:0">Für Gruppen wie den Empfang, in denen immer jemand da sein muss: Bei jedem Antrag wählt die Person eine Vertretung
-        aus dieser Gruppe (oder fragt alle in der Gruppe offen an). Erst wenn die Vertretung selbst bestätigt hat, geht der Antrag an die Partner.</p>
+      <label>Vertretung muss bestätigen<select name="substitute_mode">${Object.entries(SUB_MODE_LABEL).map(([k, l]) =>
+        `<option value="${k}" ${(g?.substitute_mode || "keine") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <p class="muted small" style="margin-top:0">Für Gruppen wie den Empfang: Die Person wählt beim Antrag eine Vertretung aus dieser Gruppe
+        (oder einer übergreifenden Gruppe) oder fragt alle offen an. Erst wenn die Vertretung selbst bestätigt hat, geht der Antrag an die Partner.
+        „Nur wenn sonst zu wenige da sind“: nur an Tagen, an denen ohne die Person weniger als „mindestens anwesend“ (ohne Angabe: niemand) aus der Gruppe da wären.</p>
       ${groups.filter((x) => !g || x.id !== g.id).length ? `<div class="label-like">Übergreifend einsetzbar (z. B. Auszubildende)</div>
       <p class="muted small" style="margin-top:0">Mitglieder dieser Gruppen können hier ebenfalls vertreten und zählen für „mindestens anwesend“ mit.</p>
       <div class="checklist">${groups.filter((x) => !g || x.id !== g.id).map((x) => `<label class="check"><input type="checkbox" name="sg" value="${x.id}"
@@ -1764,7 +1778,7 @@ async function viewVacGroups() {
     onSubmit: async (f) => {
       const num = (v) => (v === "" ? null : parseInt(v, 10));
       const body = { name: f.name.value.trim(), max_absent: num(f.max_absent.value),
-        min_present: num(f.min_present.value), note: f.note.value.trim() || null, needs_substitute: f.needs_substitute.checked,
+        min_present: num(f.min_present.value), note: f.note.value.trim() || null, substitute_mode: f.substitute_mode.value,
         member_ids: $$("input[name=m]:checked", f).map((x) => +x.value),
         support_group_ids: $$("input[name=sg]:checked", f).map((x) => +x.value) };
       if (g) await api("PUT", `/api/org-groups/${g.id}`, body);

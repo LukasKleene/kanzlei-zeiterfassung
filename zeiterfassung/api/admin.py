@@ -78,6 +78,8 @@ class UserCreate(BaseModel):
     entry_date: date | None = None
     tracking_start: date | None = None
     schedule: ScheduleIn | None = None
+    # Gruppen (z. B. Empfang). Pflicht für Mitarbeitende, sobald es Gruppen gibt.
+    group_ids: list[int] = []
 
     _normalize_username = field_validator("username", mode="before")(_nfc_strip)
 
@@ -183,6 +185,17 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
         if c.execute("SELECT 1 FROM users WHERE username_key(username) = username_key(?)",
                      (data.username,)).fetchone():
             raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
+        group_ids = sorted(set(data.group_ids))
+        names = [r["name"] for r in c.execute(
+            f"SELECT name FROM org_groups WHERE id IN ({','.join('?' * len(group_ids))}) ORDER BY name",
+            group_ids)] if group_ids else []
+        if len(names) != len(group_ids):
+            raise HTTPException(400, "Unbekannte Gruppe.")
+        # Annahme: Mitarbeitende müssen beim Anlegen mindestens einer Gruppe angehören
+        # (sofern schon Gruppen angelegt sind); Partner nicht.
+        if (data.role != "partner" and not group_ids
+                and c.execute("SELECT 1 FROM org_groups").fetchone()):
+            raise HTTPException(400, "Bitte mindestens eine Gruppe (Team) auswählen.")
         cur = c.execute(
             """INSERT INTO users (username, display_name, email, personnel_number, role, is_admin,
                    password_hash, must_change_password, entry_date, tracking_start, created_at)
@@ -193,8 +206,10 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
         )
         uid = cur.lastrowid
         row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        for gid in group_ids:
+            c.execute("INSERT INTO org_group_members (group_id, user_id) VALUES (?, ?)", (gid, uid))
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="benutzer", entity_id=uid,
-                  action="angelegt", new=_user_dict(row))
+                  action="angelegt", new=_user_dict(row) | ({"gruppen": ", ".join(names)} if names else {}))
         if data.schedule:
             _insert_schedule(c, uid, data.schedule, user)
     return {"user": _user_dict(row), "initial_password": pw}

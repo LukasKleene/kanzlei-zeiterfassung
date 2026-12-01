@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..checks import RULE_TYPES
+from ..checks import RULE_TYPES, SUB_MODES
 from ..db import Database
 from ..deps import CurrentUser, get_db, partner_or_admin
 
@@ -25,7 +25,8 @@ class GroupIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     max_absent: int | None = Field(None, ge=0, le=100)
     min_present: int | None = Field(None, ge=0, le=100)
-    needs_substitute: bool = False      # Vertretung aus der Gruppe muss bestätigen
+    # Vertretung: keine / nur wenn sonst zu wenige da („knapp“) / bei jedem Antrag
+    substitute_mode: str = Field("keine", pattern="^(keine|knapp|immer)$")
     support_group_ids: list[int] = []   # übergreifend einsetzbare Gruppen (z. B. Auszubildende)
     note: str | None = Field(None, max_length=500)
     member_ids: list[int] = []
@@ -52,6 +53,7 @@ def _group(c, gid: int) -> dict:
     if g is None:
         raise HTTPException(404, "Gruppe nicht gefunden.")
     d = dict(g)
+    d["substitute_mode"] = {v: k for k, v in SUB_MODES.items()}.get(g["needs_substitute"], "keine")
     d["members"] = [dict(r) for r in c.execute(
         """SELECT u.id, u.display_name, u.active FROM org_group_members m
            JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY u.display_name""", (gid,))]
@@ -93,7 +95,7 @@ def _save_members(c, gid: int, member_ids: list[int]) -> None:
 def _audit_group(g: dict) -> dict:
     return {"name": g["name"], "max_absent": g["max_absent"],
             "min_present": g["min_present"], "note": g["note"],
-            "vertretung_bestaetigen": bool(g["needs_substitute"]),
+            "vertretung": g["substitute_mode"],
             "uebergreifend": ", ".join(s["name"] for s in g["support_groups"]),
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
 
@@ -107,7 +109,7 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
         cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note, "
                         "needs_substitute) VALUES (?, 'vertretung', ?, ?, ?, ?)",
                         (data.name.strip(), data.min_present, data.max_absent, data.note,
-                         int(data.needs_substitute)))
+                         SUB_MODES[data.substitute_mode]))
         _save_members(c, cur.lastrowid, data.member_ids)
         _save_support(c, cur.lastrowid, data.support_group_ids)
         g = _group(c, cur.lastrowid)
@@ -127,7 +129,7 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
         c.execute("UPDATE org_groups SET name = ?, min_present = ?, max_absent = ?, "
                   "note = ?, needs_substitute = ? WHERE id = ?",
                   (data.name.strip(), data.min_present, data.max_absent, data.note,
-                   int(data.needs_substitute), gid))
+                   SUB_MODES[data.substitute_mode], gid))
         _save_members(c, gid, data.member_ids)
         _save_support(c, gid, data.support_group_ids)
         new = _group(c, gid)
