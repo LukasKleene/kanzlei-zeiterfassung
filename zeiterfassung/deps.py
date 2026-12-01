@@ -33,8 +33,13 @@ class CurrentUser:
     def is_partner(self) -> bool:
         return self.role == "partner"
 
+    @property
+    def sees_all(self) -> bool:
+        """Partner (und Verwaltung) sehen Zeiten, Urlaub und Anträge aller Personen."""
+        return self.is_partner or self.is_admin
+
     def can_view(self, user_id: int) -> bool:
-        return user_id == self.id or self.is_partner or self.is_admin
+        return user_id == self.id or self.sees_all
 
     def can_edit_times_of(self, user_id: int) -> bool:
         # Annahme: Jede Person korrigiert eigene Zeiten; Verwaltung (Admin) darf bei allen
