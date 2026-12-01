@@ -182,7 +182,7 @@ dialog .dlg-foot { padding: .8rem 1.2rem 1.1rem; display: flex; gap: .6rem; just
   .hide-sm { display: none; }
 }
 @media print {
-  .topbar, button, #toast { display: none !important; }
+  .topbar, button, #toast, a.btn[download] { display: none !important; }
   body { background: #fff; }
   .card { box-shadow: none; border: none; }
 }
