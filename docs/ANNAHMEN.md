@@ -26,7 +26,11 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 
 ## Arbeitszeit
 10. **Pausen** sind die Lücken zwischen „Pause“ und „Weiterarbeiten“. Nach § 4 ArbZG zählen nur
-    Unterbrechungen ab 15 Minuten als Pause.
+    Unterbrechungen ab 15 Minuten als Pause. Zusätzlich kann je Tag eine **Pause ohne Uhrzeit**
+    (reine Dauer) eingetragen werden – direkt, beim Korrigieren oder beim Nachtragen (dort wird sie
+    zur Dauer des Tages addiert). Sie wird von der Arbeitszeit abgezogen und zählt für § 4 ArbZG
+    voll mit (Annahme: in Abschnitten ab 15 Minuten genommen). Weil unbekannt ist, wann sie lag,
+    entfällt an solchen Tagen der Hinweis „mehr als 6 Stunden am Stück“.
 11. **Fehlende gesetzliche Pause wird nur angezeigt**, nicht abgezogen (umschaltbar in den
     Einstellungen; dann Abzug höchstens bis zur 6- bzw. 9-Stunden-Schwelle).
 12. **Korrekturen sind unbegrenzt rückwirkend** möglich, solange der Monat nicht abgeschlossen
@@ -160,3 +164,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     und Urlaub nur an diesen Tagen das Wochensoll, und Urlaub zählt nur an diesen Tagen als
     Urlaubstag. Die Tage müssen zusammen die Wochenarbeitszeit ergeben. Abgerechnet wird weiterhin je
     Woche.
+49. **Sondertage pflegen nur Partner** (Menü „Urlaub“ › „Sondertage“). Die Verwaltung ohne
+    Partnerrolle kann sie nicht mehr sehen oder ändern. Eingetragene Sondertage erscheinen für alle
+    im Urlaubskalender (★, halber Tag ★½) – bei Teilzeit nur an den eigenen Arbeitstagen – und
+    können dort nicht bearbeitet werden.

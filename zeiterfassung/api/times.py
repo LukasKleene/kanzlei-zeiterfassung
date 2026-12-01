@@ -49,7 +49,14 @@ class EntryIn(BaseModel):
     note: str | None = None
     reason: str | None = Field(None, max_length=500)   # Begründung freiwillig
     user_id: int | None = None      # nur Verwaltung: für andere Person anlegen
-    break_minutes: int = Field(0, ge=0, le=600)   # nur beim Nachtragen: Pause dazwischen
+    # nur beim Nachtragen: Pause ohne Uhrzeit, wird zur Pausendauer des Tages addiert
+    break_minutes: int = Field(0, ge=0, le=600)
+
+
+class DayBreakIn(BaseModel):
+    minutes: int = Field(..., ge=0, le=600)            # 0 = Pausendauer entfernen
+    reason: str | None = Field(None, max_length=500)
+    user_id: int | None = None                         # nur Verwaltung: andere Person
 
 
 class ReasonIn(BaseModel):
@@ -278,36 +285,77 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
                 raise HTTPException(400, "Für zurückliegende Tage bitte auch das Ende angeben.")
         _check_locked(c, start, end)
         _validate(c, uid, start, end, None)
-        # Pause: Annahme – sie wird in die Mitte des Zeitraums gelegt, damit sie wie eine
-        # gestempelte Pause zählt (auch für § 4 ArbZG). Es entstehen zwei Abschnitte.
-        parts = [(start, end)]
-        if data.break_minutes:
-            if end is None:
-                raise HTTPException(400, "Eine Pause kann nur zusammen mit dem Ende eingetragen "
-                                         "werden.")
-            total = int((end - start).total_seconds() // 60)
-            if data.break_minutes >= total:
+        # Pause: wird ohne Uhrzeit als Pausendauer des Tages gespeichert (zur schon
+        # eingetragenen Dauer addiert) und von der Arbeitszeit abgezogen.
+        if data.break_minutes and end is not None:
+            if data.break_minutes >= int((end - start).total_seconds() // 60):
                 raise HTTPException(400, "Die Pause ist länger als der ganze Zeitraum.")
-            first_end = start + timedelta(minutes=(total - data.break_minutes) // 2)
-            parts = [(start, first_end),
-                     (first_end + timedelta(minutes=data.break_minutes), end)]
-        rows = []
-        for s_, e_ in parts:
-            cur = c.execute(
-                """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
-                                             updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
-                (uid, to_db(s_), to_db(e_) if e_ else None, data.note, to_db(now), to_db(now)),
-            )
-            rows.append(c.execute("SELECT * FROM time_entries WHERE id = ?",
-                                  (cur.lastrowid,)).fetchone())
-        new = _audit_view(rows[0])
-        if len(rows) > 1:
-            new["ende"] = to_local_str(end)
-            new["pause_min"] = data.break_minutes
+        cur = c.execute(
+            """INSERT INTO time_entries (user_id, start_utc, end_utc, source, note, created_at,
+                                         updated_at) VALUES (?, ?, ?, 'manuell', ?, ?, ?)""",
+            (uid, to_db(start), to_db(end) if end else None, data.note, to_db(now), to_db(now)),
+        )
+        row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="zeiteintrag",
-                  entity_id=rows[0]["id"], action="nachgetragen", new=new,
+                  entity_id=row["id"], action="nachgetragen", new=_audit_view(row),
                   reason=_reason(data.reason))
-    return entry_public(rows[0])
+        if data.break_minutes:
+            day = start.astimezone(TZ).date()
+            old_min = _get_day_break(c, uid, day)
+            _set_day_break(c, actor=user.id, uid=uid, day=day,
+                           minutes=old_min + data.break_minutes, old_min=old_min,
+                           reason=_reason(data.reason))
+    return entry_public(row)
+
+
+def _get_day_break(c: sqlite3.Connection, uid: int, day: date) -> int:
+    r = c.execute("SELECT minutes FROM day_breaks WHERE user_id = ? AND date = ?",
+                  (uid, day.isoformat())).fetchone()
+    return r["minutes"] if r else 0
+
+
+def _set_day_break(c: sqlite3.Connection, *, actor: int, uid: int, day: date, minutes: int,
+                   old_min: int, reason: str | None) -> None:
+    if minutes > 600:
+        raise HTTPException(400, "Die Pause eines Tages darf höchstens 10 Stunden betragen.")
+    if minutes == old_min:
+        return
+    now = to_db(now_utc())
+    if minutes:
+        c.execute("""INSERT INTO day_breaks (user_id, date, minutes, updated_at, updated_by)
+                     VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT (user_id, date) DO UPDATE SET minutes = excluded.minutes,
+                         updated_at = excluded.updated_at, updated_by = excluded.updated_by""",
+                  (uid, day.isoformat(), minutes, now, actor))
+    else:
+        c.execute("DELETE FROM day_breaks WHERE user_id = ? AND date = ?", (uid, day.isoformat()))
+    action = "nachgetragen" if not old_min else "geloescht" if not minutes else "geaendert"
+    audit.log(c, actor_id=actor, target_user_id=uid, entity="pause", entity_id=None,
+              action=action,
+              old={"datum": day.isoformat(), "pause_min": old_min} if old_min else None,
+              new={"datum": day.isoformat(), "pause_min": minutes} if minutes else None,
+              reason=reason)
+
+
+@router.put("/days/{datum}/pause")
+def set_day_break(datum: date, data: DayBreakIn, user: CurrentUser = Depends(current_user),
+                  db: Database = Depends(get_db)):
+    """Pausendauer eines Tages ohne Uhrzeit setzen (0 = entfernen)."""
+    uid = data.user_id or user.id
+    if not user.can_edit_times_of(uid):
+        raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
+    if datum > local_today():
+        raise HTTPException(400, "Für künftige Tage kann keine Pause eingetragen werden.")
+    with db.tx() as c:
+        if not c.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+            raise HTTPException(404, "Unbekannte Person.")
+        if c.execute("SELECT 1 FROM period_locks WHERE month = ?",
+                     (datum.strftime("%Y-%m"),)).fetchone():
+            raise HTTPException(409, f"Der Monat {datum.strftime('%Y-%m')} ist abgeschlossen und "
+                                     "kann nicht mehr geändert werden.")
+        _set_day_break(c, actor=user.id, uid=uid, day=datum, minutes=data.minutes,
+                       old_min=_get_day_break(c, uid, datum), reason=_reason(data.reason))
+    return {"date": datum.isoformat(), "minutes": data.minutes}
 
 
 @router.put("/entries/{entry_id}")

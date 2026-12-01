@@ -306,7 +306,7 @@ def test_weekly_accounting_ignores_distribution(app, make_user):
     assert wk["target"] == 4 * 480
 
 
-def test_backfill_with_break_creates_gap(make_user):
+def test_backfill_with_break_stores_duration(make_user):
     mia, mia_id = make_user()
     day = (local_today() - timedelta(days=1)).isoformat()
     v = mia.get(f"/api/entries/vorschlag?datum={day}").json()
@@ -314,18 +314,83 @@ def test_backfill_with_break_creates_gap(make_user):
     r = mia.post("/api/entries", {"start": f"{day}T08:00", "end": f"{day}T17:00",
                                   "break_minutes": 60})
     assert r.status_code == 200, r.text
+    # Ein Abschnitt, die Pause liegt ohne Uhrzeit als Dauer am Tag
     entries = mia.get(f"/api/entries?von={day}&bis={day}").json()
-    assert [(e["start"][11:], e["end"][11:]) for e in entries] == [("08:00", "12:00"),
-                                                                   ("13:00", "17:00")]
+    assert [(e["start"][11:], e["end"][11:]) for e in entries] == [("08:00", "17:00")]
     month = day[:7]
     d = next(x for x in mia.get(f"/api/report/month?monat={month}").json()["days"]
              if x["date"] == day)
-    assert d["worked"] == 480 and d["breaks"] == 60 and d["missing_break"] == 0
+    assert d["worked"] == 480 and d["net"] == 480 and d["breaks"] == 60
+    assert d["break_duration"] == 60 and d["missing_break"] == 0 and not d["hints"]
     paula, _ = make_user("paula", role="partner")
-    log = paula.get(f"/api/audit?user_id={mia_id}").json()[0]
-    assert log["new"]["pause_min"] == 60 and log["new"]["ende"] == f"{day}T17:00"
+    log = paula.get(f"/api/audit?user_id={mia_id}").json()
+    assert log[0]["entity"] == "pause" and log[0]["new"] == {"datum": day, "pause_min": 60}
+    assert log[1]["entity"] == "zeiteintrag" and log[1]["new"]["ende"] == f"{day}T17:00"
     assert mia.post("/api/entries", {"start": f"{day}T18:00", "end": f"{day}T18:30",
                                      "break_minutes": 30}).status_code == 400
+    # weiteres Nachtragen mit Pause addiert zur Dauer des Tages
+    assert mia.post("/api/entries", {"start": f"{day}T18:00", "end": f"{day}T19:00",
+                                     "break_minutes": 15}).status_code == 200
+    d = next(x for x in mia.get(f"/api/report/month?monat={month}").json()["days"]
+             if x["date"] == day)
+    assert d["break_duration"] == 75 and d["breaks"] == 75 + 60
+
+
+def test_day_break_duration_correction(app, make_user, admin_api):
+    from tests.test_calc import add
+    mia, mia_id = make_user()
+    day = (local_today() - timedelta(days=1)).isoformat()
+    add(app.state.db, mia_id, f"{day}T08:00", f"{day}T12:00")
+    add(app.state.db, mia_id, f"{day}T12:10", f"{day}T17:00")   # Lücke 10 Min. zählt nicht
+
+    def today_row():
+        return next(x for x in mia.get(f"/api/report/month?monat={day[:7]}").json()["days"]
+                    if x["date"] == day)
+
+    d = today_row()
+    assert d["worked"] == 530 and d["missing_break"] == 30
+    assert any("6 Stunden am Stück" in h for h in d["hints"])
+
+    r = mia.put(f"/api/days/{day}/pause", {"minutes": 20, "reason": "Mittag"})
+    assert r.status_code == 200, r.text
+    d = today_row()
+    # 530 − 20 = 510 Arbeit; Pause 20 (Dauer) + 10 (Lücke) angezeigt; § 4: 20 < 30
+    assert d["worked"] == 510 and d["net"] == 510 and d["breaks"] == 30
+    assert d["missing_break"] == 10
+    assert not any("6 Stunden am Stück" in h for h in d["hints"])
+
+    # Lücke ab 15 Min. + Dauer zählen zusammen
+    add(app.state.db, mia_id, f"{day}T17:30", f"{day}T18:00")
+    d = today_row()
+    assert d["missing_break"] == 0 and d["breaks"] == 20 + 10 + 30
+
+    assert mia.put(f"/api/days/{day}/pause", {"minutes": 45}).status_code == 200
+    assert mia.put(f"/api/days/{day}/pause", {"minutes": 0}).status_code == 200
+    d = today_row()
+    assert d["break_duration"] == 0
+    paula, _ = make_user("paula", role="partner")
+    log = [x for x in paula.get(f"/api/audit?user_id={mia_id}").json() if x["entity"] == "pause"]
+    assert [x["action"] for x in log] == ["geloescht", "geaendert", "nachgetragen"]
+    assert log[1]["old"]["pause_min"] == 20 and log[1]["new"]["pause_min"] == 45
+    assert log[2]["reason"] == "Mittag"
+
+    # Wochensumme berücksichtigt die Pause
+    mia.put(f"/api/days/{day}/pause", {"minutes": 60})
+    rep = mia.get(f"/api/report/month?monat={day[:7]}").json()
+    wk = next(w for w in rep["weeks"] if w["start"] <= day <= w["end"])
+    d = today_row()
+    assert d["net"] == 560 - 60
+    assert wk["worked"] >= d["net"]
+    pdf = mia.get(f"/api/report/month.pdf?monat={day[:7]}")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+    # Zukunft, fremde Person und abgeschlossener Monat
+    future = (local_today() + timedelta(days=1)).isoformat()
+    assert mia.put(f"/api/days/{future}/pause", {"minutes": 30}).status_code == 400
+    assert mia.put(f"/api/days/{day}/pause", {"minutes": 30, "user_id": 1}).status_code == 403
+    assert admin_api.put(f"/api/days/{day}/pause",
+                         {"minutes": 30, "user_id": mia_id}).status_code == 200
+    assert mia.put(f"/api/days/{day}/pause", {"minutes": 601}).status_code == 422
 
 
 def test_pc_minutes_added_on_first_clock_in_and_feierabend(app, make_user, admin_api):

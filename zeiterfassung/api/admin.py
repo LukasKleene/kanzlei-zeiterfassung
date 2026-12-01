@@ -1,4 +1,6 @@
-"""Verwaltung: Personen, Sollzeiten, Überstunden-Buchungen, Sondertage, Einstellungen."""
+"""Verwaltung: Personen, Sollzeiten, Überstunden-Buchungen, Einstellungen.
+
+Sondertage werden von den Partnern unter „Urlaub“ gepflegt (api/special_days.py)."""
 
 from __future__ import annotations
 
@@ -101,12 +103,6 @@ class BookingIn(BaseModel):
     minutes: int = Field(..., ge=-100000, le=100000)
     kind: str = Field(..., pattern="^(startsaldo|auszahlung|verfall|korrektur)$")
     reason: str = Field(..., min_length=3, max_length=500)
-
-
-class SpecialDayIn(BaseModel):
-    date: date
-    name: str = Field(..., min_length=2, max_length=100)
-    target_factor: float = Field(..., ge=0, le=1)
 
 
 class SettingsIn(BaseModel):
@@ -310,40 +306,6 @@ def add_booking(user_id: int, data: BookingIn, user: CurrentUser = Depends(admin
                   entity_id=cur.lastrowid, action="angelegt", new=data.model_dump(mode="json"),
                   reason=data.reason)
     return {"id": cur.lastrowid}
-
-
-# ----------------------------------------------------------------- Sondertage
-@router.get("/special-days")
-def list_special_days(user: CurrentUser = Depends(admin), db: Database = Depends(get_db)):
-    with db.conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM special_days ORDER BY date DESC")]
-
-
-@router.post("/special-days")
-def add_special_day(data: SpecialDayIn, user: CurrentUser = Depends(admin),
-                    db: Database = Depends(get_db)):
-    with db.tx() as c:
-        old = c.execute("SELECT * FROM special_days WHERE date = ?",
-                        (data.date.isoformat(),)).fetchone()
-        c.execute("INSERT OR REPLACE INTO special_days (date, name, target_factor) VALUES (?, ?, ?)",
-                  (data.date.isoformat(), data.name, data.target_factor))
-        audit.log(c, actor_id=user.id, target_user_id=None, entity="sondertag", entity_id=None,
-                  action="gespeichert", old=dict(old) if old else None,
-                  new=data.model_dump(mode="json"))
-    return {"ok": True}
-
-
-@router.delete("/special-days/{day}")
-def delete_special_day(day: date, user: CurrentUser = Depends(admin),
-                       db: Database = Depends(get_db)):
-    with db.tx() as c:
-        old = c.execute("SELECT * FROM special_days WHERE date = ?", (day.isoformat(),)).fetchone()
-        if old is None:
-            raise HTTPException(404, "Nicht gefunden.")
-        c.execute("DELETE FROM special_days WHERE date = ?", (day.isoformat(),))
-        audit.log(c, actor_id=user.id, target_user_id=None, entity="sondertag", entity_id=None,
-                  action="geloescht", old=dict(old))
-    return {"ok": True}
 
 
 # ---------------------------------------------------------------- Einstellungen
