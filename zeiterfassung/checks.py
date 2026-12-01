@@ -349,20 +349,56 @@ def available_on(conn: sqlite3.Connection, uid: int, days: list[date],
             or uid in _absent_ids(conn, [uid], d, exclude_id)]
 
 
-def substitution_need(ctx: Context) -> dict | None:
-    """Muss für diesen Antrag eine Vertretung aus der Gruppe bestätigen?
+# Einstellung je Gruppe (Spalte org_groups.needs_substitute)
+SUB_NONE, SUB_ALWAYS, SUB_SHORT = 0, 1, 2
+SUB_MODES = {"keine": SUB_NONE, "immer": SUB_ALWAYS, "knapp": SUB_SHORT}
 
-    Ja, wenn die antragstellende Person einer Gruppe mit „Vertretung muss bestätigen“ angehört
-    (z. B. Empfang). Vertreten können nur andere Mitglieder dieser Gruppe – und Mitglieder
-    der dort als übergreifend eingetragenen Gruppen (z. B. Auszubildende) –, die an allen
-    Arbeitstagen des Antrags selbst arbeiten und nicht abwesend sind (auch kein offener Antrag,
-    kein halber Tag). Ergebnis: Gruppe, Tage und die infrage kommenden Personen.
+
+def _short_days(ctx: Context, g: sqlite3.Row) -> list[date]:
+    """Tage, an denen ohne die antragstellende Person zu wenige aus der Gruppe da wären:
+    weniger als „mindestens anwesend“ bzw. – ohne diese Grenze – niemand. Gezählt werden nur
+    Gruppenmitglieder – übergreifende Gruppen (z. B. Auszubildende) arbeiten auch anderswo und
+    müssen deshalb als Vertretung erst zusagen. „Da“ heißt: arbeitet laut Sollzeit und ist nicht
+    abwesend (auch kein offener Antrag, kein halber Tag)."""
+    conn, req = ctx.conn, ctx.req
+    others = [r["user_id"] for r in conn.execute(
+        """SELECT m.user_id FROM org_group_members m JOIN users u ON u.id = m.user_id
+           WHERE m.group_id = ? AND u.active = 1 AND u.id != ?""", (g["id"], req.user_id))]
+    need = max(g["min_present"] or 0, 1)
+    people = {u: Person(conn, u) for u in others}
+    out = []
+    for d in sorted(ctx.days):
+        absent = _absent_ids(conn, others, d, req.exclude_id)
+        present = sum(1 for u, p in people.items() if u not in absent and p.workday_fraction(d))
+        if present < need:
+            out.append(d)
+    return out
+
+
+def substitution_need(ctx: Context) -> dict | None:
+    """Muss für diesen Antrag eine Vertretung bestätigen?
+
+    Je Gruppe einstellbar: „keine“, „immer“ (jeder genehmigungspflichtige Antrag) oder
+    „knapp“ (nur an Tagen, an denen sonst zu wenige aus der Gruppe da wären, siehe
+    _short_days). Vertreten können nur andere Mitglieder dieser Gruppe und Mitglieder der dort
+    als übergreifend eingetragenen Gruppen (z. B. Auszubildende), die an allen betroffenen
+    Tagen selbst arbeiten und nicht abwesend sind. Ergebnis: Gruppe, Tage, infrage kommende
+    Personen.
     """
     conn, req = ctx.conn, ctx.req
-    groups = [g for g in user_groups(conn, req.user_id) if g["needs_substitute"]]
-    if not groups or not ctx.days:
+    if not ctx.days:
         return None
-    days = sorted(ctx.days)
+    need_days: set[date] = set()
+    groups = []
+    for g in user_groups(conn, req.user_id):
+        mode = g["needs_substitute"]
+        hit = sorted(ctx.days) if mode == SUB_ALWAYS else _short_days(ctx, g) if mode == SUB_SHORT else []
+        if hit:
+            groups.append(g)
+            need_days.update(hit)
+    if not groups:
+        return None
+    days = sorted(need_days)
     gids = [g["id"] for g in groups]
     gids += [r[0] for r in conn.execute(
         f"""SELECT support_group_id FROM org_group_support
