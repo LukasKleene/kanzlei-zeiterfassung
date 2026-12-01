@@ -1327,7 +1327,8 @@ async function viewVacOverview() {
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("uebersicht")}
     <div class="row" style="margin-bottom:.8rem">
       <a class="btn" href="#/urlaub/uebersicht?jahr=${year - 1}">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
-      <a class="btn" href="#/urlaub/uebersicht?jahr=${year + 1}">›</a><span class="spacer"></span><button id="print">Drucken</button></div>
+      <a class="btn" href="#/urlaub/uebersicht?jahr=${year + 1}">›</a><span class="spacer"></span><button id="print">Drucken</button>
+      <a class="btn" href="/api/vacation/overview.pdf?jahr=${year}" download>PDF herunterladen</a></div>
     <div class="card table-wrap"><table>
       <thead><tr><th>Name</th><th class="num">Anspruch</th><th class="num">Übertrag</th><th class="num">genommen</th>
         <th class="num">geplant</th><th class="num">beantragt</th><th class="num">Rest</th><th class="num hide-sm">Rest nach Anträgen</th>
@@ -1376,7 +1377,8 @@ async function viewVacCalendar() {
     <div class="row" style="margin-bottom:.8rem">
       <a class="btn" href="${link(shiftMonth(month, -1))}">‹</a><b style="min-width:9rem;text-align:center">${monthLabel(month)}</b>
       <a class="btn" href="${link(shiftMonth(month, 1))}">›</a><a class="btn" href="${link(today.slice(0, 7))}">Heute</a>
-      <span class="spacer"></span><button id="print">Drucken</button></div>
+      <span class="spacer"></span><button id="print">Drucken</button>
+      <a class="btn" href="/api/vacation/calendar.pdf?monat=${month}" download>PDF herunterladen</a></div>
     <div class="card table-wrap"><table class="cal">
       <thead><tr><th>Name</th>${cal.days.map((d) => `<th class="${d.weekday >= 5 || d.holiday ? "we" : ""} ${d.date === today ? "today" : ""}"
         title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}${d.special && !d.holiday ? `<br><span class="cal-cell c-kanzlei" style="min-width:0">★</span>` : ""}</th>`).join("")}</tr></thead>

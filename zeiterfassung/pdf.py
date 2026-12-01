@@ -66,8 +66,18 @@ def _esc(s: str) -> bytes:
 
 
 class OnePagePdf:
-    def __init__(self) -> None:
-        self.ops: list[bytes] = []
+    """Einfaches PDF mit Standardschriften; trotz des Namens auch mehrseitig/quer möglich."""
+
+    def __init__(self, landscape: bool = False) -> None:
+        self.w, self.h = (H, W) if landscape else (W, H)
+        self.pages: list[list[bytes]] = [[]]
+
+    @property
+    def ops(self) -> list[bytes]:
+        return self.pages[-1]
+
+    def new_page(self) -> None:
+        self.pages.append([])
 
     def text(self, x: float, y: float, s: str, size: float = 9, bold: bool = False,
              align: str = "left", gray: float = 0.0) -> None:
@@ -89,24 +99,39 @@ class OnePagePdf:
         fill = (b"%.3f %.3f %.3f rg" % tuple(c / 255 for c in rgb)) if rgb else b"%.3f g" % gray
         self.ops.append(fill + b" %.2f %.2f %.2f %.2f re f 0 g" % (x, y, w, h))
 
+    def rect_stroke(self, x: float, y: float, w: float, h: float, rgb: tuple[int, int, int],
+                    width: float = 0.8, dash: float = 0) -> None:
+        d = b"[%.1f %.1f] 0 d " % (dash, dash) if dash else b""
+        self.ops.append(b"%.3f %.3f %.3f RG " % tuple(c / 255 for c in rgb) + d
+                        + b"%.2f w %.2f %.2f %.2f %.2f re S [] 0 d 0 G" % (width, x, y, w, h))
+
     def text_rgb(self, x: float, y: float, s: str, size: float, rgb: tuple[int, int, int],
-                 bold: bool = False) -> None:
+                 bold: bool = False, align: str = "left") -> None:
+        if align == "right":
+            x -= text_width(s, size, bold)
+        elif align == "center":
+            x -= text_width(s, size, bold) / 2
         font = b"/F2" if bold else b"/F1"
         self.ops.append(b"%.3f %.3f %.3f rg BT " % tuple(c / 255 for c in rgb) + font
                         + b" %.1f Tf %.2f %.2f Td (" % (size, x, y) + _esc(s) + b") Tj ET 0 g")
 
     def render(self, title: str = "") -> bytes:
-        content = b"\n".join(self.ops)
+        n = len(self.pages)
+        # 1 Katalog, 2 Seitenbaum, 3/4 Schriften, 5 Info, danach je Seite: Seite + Inhalt
+        kids = b" ".join(b"%d 0 R" % (6 + 2 * i) for i in range(n))
         objs = [
             b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] " % (W, H)
-            + b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+            b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % n,
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-            b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
             b"<< /Title (" + _esc(title) + b") /Producer (Kanzlei-Zeiterfassung) >>",
         ]
+        for i, ops in enumerate(self.pages):
+            content = b"\n".join(ops)
+            objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] " % (self.w, self.h)
+                        + b"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>"
+                        % (7 + 2 * i))
+            objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
         out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
         offsets = []
         for i, o in enumerate(objs, start=1):
@@ -116,8 +141,8 @@ class OnePagePdf:
         out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
         for off in offsets:
             out += b"%010d 00000 n \n" % off
-        out += (b"trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n"
-                % (len(objs) + 1, len(objs), xref))
+        out += (b"trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+                % (len(objs) + 1, xref))
         return bytes(out)
 
 

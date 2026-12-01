@@ -6,16 +6,17 @@ import json
 import sqlite3
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .. import audit
 from ..calc import WEEKDAY_COLS, month_range
 from ..checks import problems_for, public_label, run_checks
-from ..db import Database
+from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
 from ..holidays import holiday_name
 from ..notify import notify, partner_ids
+from ..pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, absence_fraction, fmt_d, fmt_days, \
     iter_dates, user_groups
@@ -540,3 +541,34 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
              "special_factor": (specials.get(d.isoformat()) or {}).get("target_factor")}
             for d in iter_dates(first, last)]
     return {"month": monat, "days": days, "users": out_users, "full": boss}
+
+
+# ------------------------------------------------------------- PDF-Fassungen
+def _pdf_context(db: Database) -> tuple[str, dict[str, str]]:
+    with db.conn() as c:
+        kanzlei = get_setting(c, "kanzlei_name") or "Kanzlei"
+        labels = {r["code"]: r["label"] for r in c.execute("SELECT code, label FROM absence_types")}
+    return kanzlei, labels
+
+
+def _pdf(data: bytes, filename: str) -> Response:
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/vacation/overview.pdf")
+def overview_pdf(jahr: int = Query(..., ge=2000, le=2100),
+                 user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    """Jahresübersicht als PDF (gleiche Rechte und Inhalte wie /vacation/overview)."""
+    rows = overview(jahr=jahr, user=user, db=db)
+    kanzlei, labels = _pdf_context(db)
+    return _pdf(vacation_overview_pdf(rows, jahr, kanzlei, labels), f"Urlaubsuebersicht_{jahr}.pdf")
+
+
+@router.get("/vacation/calendar.pdf")
+def calendar_pdf(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
+                 user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Abwesenheitskalender als PDF – zeigt genau das, was die Person auch am Bildschirm sieht."""
+    cal = calendar(monat=monat, user=user, db=db)
+    kanzlei, labels = _pdf_context(db)
+    return _pdf(vacation_calendar_pdf(cal, kanzlei, labels), f"Abwesenheitskalender_{monat}.pdf")

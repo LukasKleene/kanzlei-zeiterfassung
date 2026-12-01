@@ -295,3 +295,42 @@ def test_overview_shows_pending(make_user):
     row = next(x for x in paula.get("/api/vacation/overview?jahr=2027").json() if x["id"] == mia_id)
     assert row["pending"] == 3 and row["open_requests"] == 1
     assert row["available_after_pending"] == row["available"] - 3
+
+
+def test_vacation_pdfs_follow_screen_permissions(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    otto, _ = make_user("otto")
+    paula, _ = make_user("paula", role="partner")
+    paula.post("/api/org-groups", {"name": "Team A", "member_ids": [anna_id, bert_id]})
+    req(anna, "2027-03-01", "2027-03-02", type_code="krank")
+    req(anna, "2027-03-08", "2027-03-09")                              # beantragt
+
+    # Kalender: Partner sieht Art und Anträge, Kollege nur „abwesend“, Fremde gar nichts
+    full = paula.get("/api/vacation/calendar.pdf?monat=2027-03")
+    assert full.status_code == 200 and full.content.startswith(b"%PDF-1.4")
+    assert full.headers["content-disposition"].endswith('filename="Abwesenheitskalender_2027-03.pdf"')
+    assert b"(K) Tj" in full.content and b"(Anna) Tj" in full.content
+    assert b"(U) Tj" in full.content and b"(Krankheit) Tj" in full.content
+    col = bert.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(A) Tj" in col and b"(K) Tj" not in col and b"(Krankheit) Tj" not in col
+    assert b"(Bert) Tj" in col and b"(Paula) Tj" not in col
+    own = otto.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(Anna) Tj" not in own and b"(Otto) Tj" in own
+
+    # Jahresübersicht: nur Partner/Verwaltung
+    r = paula.get("/api/vacation/overview.pdf?jahr=2027")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF-1.4")
+    assert b"(Urlaubs\xfcbersicht 2027) Tj" in r.content and b"(Anna) Tj" in r.content
+    assert anna.get("/api/vacation/overview.pdf?jahr=2027").status_code == 403
+
+
+def test_vacation_pdfs_break_onto_more_pages(app, make_user):
+    from zeiterfassung.pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
+    paula, _ = make_user("paula", role="partner")
+    cal = paula.get("/api/vacation/calendar?monat=2027-01").json()
+    rows = paula.get("/api/vacation/overview?jahr=2027").json()
+    cal["users"] = cal["users"] * 40
+    rows = rows * 60
+    assert vacation_calendar_pdf(cal, "K", {}).count(b"/Type /Page ") >= 2
+    assert vacation_overview_pdf(rows, 2027, "K", {}).count(b"/Type /Page ") >= 2
