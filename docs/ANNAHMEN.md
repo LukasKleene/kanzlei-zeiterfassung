@@ -114,9 +114,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 39. **Gruppen und Regeln pflegen Partner und Verwaltung.** Eine Person kann mehreren Gruppen angehören.
 
 ### Datenschutz
-40. **Mitarbeitende sehen im Kalender** sich selbst und die Personen ihrer Gruppen – bei anderen nur
-    „Urlaub“ oder „abwesend“ (ohne Grund) und nur Genehmigtes. Auch in den Problempunkten wird
-    bei anderen Personen Krankheit nur als „abwesend“ bezeichnet. Partner und Verwaltung sehen alles.
+40. **Wer was sieht** (wird auf dem Server geprüft, nicht nur in der Oberfläche ausgeblendet):
+    Partner und Verwaltung sehen alles. Mitarbeitende sehen nur ihre eigenen Zeiten, ihren eigenen
+    Urlaub und ihre eigenen Anträge. Gehören sie einer Stelle/Vertretungsgruppe an (dort gilt eine
+    Urlaubsbeschränkung, z. B. „einer muss immer da sein“), sehen sie im Kalender zusätzlich die
+    **genehmigten** Abwesenheiten der anderen Gruppenmitglieder – als „Urlaub“ oder „abwesend“
+    (Krankheit und andere Gründe ohne Art). Offene oder abgelehnte Anträge anderer, Kommentare und
+    Begründungen sehen sie nie. Auch die automatische Prüfung des eigenen Antrags nennt ihnen nur
+    genehmigte Abwesenheiten von Gruppenkollegen, ohne Status; die vollständige Prüfung (auch mit
+    offenen Anträgen anderer, siehe 38) sehen nur Partner und Verwaltung.
 41. **Partner sehen die Zahl der Krankheitstage** je Person in der Jahresübersicht.
 
 ### Benachrichtigungen

@@ -56,6 +56,28 @@ def _problem(code: str, text: str, level: str = "problem") -> dict:
     return {"code": code, "level": level, "text": text}
 
 
+FOR_PARTNERS = "partner"   # nur für Partner/Verwaltung sichtbar
+FOR_SELF = "selbst"        # nur für die antragstellende Person (ohne Partnerrechte)
+
+
+def problems_for(problems: list[dict], *, full: bool) -> list[dict]:
+    """Problempunkte, die eine Person sehen darf.
+
+    full=True: Partner/Verwaltung. full=False: die antragstellende Person selbst. Ältere
+    gespeicherte Prüfungen ohne Kennzeichnung enthalten fremde Details; deren
+    Vertretungs-Punkte werden Mitarbeitenden daher nicht gezeigt.
+    """
+    out = []
+    for p in problems:
+        aud = p.get("audience")
+        if full:
+            if aud != FOR_SELF:
+                out.append(p)
+        elif aud == FOR_SELF or (aud is None and p.get("code") != "vertretung"):
+            out.append(p)
+    return out
+
+
 def public_label(type_code: str, label: str) -> str:
     """Bezeichnung einer fremden Abwesenheit: Gründe außer Urlaub bleiben vertraulich."""
     return label if type_code == "urlaub" else "abwesend"
@@ -101,7 +123,11 @@ def run_checks(conn: sqlite3.Connection, req: Request) -> dict:
         if ctx.type["counts_vacation"]:
             problems += check_entitlement(ctx)
         if ctx.type["needs_approval"]:
-            problems += check_groups(ctx)
+            # Zwei Fassungen: Partner sehen alle Überschneidungen (auch offene Anträge der
+            # Kollegen), die antragstellende Person nur genehmigte Abwesenheiten ihrer
+            # Gruppenkollegen – ohne Status und ohne Art (außer „Urlaub“).
+            problems += check_groups(ctx, ACTIVE_STATUS, audience=FOR_PARTNERS)
+            problems += check_groups(ctx, ("genehmigt",), audience=FOR_SELF)
         problems += check_configured_rules(ctx)
         if req.start_date < local_today() and ctx.type["needs_approval"]:
             problems.append(_problem("vergangenheit", "Der Antrag betrifft Tage in der "
@@ -152,8 +178,10 @@ def check_entitlement(ctx: Context) -> list[dict]:
 
 
 # ------------------------------------------------- Stellen / Vertretungsgruppen
-def check_groups(ctx: Context) -> list[dict]:
+def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
+                 audience: str = FOR_PARTNERS) -> list[dict]:
     conn, req = ctx.conn, ctx.req
+    show_status = audience != FOR_SELF
     out = []
     for g in user_groups(conn, req.user_id):
         members = conn.execute(
@@ -165,9 +193,9 @@ def check_groups(ctx: Context) -> list[dict]:
         absences = conn.execute(
             f"""SELECT a.*, t.label FROM absences a JOIN absence_types t ON t.code = a.type_code
                 WHERE a.user_id IN ({",".join("?" * len(others))})
-                  AND a.status IN ({",".join("?" * len(ACTIVE_STATUS))})
+                  AND a.status IN ({",".join("?" * len(statuses))})
                   AND a.start_date <= ? AND a.end_date >= ?""",
-            (*others, *ACTIVE_STATUS, req.end_date.isoformat(),
+            (*others, *statuses, req.end_date.isoformat(),
              req.start_date.isoformat())).fetchall()
         if not absences:
             continue
@@ -193,8 +221,9 @@ def check_groups(ctx: Context) -> list[dict]:
         if not overlap_days:
             continue
         who = "; ".join(
-            f"{others[a['user_id']]} ({public_label(a['type_code'], a['label'])}, {a['status']}, "
-            f"{fmt_d(a['start_date'])}–{fmt_d(a['end_date'])})"
+            f"{others[a['user_id']]} ({public_label(a['type_code'], a['label'])}, "
+            + (f"{a['status']}, " if show_status else "")
+            + f"{fmt_d(a['start_date'])}–{fmt_d(a['end_date'])})"
             for a in sorted(involved.values(), key=lambda r: r["start_date"]))
         rahmen = []
         if limit is not None:
@@ -203,15 +232,17 @@ def check_groups(ctx: Context) -> list[dict]:
             rahmen.append(f"mindestens {min_present} anwesend")
         rahmen_txt = f" ({', '.join(rahmen)})" if rahmen else ""
         if conflict_days:
-            out.append(_problem(
+            p = _problem(
                 "vertretung",
                 f"„{g['name']}“{rahmen_txt}: Überschneidung mit {who} an "
-                f"{len(conflict_days)} Arbeitstag(en): {fmt_ranges(conflict_days)}."))
+                f"{len(conflict_days)} Arbeitstag(en): {fmt_ranges(conflict_days)}.")
         else:
-            out.append(_problem(
+            p = _problem(
                 "vertretung",
                 f"„{g['name']}“: Überschneidung mit {who}, aber innerhalb des Rahmens"
-                f"{rahmen_txt}.", "info"))
+                f"{rahmen_txt}.", "info")
+        p["audience"] = audience
+        out.append(p)
     return out
 
 
@@ -257,4 +288,4 @@ def rule_blackout(ctx: Context, rule: sqlite3.Row, params: dict) -> list[dict]:
                      f"{': ' + text if text else ''} – betrifft {fmt_ranges(hit)}.")]
 
 
-__all__ = ["RULE_TYPES", "run_checks", "public_label", "iter_dates"]
+__all__ = ["RULE_TYPES", "run_checks", "public_label", "problems_for", "iter_dates"]

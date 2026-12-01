@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .. import audit
 from ..calc import month_range
-from ..checks import public_label, run_checks
+from ..checks import problems_for, public_label, run_checks
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
 from ..holidays import holiday_name
@@ -93,7 +93,8 @@ ABSENCE_SQL = """SELECT a.*, t.label AS type_label, t.counts_vacation, t.needs_a
                  LEFT JOIN users db ON db.id = a.decided_by"""
 
 
-def _public(row, people: _People, *, checks: dict | None = None) -> dict:
+def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = None) -> dict:
+    """Ein Eintrag, wie ihn `viewer` sehen darf (nur eigene Einträge oder Partner/Verwaltung)."""
     p = people(row["user_id"])
     days = p.days_of(row, exclude_sick=bool(row["counts_vacation"]))
     stored = json.loads(row["check_result"]) if row["check_result"] else None
@@ -105,7 +106,8 @@ def _public(row, people: _People, *, checks: dict | None = None) -> dict:
         "start_half": bool(row["start_half"]), "end_half": bool(row["end_half"]),
         "days": sum(days.values()),
         "status": row["status"], "comment": row["comment"],
-        "problems": (checks or stored or {}).get("problems", []),
+        "problems": problems_for((checks or stored or {}).get("problems", []),
+                                 full=viewer.sees_all),
         "created_at": to_local_str(from_db(row["created_at"])),
         "created_by": row["created_by"], "created_by_name": row["created_by_name"],
         "decided_at": to_local_str(from_db(row["decided_at"])),
@@ -164,7 +166,9 @@ def check(data: AbsenceIn, user: CurrentUser = Depends(current_user),
     with db.conn() as c:
         if not c.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
             raise HTTPException(404, "Unbekannte Person.")
-        return run_checks(c, _request(data, uid))
+        res = run_checks(c, _request(data, uid))
+    res["problems"] = problems_for(res["problems"], full=user.sees_all)
+    return res
 
 
 @router.post("/absences")
@@ -206,7 +210,8 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="abwesenheit",
                   entity_id=row["id"], action="beantragt" if status == "beantragt" else "eingetragen",
                   new=_audit_view(row))
-        n_prob = sum(1 for p in res["problems"] if p["level"] == "problem")
+        n_prob = sum(1 for p in problems_for(res["problems"], full=True)
+                     if p["level"] == "problem")
         days = fmt_days(res["days"])
         if status == "beantragt":
             notify(c, partner_ids(c, exclude=uid), kind="antrag_neu",
@@ -223,7 +228,7 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
                    title=f"{user.display_name} hat für Sie eingetragen: {t['label']} {_period(row)}",
                    body=None if status != "beantragt" else "Der Antrag liegt den Partnern vor.",
                    link="#/urlaub")
-        out = _public(row, _People(c))
+        out = _public(row, _People(c), user)
     return out
 
 
@@ -234,7 +239,7 @@ def list_absences(user_id: int | None = None, jahr: int | None = Query(None, ge=
     """Abwesenheiten einer Person (Standard: eigene). Partner/Verwaltung: user_id=0 für alle."""
     where, params = [], []
     if user_id == 0:
-        if not (user.is_partner or user.is_admin):
+        if not user.sees_all:
             raise HTTPException(403, "Keine Berechtigung.")
     else:
         uid = user_id or user.id
@@ -252,7 +257,7 @@ def list_absences(user_id: int | None = None, jahr: int | None = Query(None, ge=
         " ORDER BY a.start_date DESC, a.id DESC LIMIT 1000"
     with db.conn() as c:
         people = _People(c)
-        return [_public(r, people) for r in c.execute(sql, params).fetchall()]
+        return [_public(r, people, user) for r in c.execute(sql, params).fetchall()]
 
 
 @router.get("/absences/pending")
@@ -264,7 +269,7 @@ def pending(user: CurrentUser = Depends(partner_or_admin), db: Database = Depend
         out = []
         for r in rows:
             res = _recheck(c, r)
-            d = _public(r, people, checks=res)
+            d = _public(r, people, user, checks=res)
             d["errors"] = res["errors"]
             d["after"] = res.get("after") or {}
             d["can_decide"] = user.is_partner and r["user_id"] != user.id
@@ -305,7 +310,7 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
         notify(c, [row["user_id"]], kind=f"antrag_{status}",
                title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
                body=note, link="#/urlaub")
-        out = _public(new, _People(c))
+        out = _public(new, _People(c), user)
     return out
 
 
@@ -461,7 +466,7 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     „Urlaub“ oder „abwesend“ und nur Genehmigtes (Annahme, Datenschutz).
     """
     first, last = month_range(monat)
-    boss = user.is_partner or user.is_admin
+    boss = user.sees_all
     with db.conn() as c:
         if boss:
             users = c.execute("SELECT id, display_name FROM users WHERE active = 1 "
