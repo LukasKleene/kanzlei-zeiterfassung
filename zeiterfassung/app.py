@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
-from .api import absences, admin, auth, org, partner, times
+from .api import absences, admin, auth, org, partner, special_days, times
 from .backup import BackupThread
 from .config import Config, load_config
 from .db import Database
@@ -95,7 +95,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
         return response
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
-              org.router):
+              org.router, special_days.router):
         app.include_router(r)
 
     @app.get("/api/health")

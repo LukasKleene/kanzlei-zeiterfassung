@@ -16,7 +16,7 @@
    - Nach dem Anlegen wird ein **vorläufiges Passwort** angezeigt – der Person persönlich mitteilen.
 4. Bestehende Überstunden aus der bisherigen Liste: Person öffnen › **+ Buchung** ›
    Art „Startsaldo“.
-5. **Verwaltung › Sondertage**: z. B. Heiligabend und Silvester als halbe Tage.
+5. **Urlaub › Sondertage** (nur Partner): z. B. Heiligabend und Silvester als halbe Tage. Die Tage erscheinen danach bei allen im Urlaubskalender.
    **Verwaltung › Einstellungen**: Stichtag für den Verfall von Resturlaub (Standard 31.03.).
 6. Optional ein eigenes Konto mit Verwaltungsrecht für sich anlegen und das `admin`-Konto
    danach deaktivieren.

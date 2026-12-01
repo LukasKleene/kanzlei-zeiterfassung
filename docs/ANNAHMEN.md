@@ -159,3 +159,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     und Urlaub nur an diesen Tagen das Wochensoll, und Urlaub zählt nur an diesen Tagen als
     Urlaubstag. Die Tage müssen zusammen die Wochenarbeitszeit ergeben. Abgerechnet wird weiterhin je
     Woche.
+49. **Sondertage pflegen nur Partner** (Menü „Urlaub“ › „Sondertage“). Die Verwaltung ohne
+    Partnerrolle kann sie nicht mehr sehen oder ändern. Eingetragene Sondertage erscheinen für alle
+    im Urlaubskalender (★, halber Tag ★½) – bei Teilzeit nur an den eigenen Arbeitstagen – und
+    können dort nicht bearbeitet werden.

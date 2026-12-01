@@ -752,8 +752,7 @@ function readWeek(f) {
   return { ...out, weekly_minutes: weekly };
 }
 function adminTabs(active) {
-  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/sondertage", "Sondertage", "sondertage"],
-    ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"]];
+  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 function showPassword(name, pw) {
@@ -768,8 +767,8 @@ function showPassword(name, pw) {
 async function viewAdmin(parts) {
   if (!state.me.is_admin) { app.innerHTML = `<div class="error">Nur für die Verwaltung.</div>`; return; }
   if (parts[0] === "person") return viewAdminPerson(+parts[1]);
-  if (parts[0] === "sondertage") return viewAdminSpecialDays();
   if (parts[0] === "einstellungen") return viewAdminSettings();
+  if (parts[0] === "sondertage") { location.hash = "#/urlaub/sondertage"; return; }  // alter Link
   const users = await api("GET", "/api/admin/users");
   app.innerHTML = `
     <h1>Verwaltung</h1>${adminTabs("personen")}
@@ -939,39 +938,6 @@ async function viewAdminPerson(id) {
   });
 }
 
-async function viewAdminSpecialDays() {
-  const year = new Date().getFullYear();
-  const [days, hol, hol2] = await Promise.all([api("GET", "/api/admin/special-days"),
-    api("GET", `/api/holidays?jahr=${year}`), api("GET", `/api/holidays?jahr=${year + 1}`)]);
-  app.innerHTML = `
-    <h1>Verwaltung</h1>${adminTabs("sondertage")}
-    <div class="card">
-      <div class="row"><h2 style="margin:0">Kanzleiweite Sondertage</h2><span class="spacer"></span><button id="add" class="primary">+ Sondertag</button></div>
-      <p class="muted small">Zusätzlich zu den gesetzlichen Feiertagen, z. B. Heiligabend und Silvester als halbe Tage oder ein freier Brückentag.</p>
-      ${days.length ? `<table><thead><tr><th>Datum</th><th>Bezeichnung</th><th>Sollzeit</th><th></th></tr></thead><tbody>
-        ${days.map((d) => `<tr><td>${esc(fmtDate(d.date))}</td><td>${esc(d.name)}</td>
-          <td>${d.target_factor === 0 ? "frei" : d.target_factor === 0.5 ? "halber Tag" : Math.round(d.target_factor * 100) + " %"}</td>
-          <td><button class="link danger" data-del="${d.date}">entfernen</button></td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted">Keine Sondertage eingetragen.</p>`}
-    </div>
-    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2 style="margin-top:0">Feiertage NRW ${year + i}</h2>
-      <table><tbody>${h.holidays.map((x) => `<tr><td>${WD[new Date(x.date + "T12:00").getDay()]} ${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>`;
-  $("#add").onclick = () => openDialog({
-    title: "Sondertag",
-    body: `<div class="form-grid"><label>Datum<input type="date" name="date" required></label>
-      <label>Bezeichnung<input name="name" required placeholder="z. B. Heiligabend"></label>
-      <label>Sollzeit<select name="factor"><option value="0.5">halber Tag</option><option value="0">frei</option></select></label></div>`,
-    onSubmit: async (f) => {
-      await api("POST", "/api/admin/special-days", { date: f.date.value, name: f.name.value.trim(), target_factor: parseFloat(f.factor.value) });
-      viewAdminSpecialDays();
-    },
-  });
-  $$("[data-del]").forEach((b) => b.onclick = async () => {
-    await api("DELETE", `/api/admin/special-days/${b.dataset.del}`);
-    viewAdminSpecialDays();
-  });
-}
-
 async function viewAdminSettings() {
   const s = await api("GET", "/api/admin/settings");
   app.innerHTML = `
@@ -1018,6 +984,7 @@ async function viewAdminSettings() {
 
 /* ------------------------------------------------------- Urlaub & Abwesenheit */
 const isBoss = () => state.me.role === "partner" || state.me.is_admin;
+const isPartner = () => state.me.role === "partner";
 function fmtDays(x) {
   if (x === null || x === undefined) return "–";
   const v = Math.round(x * 10) / 10;
@@ -1044,6 +1011,7 @@ function vacationTabs(active) {
       ["#/urlaub/uebersicht", "Jahresübersicht", "uebersicht"],
       ["#/urlaub/gruppen", "Stellen & Regeln", "gruppen"]);
   }
+  if (isPartner()) t.push(["#/urlaub/sondertage", "Sondertage", "sondertage"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
@@ -1056,6 +1024,7 @@ async function viewVacation(parts) {
   if (parts[0] === "antraege") return viewVacPending();
   if (parts[0] === "uebersicht") return viewVacOverview();
   if (parts[0] === "gruppen") return viewVacGroups();
+  if (parts[0] === "sondertage") return viewVacSpecialDays();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   return viewVacPerson(state.me.id);
 }
@@ -1348,19 +1317,58 @@ async function viewVacCalendar() {
       <span class="spacer"></span><button id="print">Drucken</button></div>
     <div class="card table-wrap"><table class="cal">
       <thead><tr><th>Name</th>${cal.days.map((d) => `<th class="${d.weekday >= 5 || d.holiday ? "we" : ""} ${d.date === today ? "today" : ""}"
-        title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}</th>`).join("")}</tr></thead>
+        title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}${d.special && !d.holiday ? `<br><span class="cal-cell c-kanzlei" style="min-width:0">★</span>` : ""}</th>`).join("")}</tr></thead>
       <tbody>${cal.users.map((u) => `<tr><td class="name">${esc(u.display_name)}</td>${cal.days.map((d) => {
         const c = u.cells[d.date];
         const work = u.workdays.includes(d.date);
+        const sp = (u.specials || {})[d.date];
+        if (!c && sp) return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell c-kanzlei"
+          title="${esc(sp.l)}${sp.h ? " – halber Tag" : " – frei"}">★${sp.h ? "½" : ""}</span></td>`;
         if (!c) return `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
         return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
           title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.h ? " – halber Tag" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
       }).join("")}</tr>`).join("")}</tbody></table>
-    <p class="small">${legend} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
+    <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
     <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
       : "Sie sehen sich selbst und die Personen Ihrer Stellen/Vertretungsgruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
+}
+
+/* Nur Partner: kanzleiweite Sondertage pflegen */
+async function viewVacSpecialDays() {
+  if (!isPartner()) { app.innerHTML = `<div class="error">Nur für Partner.</div>`; return; }
+  const year = new Date().getFullYear();
+  const [days, hol, hol2] = await Promise.all([api("GET", "/api/vacation/special-days"),
+    api("GET", `/api/holidays?jahr=${year}`), api("GET", `/api/holidays?jahr=${year + 1}`)]);
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("sondertage")}
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Kanzleiweite Sondertage</h2><span class="spacer"></span><button id="add" class="primary">+ Sondertag</button></div>
+      <p class="muted small">Zusätzlich zu den gesetzlichen Feiertagen, z. B. Heiligabend und Silvester als halbe Tage oder ein freier Brückentag.
+        Eingetragene Sondertage erscheinen bei allen im Urlaubskalender und mindern die Sollzeit.</p>
+      ${days.length ? `<table><thead><tr><th>Datum</th><th>Bezeichnung</th><th>Sollzeit</th><th></th></tr></thead><tbody>
+        ${days.map((d) => `<tr><td>${esc(fmtDate(d.date))}</td><td>${esc(d.name)}</td>
+          <td>${d.target_factor === 0 ? "frei" : d.target_factor === 0.5 ? "halber Tag" : Math.round(d.target_factor * 100) + " %"}</td>
+          <td><button class="link danger" data-del="${d.date}">entfernen</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Keine Sondertage eingetragen.</p>`}
+    </div>
+    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2 style="margin-top:0">Feiertage NRW ${year + i}</h2>
+      <table><tbody>${h.holidays.map((x) => `<tr><td>${WD[new Date(x.date + "T12:00").getDay()]} ${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>`;
+  $("#add").onclick = () => openDialog({
+    title: "Sondertag",
+    body: `<div class="form-grid"><label>Datum<input type="date" name="date" required></label>
+      <label>Bezeichnung<input name="name" required placeholder="z. B. Heiligabend"></label>
+      <label>Sollzeit<select name="factor"><option value="0.5">halber Tag</option><option value="0">frei</option></select></label></div>`,
+    onSubmit: async (f) => {
+      await api("POST", "/api/vacation/special-days", { date: f.date.value, name: f.name.value.trim(), target_factor: parseFloat(f.factor.value) });
+      viewVacSpecialDays();
+    },
+  });
+  $$("[data-del]").forEach((b) => b.onclick = async () => {
+    await api("DELETE", `/api/vacation/special-days/${b.dataset.del}`);
+    viewVacSpecialDays();
+  });
 }
 
 /* Partner/Verwaltung: Stellen/Vertretungsgruppen und Prüfregeln */
