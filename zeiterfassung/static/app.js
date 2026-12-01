@@ -186,8 +186,20 @@ async function boot() {
   }
 }
 
-function route() {
+/* Genau ein Aktualisierungs-Takt für die gerade sichtbare Ansicht. Ein neuer Takt
+   beendet immer den alten – sonst schreiben mehrere Takte mit unterschiedlichem
+   Stand abwechselnd in dieselbe Anzeige (springende Zeit nach „Nachtragen“). */
+function startTimer(fn, ms) {
+  stopTimer();
+  state.timer = setInterval(fn, ms);
+}
+function stopTimer() {
   clearInterval(state.timer);
+  state.timer = null;
+}
+
+function route() {
+  stopTimer();
   const dlg = $("#dialog");
   if (dlg && dlg.open) dlg.close();
   if (!state.me) return renderLogin();
@@ -208,7 +220,7 @@ window.addEventListener("hashchange", route);
 
 /* ------------------------------------------------------------- Anmeldung */
 function renderLogin() {
-  clearInterval(state.timer);
+  stopTimer();
   $("#topbar").hidden = true;
   $("#nav").innerHTML = "";
   $("#whoami").textContent = "";
@@ -280,6 +292,7 @@ function renderForcePassword() {
 
 /* ------------------------------------------------------------ Stempeluhr */
 async function viewClock() {
+  stopTimer();   // alten Takt sofort beenden, auch wenn der Abruf dauert
   const st = await api("GET", "/api/clock/status");
   const t = st.today;
   const loadedAt = Date.now();
@@ -287,6 +300,7 @@ async function viewClock() {
   const _n = new Date();
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const paint = () => {
+    if (!$("#worked")) return stopTimer();   // Ansicht inzwischen gewechselt
     const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
     const weekWorked = st.week.worked + extra;
@@ -351,7 +365,7 @@ async function viewClock() {
     }
   };
   paint();
-  state.timer = setInterval(tick, 15000);
+  startTimer(tick, 15000);
   $$("[data-act=start]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     const at = $("#startAt");
