@@ -168,3 +168,23 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Partnerrolle kann sie nicht mehr sehen oder ändern. Eingetragene Sondertage erscheinen für alle
     im Urlaubskalender (★, halber Tag ★½) – bei Teilzeit nur an den eigenen Arbeitstagen – und
     können dort nicht bearbeitet werden.
+
+### Aneinandergrenzende Abschnitte und Korrekturzeitraum
+50. **Aneinandergrenzende Abschnitte werden zusammengeführt.** Endet ein Abschnitt in derselben
+    Minute, in der ein anderer derselben Person beginnt, entsteht automatisch ein Abschnitt – beim
+    Stempeln, Nachtragen und Korrigieren. Notizen werden aneinandergehängt. Jede Zusammenführung
+    steht im Änderungsprotokoll. Nicht zusammengeführt wird über Mitternacht, in abgeschlossenen
+    Monaten und wenn der Abschnitt länger als 24 Stunden würde. Beim ersten Serverstart nach dem
+    Update werden bestehende Abschnitte einmalig so bereinigt (im Protokoll als „System“).
+51. **Eigene Zeiten nur 3 Werktage rückwirkend korrigieren.** Mitarbeitende können eigene Zeiten
+    (auch Pausendauer) nur bis 3 Werktage zurück nachtragen, ändern oder löschen; Wochenenden und
+    NRW-Feiertage zählen nicht mit. Beispiel: Am Montag geht es bis zum Mittwoch der Vorwoche.
+    Partner und Verwaltung sind nicht eingeschränkt. Die Zahl ist unter Verwaltung › Einstellungen
+    einstellbar (0 = unbegrenzt).
+52. **Korrekturantrag für ältere Tage.** Liegt ein Tag außerhalb des Korrekturzeitraums, wird die
+    Änderung im selben Formular als Korrekturantrag gestellt (Begründung Pflicht): nachtragen,
+    ändern, löschen oder Pausendauer. Alle Partner werden über die Glocke benachrichtigt; ein Partner
+    (nicht der Antragsteller selbst) genehmigt oder lehnt mit Begründung ab. Erst bei Genehmigung
+    wird die Änderung übernommen und – mit dem Partner als Bearbeiter – protokolliert. Anträge
+    sehen nur die antragstellende Person und die Partner (Seite „Korrekturanträge“, erreichbar über
+    „Meine Zeiten“ bzw. die Übersicht). Offene Anträge können zurückgezogen werden.

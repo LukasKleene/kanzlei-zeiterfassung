@@ -119,6 +119,9 @@ def test_adjacent_entries_are_no_overlap(app, make_user):
     assert r.status_code == 409
     r = mia.post("/api/entries", {"start": f"{day}T11:59", "end": f"{day}T12:00"})
     assert r.status_code == 409
+    # Alle Abschnitte grenzen aneinander und sind zu einem zusammengeführt
+    entries = mia.get(f"/api/entries?von={day}&bis={day}").json()
+    assert [(e["start"][11:], e["end"][11:]) for e in entries] == [("06:30", "18:00")]
 
 
 def test_cannot_edit_others_or_future(make_user):
@@ -204,10 +207,12 @@ def test_backfill_only_start(app, make_user):
     r = mia.post("/api/entries", {"start": f"{today}T{t1}"})
     assert r.status_code == 200, r.text
     assert r.json()["running"] is True
-    # Erfassung läuft: früherer Beginn füllt die Lücke bis zum laufenden Abschnitt
+    # Erfassung läuft: früherer Beginn füllt die Lücke bis zum laufenden Abschnitt –
+    # beide grenzen aneinander und werden zu einem laufenden Abschnitt zusammengeführt
     r = mia.post("/api/entries", {"start": f"{today}T{t0}"})
     assert r.status_code == 200, r.text
-    assert r.json()["end"] == f"{today}T{t1}"
+    assert r.json()["running"] is True and r.json()["start"] == f"{today}T{t0}"
+    assert len(mia.get(f"/api/entries?von={today}&bis={today}").json()) == 1
     # Beginn nach dem laufenden Abschnitt geht nicht
     assert mia.post("/api/entries", {"start": f"{today}T{t1}"}).status_code == 409
     # Für zurückliegende Tage ist ein Ende nötig
@@ -416,10 +421,12 @@ def test_pc_minutes_added_on_first_clock_in_and_feierabend(app, make_user, admin
     e = entries(mia)[0]
     assert 0 <= mins(e["start"], e["end"]) - 1 <= 1                  # Pause: kein Zuschlag
     assert mia.post("/api/clock/start").status_code == 200           # nach Pause: kein Zuschlag
-    e2 = entries(mia)[1]
-    assert e2["start"] >= e["end"]
+    # Weiterstempeln in derselben Minute: grenzt an, wird zu einem Abschnitt zusammengeführt;
+    # der Beginn (mit Zuschlag fürs Hochfahren) bleibt erhalten
+    (e2,) = entries(mia)
+    assert e2["running"] and e2["start"] == e["start"]
     assert mia.post("/api/clock/stop").status_code == 200            # Feierabend: +1 Minute
-    e2 = entries(mia)[1]
+    (e2,) = entries(mia)
     assert 0 <= mins(datetime.now(TZ).strftime("%Y-%m-%dT%H:%M"), e2["end"]) - 1 <= 1
 
     # in den Einstellungen abschaltbar

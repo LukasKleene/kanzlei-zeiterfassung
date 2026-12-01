@@ -54,7 +54,13 @@ h2 { font-size: 1.1rem; margin: 1.4rem 0 .6rem; }
 }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
 .logo { width: 22px; height: 22px; border-radius: 6px; background: url(icons/icon.svg) center/cover; }
-#nav { display: flex; gap: .2rem; flex: 1; flex-wrap: wrap; }
+#nav { display: flex; gap: .2rem; flex: 1; flex-wrap: wrap; justify-content: center; }
+/* Menü mittig: links Kanzleiname, Mitte Menü, rechts Konto – jeweils gleich breite Seiten */
+@media (min-width: 641px) {
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .brand { justify-self: start; min-width: 0; }
+  .who { justify-self: end; }
+}
 #nav a, .who a {
   color: #d9e3dc; text-decoration: none; padding: .35rem .65rem; border-radius: 6px; font-size: .95rem;
 }

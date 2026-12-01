@@ -113,6 +113,8 @@ class SettingsIn(BaseModel):
     pausen_automatisch_abziehen: bool
     # Verfall des Resturlaubs aus dem Vorjahr, "MM-TT" (z. B. "03-31"); leer = kein Verfall
     urlaub_verfall_stichtag: str = Field("03-31", pattern=r"^(\d{2}-\d{2})?$")
+    # Mitarbeitende korrigieren eigene Zeiten nur so viele Werktage rückwirkend (0 = unbegrenzt)
+    korrektur_werktage: int = Field(3, ge=0, le=60)
 
 
 USER_FIELDS = ["id", "username", "display_name", "email", "personnel_number", "role", "is_admin",
@@ -319,7 +321,9 @@ def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_
             "rechner_minuten_ende": int(s.get("rechner_minuten_ende", "1")),
             "pausen_automatisch_abziehen": s.get("pausen_automatisch_abziehen") == "1",
             "urlaub_verfall_stichtag": s.get("urlaub_verfall_stichtag",
-                                             DEFAULT_SETTINGS["urlaub_verfall_stichtag"])}
+                                             DEFAULT_SETTINGS["urlaub_verfall_stichtag"]),
+            "korrektur_werktage": int(s.get("korrektur_werktage",
+                                            DEFAULT_SETTINGS["korrektur_werktage"]))}
 
 
 @router.put("/settings")
@@ -337,7 +341,8 @@ def put_settings(data: SettingsIn, user: CurrentUser = Depends(admin),
            "rechner_minuten_start": str(data.rechner_minuten_start),
            "rechner_minuten_ende": str(data.rechner_minuten_ende),
            "pausen_automatisch_abziehen": "1" if data.pausen_automatisch_abziehen else "0",
-           "urlaub_verfall_stichtag": data.urlaub_verfall_stichtag}
+           "urlaub_verfall_stichtag": data.urlaub_verfall_stichtag,
+           "korrektur_werktage": str(data.korrektur_werktage)}
     with db.tx() as c:
         old = {r["key"]: r["value"] for r in c.execute("SELECT * FROM settings")}
         for k, v in new.items():
