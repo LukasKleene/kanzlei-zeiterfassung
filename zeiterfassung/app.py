@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
@@ -102,11 +102,27 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
     def health():
         return {"ok": True, "version": __version__}
 
-    # Service Worker muss vom Wurzelpfad kommen, damit er die ganze App abdeckt
+    # Startseite mit Versionsnummer an app.js/style.css: Nach einem Update ändern sich die
+    # Adressen, so dass weder Browser-Cache noch Service Worker eine alte Oberfläche liefern.
+    index_html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("app.js", "style.css"):
+        index_html = index_html.replace(f'"{name}"', f'"{name}?v={__version__}"')
+    index_html = index_html.replace('<html lang="de">',
+                                    f'<html lang="de" data-version="{__version__}">')
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
+    def index():
+        return HTMLResponse(index_html, headers={"Cache-Control": "no-cache"})
+
+    # Service Worker muss vom Wurzelpfad kommen, damit er die ganze App abdeckt.
+    # Cache-Name enthält die Version: Nach einem Update wird der alte Cache gelöscht.
+    sw_js = (STATIC / "sw.js").read_text(encoding="utf-8").replace("__VERSION__", __version__)
+
     @app.get("/sw.js", include_in_schema=False)
     def service_worker():
-        return FileResponse(STATIC / "sw.js", media_type="application/javascript",
-                            headers={"Cache-Control": "no-cache"})
+        return Response(sw_js, media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
 
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app
