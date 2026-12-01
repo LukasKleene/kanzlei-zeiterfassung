@@ -261,3 +261,33 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 67. **Ein Hinweis ist nur bis zum Stichtag möglich und lässt sich nicht zurücknehmen.** „Nicht
     melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
     (nicht die Verwaltung ohne Partnerrolle).
+
+### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18)
+68. **Als vergessen gilt ein Abschnitt, der an einem früheren Tag begonnen hat und über 12 Stunden
+    läuft.** Arbeit über Mitternacht, die noch keine 12 Stunden läuft, zählt nicht dazu.
+69. **Beim nächsten Öffnen der Stempeluhr erscheint ein Hinweis mit Vorschlag:** Ende = Beginn +
+    noch fehlende Sollzeit des Tages (schon erfasste Zeit wird angerechnet) + noch fehlende
+    gesetzliche Pause, höchstens 10 Stunden Arbeit, spätestens 23:59 Uhr; ohne Sollzeit an dem Tag
+    30 Minuten. Die Pause wird als Dauer ohne Uhrzeit gespeichert. Ende, Pause und der Beginn für
+    heute (vorbelegt mit jetzt) sind änderbar; Speichern trägt beides ein und wird protokolliert.
+70. **Das Nachtragen des vergessenen Endes geht auch außerhalb der Korrekturfrist**, weil sonst
+    nicht weitergestempelt werden könnte. Die Partner bekommen dann eine Meldung im Programm.
+71. **„Pause“/„Feierabend“ stempeln ist bei einem vergessenen Abschnitt gesperrt** (es würden sonst
+    20 Stunden und mehr gebucht); die Stempeluhr öffnet stattdessen den Dialog.
+72. **Ab 9:30 Stunden Arbeit am Tag erscheint auf der Stempeluhr eine Vorwarnung, ab 10 Stunden der
+    Hinweis auf die Höchstarbeitszeit** (§ 3 ArbZG). Der Server liefert den Hinweis auch an das
+    Tray-Programm.
+
+## Datensicherung (0.2.19)
+
+73. **Sicherungsordner und Aufbewahrung** stehen in `daten/sicherung.json`, nicht in der Datenbank –
+    sonst würde eine Wiederherstellung auch die Sicherungseinstellungen zurückdrehen. Standard:
+    `daten/sicherungen`, letzte 30 tägliche Sicherungen. Sicherungen „von Hand“ und „vor
+    Wiederherstellung“ bleiben ebenso viele Tage liegen.
+74. **Sichern und Wiederherstellen darf die Verwaltung** (Personen mit Verwaltungsrecht, auch
+    Partner mit diesem Recht). Wiederherstellen nur nach Eintippen von „WIEDERHERSTELLEN“; vorher
+    wird immer der aktuelle Stand gesichert.
+75. **Nach einer Wiederherstellung bleiben alle angemeldet** (Browser und Tray-Programme), sofern
+    es die Person in der Sicherung gibt. Der Vorgang steht im Änderungsprotokoll.
+76. **Neuinstallationen laufen auf Port 80** (Adresse ohne Portnummer, z. B. `http://zeiterfassung`).
+    Bestehende Installationen behalten bei einer Aktualisierung ihren bisherigen Port.

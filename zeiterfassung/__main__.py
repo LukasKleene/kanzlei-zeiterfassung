@@ -2,6 +2,8 @@
 
 Weitere Befehle:
   python -m zeiterfassung sichern            sofortige Datenbanksicherung
+  python -m zeiterfassung sicherungen        vorhandene Sicherungen auflisten
+  python -m zeiterfassung wiederherstellen <Dateiname>   Sicherung einspielen (auch bei laufendem Server)
   python -m zeiterfassung admin-passwort [name]   neues Passwort für 'admin' bzw. [name] (Notfall)
 """
 
@@ -12,7 +14,7 @@ import sys
 
 import uvicorn
 
-from .backup import backup_now
+from .backup import BackupManager
 from .config import load_config
 
 
@@ -21,8 +23,23 @@ def main() -> None:
     cfg = load_config()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "start"
 
+    backups = BackupManager(cfg.db_path, cfg.data_dir, cfg.backup_days)
     if cmd == "sichern":
-        print("Sicherung erstellt:", backup_now(cfg.db_path, cfg.backup_dir, cfg.backup_days))
+        print("Sicherung erstellt:", backups.backup_now("manuell"))
+        return
+    if cmd == "sicherungen":
+        print("Ordner:", backups.folder())
+        for e in backups.list():
+            print(f"  {e['name']:<62} {e['created'][:16].replace('T', ' ')}  {e['size'] // 1024} KB")
+        return
+    if cmd == "wiederherstellen":
+        if len(sys.argv) < 3:
+            sys.exit("Bitte den Dateinamen der Sicherung angeben (siehe: sicherungen).")
+        try:
+            before = backups.restore(sys.argv[2].strip())
+        except ValueError as ex:
+            sys.exit(str(ex))
+        print("Wiederhergestellt aus", sys.argv[2], "– vorheriger Stand gesichert als", before.name)
         return
     if cmd == "admin-passwort":
         from .db import Database

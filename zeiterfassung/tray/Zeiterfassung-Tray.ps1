@@ -388,7 +388,7 @@ function Show-ForgottenDialog($v) {
     $ok.Add_Click({
         $reason = if ($fromPc) { 'Ende nach letzter Benutzung des Rechners (Tray-Programm)' } else { 'Feierabend nachgetragen (Tray-Programm)' }
         $body = @{ entry_id = [int]$v.entry_id; ende = $end.Value.ToString('HH:mm'); pause = [int]$num.Value;
-                   beginn_heute = $null; begruendung = $reason }
+                   beginn_heute = $null; begruendung = $reason; source = 'tray' }
         if ($chk.Checked) { $body.beginn_heute = $start.Value.ToString('HH:mm') }
         try {
             $script:Status = Invoke-Api 'POST' '/api/clock/vergessen' $body

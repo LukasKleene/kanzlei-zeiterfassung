@@ -29,7 +29,8 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und
   warum, mit Ampel bei Unterschreitung der Mindestbesetzung; aktualisiert sich selbst.
 - **Monatsnachweis als PDF** (eine Seite, mit Unterschriftszeilen) zum Herunterladen.
-- **Tägliche Datensicherung** in den Datenordner (30 Tage aufbewahrt).
+- **Tägliche Datensicherung** (Ordner einstellbar, auch NAS; 30 Tage aufbewahrt) mit Liste der
+  Sicherungen und Wiederherstellung per Knopf unter *Verwaltung › Datensicherung*.
 
 ## Stand: Etappe 2 (Urlaubsplanung)
 
@@ -60,7 +61,7 @@ Vorbereitet für Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL
 
 ## Dokumentation
 
-- [docs/INSTALLATION.md](docs/INSTALLATION.md) – Installation für den IT-Betreuer (Windows oder Linux/Docker)
+- [docs/INSTALLATION.md](docs/INSTALLATION.md) – Installationsanleitung für den IT-Betreuer (Windows-Server; Installation, Update, sprechende Adresse, HTTPS, Datensicherung, Fehlersuche)
 - [docs/ERSTE-SCHRITTE.md](docs/ERSTE-SCHRITTE.md) – Einrichtung und Bedienung für die Kanzlei
 - [docs/ANNAHMEN.md](docs/ANNAHMEN.md) – getroffene Annahmen, bitte prüfen
 - [docs/TRAY-PROGRAMM.md](docs/TRAY-PROGRAMM.md) – Uhr-Symbol in der Taskleiste: Bedienung und Verteilung auf die PCs

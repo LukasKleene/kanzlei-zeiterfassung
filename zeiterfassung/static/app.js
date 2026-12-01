@@ -68,9 +68,11 @@ function addDays(iso, n) {
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-function toast(msg) {
+/** Kurzmeldung unten; kind "error" für Fehler (rot). */
+function toast(msg, kind = "") {
   const t = $("#toast");
   t.textContent = msg;
+  t.className = kind;
   t.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { t.hidden = true; }, 3500);
@@ -152,7 +154,7 @@ function renderNav() {
   $("#topbar").hidden = false;
   $("#kanzlei").textContent = state.kanzlei + " · Zeiterfassung";
   document.title = `Zeiterfassung – ${state.kanzlei}`;
-  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
+  const items = [["#/", "Start"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
   if (me.role === "partner" || me.is_admin) items.push(["#/partner", "Übersicht"]);
   if (me.role === "partner") items.push(["#/anwesenheit", "Anwesenheit"]);
   if (me.role === "partner") items.push(["#/protokoll", "Protokoll"]);
@@ -304,12 +306,18 @@ async function viewClock() {
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const paint = () => {
     if (!$("#worked")) return stopTimer();   // Ansicht inzwischen gewechselt
-    const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
+    const extra = st.running && !st.vergessen ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
     const weekWorked = st.week.worked + extra;
     $("#worked").textContent = fmtMin(worked);
     $("#weekWorked").textContent = fmtMin(weekWorked);
-    $("#remaining").textContent = st.week.target ? fmtMin(Math.max(0, st.week.target - weekWorked)) : "–";
+    const target = st.week.target;
+    const saldo = weekWorked - target;
+    $("#weekSaldo").innerHTML = !target ? "kein Wochensoll"
+      : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
+      : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
+    $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
+    paintMaxHint(st, worked);
   };
   let dayInfo = "";
   if (t.holiday) dayInfo = `<span class="badge">${esc(t.holiday)}</span>`;
@@ -334,18 +342,21 @@ async function viewClock() {
       </div>
       ${st.running ? "" : `<div class="muted small" style="margin-top:.6rem">Schon früher angefangen? Uhrzeit ändern, dann „Starten“.</div>`}
     </div>
-    <div class="grid">
-      <div class="card stat"><div class="label">Diese Woche gearbeitet</div><div class="value" id="weekWorked">–</div>
-        <div class="muted small">Soll diese Woche: ${st.week.target ? fmtMin(st.week.target) : "–"}</div></div>
-      <div class="card stat"><div class="label">Noch offen diese Woche</div><div class="value" id="remaining">–</div></div>
-      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
-        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
-        <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
+    ${t.hints.map((h) => `<div class="hint">⚠ ${esc(h)}</div>`).join("")}
+    <div class="grid stats">
+      <div class="card stat"><div class="label">Diese Woche</div><div class="value" id="weekWorked">–</div>
+        <div class="bar" aria-hidden="true"><span id="weekBar"></span></div>
+        <div class="muted small" id="weekSaldo"></div></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
         <div class="muted small">Stand Ende letzter Woche</div></div>
+      <a class="card stat stat-link" href="#/urlaub" id="ovVacation"><div class="label">Resturlaub ${todayIso().slice(0, 4)}</div>
+        <div class="value">…</div><div class="muted small">&nbsp;</div></a>
+      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
+        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
+        <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
     </div>
-    ${t.hints.map((h) => `<div class="hint">⚠ ${esc(h)}</div>`).join("")}
+    <div class="grid overview" id="overview"></div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Heute erfasst</h2><span class="spacer"></span>
         <button data-act="add">+ Zeit nachtragen</button></div>
@@ -370,8 +381,11 @@ async function viewClock() {
       startAt.value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     }
   };
+  showForgotten(st);
   paint();
-  startTimer(tick, 15000);
+  loadOverview();
+  let ticks = 0;
+  startTimer(() => { tick(); if (++ticks % 8 === 0) loadOverview(); }, 15000);
   $$("[data-act=start]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     const at = $("#startAt");
@@ -380,12 +394,13 @@ async function viewClock() {
     try {
       await api("POST", "/api/clock/start", body);
       toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
+    if (st.vergessen) return forgottenDialog(st.vergessen);
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message); }
+    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -396,6 +411,98 @@ async function viewClock() {
     entryDialog({ entry: e, userId: state.me.id, onDone: viewClock,
       dayBreak: e.start.slice(0, 10) === t.date ? t.break_duration : undefined });
   });
+}
+
+/* Startseite „Auf einen Blick“: Resturlaub, eigene offene Anträge, Vertretungsanfragen und –
+   nur für Partner – offene Entscheidungen und Anwesenheit. Jede Abfrage darf einzeln scheitern,
+   die Stempeluhr bleibt davon unberührt. */
+async function loadOverview() {
+  const box = $("#overview");
+  if (!box) return;
+  const year = todayIso().slice(0, 4);
+  const soft = (p) => p.catch(() => null);
+  const partner = isPartner();
+  const [acc, absences, corr, subs, pending, pres] = await Promise.all([
+    soft(api("GET", `/api/vacation/account?jahr=${year}`)),
+    soft(api("GET", "/api/absences?status=beantragt")),
+    soft(api("GET", "/api/korrekturantraege?status=beantragt")),
+    soft(api("GET", "/api/substitutions")),
+    partner ? soft(api("GET", "/api/absences/pending")) : null,
+    partner ? soft(api("GET", "/api/partner/anwesenheit")) : null,
+  ]);
+  if (!$("#overview")) return;   // Ansicht inzwischen gewechselt
+
+  const vac = $("#ovVacation");
+  if (vac) {
+    const ok = acc && acc.tracked && acc.has_vacation_days;
+    $(".value", vac).innerHTML = ok ? `${fmtDays(acc.available)} <span class="unit">Tage</span>` : "–";
+    $(".value", vac).classList.toggle("neg", !!ok && acc.available < 0);
+    $(".small", vac).innerHTML = !ok ? "noch kein Urlaubskonto"
+      : acc.carryover_will_expire ? `<span class="neg">${fmtDays(acc.carryover_will_expire)} Tage verfallen am ${esc(fmtDate(acc.carryover_expires))}</span>`
+      : acc.pending ? `beantragt: ${fmtDays(acc.pending)} · danach ${fmtDays(acc.available_after_pending)}`
+      : `geplant: ${fmtDays(acc.planned)} · genommen: ${fmtDays(acc.taken)}`;
+  }
+
+  const item = (href, main, sub = "", badge = "") =>
+    `<li><a href="${href}"><span>${main}${sub ? `<span class="muted small">${sub}</span>` : ""}</span>${badge}</a></li>`;
+  const cards = [];
+
+  // Eigene offene Anträge (Urlaub/Abwesenheit und Korrekturen)
+  const ownAbs = (absences || []).filter((a) => a.user_id === state.me.id);
+  const ownCorr = (corr || []).filter((r) => r.user_id === state.me.id);
+  const own = [
+    ...ownAbs.map((a) => item(`#/urlaub?jahr=${a.start_date.slice(0, 4)}`, `${esc(a.type_label)}: ${esc(period(a))}`,
+      a.waiting_substitute ? "wartet auf die Vertretung" : "liegt den Partnern vor", `<span class="badge warn">offen</span>`)),
+    ...ownCorr.map((r) => item("#/korrekturen", `Korrektur ${esc(fmtDate(r.date))}`, esc(r.kind_label),
+      `<span class="badge warn">offen</span>`)),
+  ];
+  cards.push(`<div class="card">
+    <div class="card-head"><h2>Meine offenen Anträge</h2><a href="#/urlaub" class="small">Urlaub beantragen</a></div>
+    ${own.length ? `<ul class="list">${own.join("")}</ul>` : `<p class="muted empty">Keine offenen Anträge.</p>`}
+  </div>`);
+
+  // Zu erledigen: Vertretungsanfragen an mich; Partner zusätzlich Entscheidungen
+  const todo = [];
+  for (const x of subs?.open || []) {
+    todo.push(item("#/urlaub/vertretung", `Vertretung für ${esc(x.user_name || "Kollegin/Kollege")}`,
+      `${esc(x.days_text || "")}${x.group ? ` · ${esc(x.group)}` : ""}`, `<span class="badge warn">bitte antworten</span>`));
+  }
+  if (partner) {
+    const decide = (pending || []).filter((a) => a.can_decide);
+    const waiting = (pending || []).filter((a) => a.waiting_substitute).length;
+    for (const a of decide.slice(0, 5)) {
+      const n = (a.problems || []).filter((p) => p.level === "problem").length;
+      todo.push(item("#/urlaub/antraege", `${esc(a.user_name)}: ${esc(a.type_label)}`, esc(period(a)),
+        n ? `<span class="badge warn">${n} Problempunkt${n > 1 ? "e" : ""}</span>` : `<span class="badge ok">keine Probleme</span>`));
+    }
+    if (decide.length > 5) todo.push(item("#/urlaub/antraege", `… und ${decide.length - 5} weitere Anträge`));
+    const corrDecide = (corr || []).filter((r) => r.can_decide).length;
+    if (corrDecide) todo.push(item("#/korrekturen", corrDecide === 1 ? "1 Korrekturantrag" : `${corrDecide} Korrekturanträge`,
+      "Zeiten außerhalb des Korrekturzeitraums", `<span class="badge warn">entscheiden</span>`));
+    if (waiting) todo.push(`<li class="muted small note">${waiting === 1 ? "1 Antrag wartet" : `${waiting} Anträge warten`} noch auf die Vertretung.</li>`);
+  }
+  if (partner || todo.length) {
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Zu erledigen</h2>${partner ? `<a href="#/urlaub/antraege" class="small">Alle Anträge</a>` : ""}</div>
+      ${todo.length ? `<ul class="list">${todo.join("")}</ul>` : `<p class="muted empty">Nichts zu entscheiden.</p>`}
+    </div>`);
+  }
+
+  // Partner: Kurzblick Anwesenheit je Gruppe
+  if (pres) {
+    const groups = pres.groups.filter((g) => g.total);
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Anwesenheit jetzt</h2><a href="#/anwesenheit" class="small">Details</a></div>
+      <p class="pres-total"><b>${pres.all.da}</b> ${pres.all.da === 1 ? "Person" : "Personen"} eingestempelt
+        <span class="muted small">· Stand ${esc(pres.updated)} Uhr</span></p>
+      <ul class="list">${groups.map((g) => {
+        const a = g.ampel ? AMPEL[g.ampel] : null;
+        return item("#/anwesenheit", esc(g.name), g.min_present !== null ? `mindestens ${g.min_present} nötig` : "",
+          `<span class="pres-mini">${g.counts.da} von ${g.total}${a ? ` <span class="ampel ${g.ampel}" title="${esc(a[0])}" role="img" aria-label="${esc(a[0])}"></span>` : ""}</span>`);
+      }).join("")}</ul>
+    </div>`);
+  }
+  box.innerHTML = cards.join("");
 }
 
 /* Dialog: Zeit nachtragen / korrigieren / löschen */
@@ -587,6 +694,81 @@ function pauseDialog({ date, userId, minutes, onDone }) {
   });
 }
 
+
+/* ------------------------------------------- Ausstempeln vergessen / 10 Stunden */
+function clockBanner(id, html) {
+  let el = $("#" + id);
+  if (!html) { if (el) el.remove(); return null; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = id;
+    el.className = "hint";
+    const h1 = $("h1", app);
+    if (h1) h1.insertAdjacentElement("afterend", el); else app.prepend(el);
+  }
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  return el;
+}
+
+/** Hinweis bei Annäherung an die Höchstarbeitszeit (10 h, § 3 ArbZG), live mitgezählt. */
+function paintMaxHint(st, worked) {
+  const h = st.hoechstarbeitszeit;
+  if (!h || st.vergessen || !st.running) return clockBanner("maxHint", null);
+  let txt = null;
+  if (worked >= h.grenze) txt = "Sie haben heute 10 Stunden gearbeitet – das ist die gesetzliche Höchstarbeitszeit (§ 3 ArbZG). Bitte jetzt Feierabend machen.";
+  else if (worked >= h.warnung_ab) txt = `Noch ${h.grenze - worked} Minuten bis zur Höchstarbeitszeit von 10 Stunden (§ 3 ArbZG).`;
+  clockBanner("maxHint", txt ? `⚠ ${esc(txt)}` : null);
+}
+
+/** Läuft die Erfassung noch von einem früheren Tag: Hinweis und Vorschlag zum Nachtragen. */
+function showForgotten(st) {
+  const v = st.vergessen;
+  if (!v) return clockBanner("forgotHint", null);
+  const el = clockBanner("forgotHint", `⚠ Am ${esc(WD[new Date(v.datum + "T12:00").getDay()])}, ${esc(fmtDate(v.datum))} wurde
+    vermutlich vergessen auszustempeln (läuft seit ${esc(timeOf(v.beginn))} Uhr).
+    <button class="link" data-forgot>Jetzt Ende nachtragen</button>`);
+  $("[data-forgot]", el).onclick = () => forgottenDialog(v);
+  if (showForgotten.shown !== v.entry_id) {   // je Abschnitt nur einmal von selbst öffnen
+    showForgotten.shown = v.entry_id;
+    forgottenDialog(v);
+  }
+}
+
+function forgottenDialog(v) {
+  const _n = new Date();
+  const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
+  const dayLabel = `${WD[new Date(v.datum + "T12:00").getDay()]}, ${fmtDate(v.datum)}`;
+  openDialog({
+    title: "Ausstempeln vergessen?",
+    submitLabel: "Speichern",
+    cancelLabel: "Später",
+    body: `
+      <p>Die Zeiterfassung läuft noch seit <b>${esc(dayLabel)}, ${esc(timeOf(v.beginn))} Uhr</b>.
+        Bitte das tatsächliche Ende für diesen Tag prüfen. Vorgeschlagen ist das Ende nach Ihrer Sollzeit${v.bereits_erfasst ? ` (an dem Tag schon erfasst: ${fmtMin(v.bereits_erfasst)} h)` : ""}.</p>
+      ${v.ausserhalb_frist ? `<div class="info">Der Tag liegt außerhalb der Korrekturfrist. Das Nachtragen ist trotzdem möglich,
+        die Partner erhalten aber einen Hinweis.</div>` : ""}
+      <div class="form-grid">
+        <label>Ende am ${esc(fmtDate(v.datum))}<input type="time" name="ende" value="${esc(timeOf(v.ende_vorschlag))}" required></label>
+        <label>Pause an dem Tag (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="${v.pause_vorschlag}" inputmode="numeric"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
+        <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>
+      <label>Begründung (freiwillig)<input name="reason" maxlength="500" placeholder="z. B. Feierabend-Stempeln vergessen"></label>
+      <p class="muted small">Die Pause wird zur Pause des Tages addiert und von der Arbeitszeit abgezogen.
+        Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
+    onSubmit: async (f) => {
+      if (!f.ende.value) throw new Error("Bitte das Ende angeben.");
+      const pause = parseInt(f.pause.value || "0", 10);
+      if (Number.isNaN(pause) || pause < 0 || pause > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      const body = { entry_id: v.entry_id, ende: f.ende.value, pause, begruendung: f.reason.value.trim() || null,
+                     beginn_heute: f.heute.checked && f.beginn.value ? f.beginn.value : null };
+      await api("POST", "/api/clock/vergessen", body);
+      toast(body.beginn_heute ? `Ende nachgetragen. Arbeitszeit läuft seit ${body.beginn_heute} Uhr.` : "Ende nachgetragen.");
+      viewClock();
+    },
+  });
+}
+
 /* ------------------------------------------------------- Monatsübersicht */
 async function loadUsers() {
   if (state.users) return state.users;
@@ -680,11 +862,13 @@ const ACTIONS = {
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
+  wiederhergestellt: "wiederhergestellt",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
   gruppe: "Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
+  datensicherung: "Datensicherung",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -931,7 +1115,7 @@ async function viewCorrections() {
   $$("[data-reject]").forEach((b) => b.onclick = () => decide(+b.dataset.reject, false));
   $$("[data-withdraw]").forEach((b) => b.onclick = async () => {
     try { await api("POST", `/api/korrekturantraege/${b.dataset.withdraw}/zurueckziehen`); toast("Antrag zurückgezogen."); }
-    catch (e) { toast(e.message); }
+    catch (e) { toast(e.message, "error"); }
     viewCorrections();
   });
 }
@@ -1004,7 +1188,8 @@ function readWeek(f) {
   return { ...out, weekly_minutes: weekly };
 }
 function adminTabs(active) {
-  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"]];
+  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
+    ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 function showPassword(name, pw) {
@@ -1020,6 +1205,7 @@ async function viewAdmin(parts) {
   if (!state.me.is_admin) { app.innerHTML = `<div class="error">Nur für die Verwaltung.</div>`; return; }
   if (parts[0] === "person") return viewAdminPerson(+parts[1]);
   if (parts[0] === "einstellungen") return viewAdminSettings();
+  if (parts[0] === "sicherung") return viewAdminBackups();
   if (parts[0] === "sondertage") { location.hash = "#/urlaub/sondertage"; return; }  // alter Link
   const users = await api("GET", "/api/admin/users");
   app.innerHTML = `
@@ -1093,7 +1279,7 @@ async function viewAdminPerson(id) {
     <p><a href="#/verwaltung">← Personen</a></p>
     <h1>${esc(u.display_name)}</h1>
     <div class="card">
-      <h2 style="margin-top:0">Stammdaten</h2>
+      <h2>Stammdaten</h2>
       <form id="stamm">
         <div class="form-grid">
           <label>Name<input name="display_name" value="${esc(u.display_name)}" required></label>
@@ -1250,6 +1436,86 @@ async function viewAdminSettings() {
   };
 }
 
+function fmtSize(b) {
+  if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
+  return `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+async function viewAdminBackups() {
+  const b = await api("GET", "/api/admin/backups");
+  const newest = b.entries[0];
+  const ageH = newest ? (Date.now() - new Date(newest.created).getTime()) / 3600e3 : Infinity;
+  let status;
+  if (b.last_error) {
+    status = `<div class="error">Die letzte Sicherung ist fehlgeschlagen (${esc(fmtDateTime(b.last_error_at))}): ${esc(b.last_error)}</div>`;
+  } else if (!b.folder_reachable) {
+    status = `<div class="error">Der Sicherungsordner ist nicht erreichbar: ${esc(b.effective_folder)}</div>`;
+  } else if (ageH > 48) {
+    status = `<div class="error">${newest ? `Die letzte Sicherung ist vom ${esc(fmtDateTime(newest.created))} – älter als zwei Tage.` : "Es gibt noch keine Sicherung."}
+      Läuft der Server dauerhaft? Mit „Jetzt sichern“ lässt sich sofort eine erstellen.</div>`;
+  } else {
+    status = `<p><span class="badge ok">in Ordnung</span> Letzte Sicherung: ${esc(fmtDateTime(newest.created))}</p>`;
+  }
+  app.innerHTML = `
+    <h1>Verwaltung</h1>${adminTabs("sicherung")}
+    <div class="card" style="max-width:760px">
+      <h2>Stand</h2>
+      ${status}
+      <p class="muted small">Der Server sichert die Datenbank jeden Tag automatisch (die erste Sicherung des Tages entsteht
+        kurz nach dem Start bzw. nach Mitternacht). Aufbewahrt werden die letzten ${esc(b.keep_days)} täglichen Sicherungen.</p>
+      <button class="primary" id="now">Jetzt sichern</button>
+    </div>
+    <form class="card" id="bset" style="max-width:760px">
+      <h2>Einstellungen</h2>
+      <label>Sicherungsordner (leer = Standard: ${esc(b.default_folder)})
+        <input name="folder" value="${esc(b.folder)}" placeholder="z. B. D:\\Sicherung oder \\\\NAS\\Sicherung\\Zeiterfassung"></label>
+      <p class="muted small">Am besten ein anderes Laufwerk oder ein Netzwerkordner (NAS), damit die Sicherung einen
+        Festplattenschaden übersteht. Bei Netzwerkordnern den vollständigen Pfad \\\\Server\\Freigabe angeben, keinen
+        Laufwerksbuchstaben. Beim Speichern prüft das Programm, ob es dort schreiben darf.</p>
+      <label>Wie viele tägliche Sicherungen aufbewahren?
+        <input type="number" name="keep" min="1" max="3650" value="${esc(b.keep_days)}" style="max-width:10rem"></label>
+      <div class="error" hidden></div>
+      <button class="primary">Speichern</button>
+    </form>
+    <div class="card table-wrap" style="max-width:760px">
+      <h2>Vorhandene Sicherungen</h2>
+      <p class="muted small">Ordner: ${esc(b.effective_folder)}</p>
+      ${b.entries.length ? `<table><thead><tr><th>erstellt</th><th>Art</th><th class="num">Größe</th><th></th></tr></thead><tbody>
+        ${b.entries.map((e) => `<tr><td>${esc(fmtDateTime(e.created))}</td><td>${esc(e.kind_label)}</td>
+          <td class="num">${esc(fmtSize(e.size))}</td>
+          <td class="num"><button data-restore="${esc(e.name)}" data-when="${esc(fmtDateTime(e.created))}">Wiederherstellen</button></td></tr>`).join("")}
+        </tbody></table>` : `<p class="muted">Noch keine Sicherung vorhanden.</p>`}
+    </div>`;
+  $("#now").onclick = async (e) => {
+    e.target.disabled = true;
+    try { await api("POST", "/api/admin/backups/now"); toast("Sicherung erstellt."); viewAdminBackups(); }
+    catch (ex) { toast(ex.message, "error"); e.target.disabled = false; }
+  };
+  $("#bset").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api("PUT", "/api/admin/backups/settings", { folder: f.folder.value.trim(), keep_days: parseInt(f.keep.value || "30", 10) });
+      toast("Gespeichert.");
+      viewAdminBackups();
+    } catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
+  };
+  app.querySelectorAll("[data-restore]").forEach((btn) => btn.onclick = () => openDialog({
+    title: "Sicherung wiederherstellen",
+    body: `<p><strong>Achtung:</strong> Der gesamte Datenbestand wird auf den Stand vom <strong>${esc(btn.dataset.when)}</strong>
+      zurückgesetzt. Alles, was seitdem erfasst oder geändert wurde (Zeiten, Anträge, Personen …), ist danach nicht mehr da.</p>
+      <p>Vorher wird automatisch eine Sicherung des jetzigen Stands angelegt – die Wiederherstellung lässt sich also
+      rückgängig machen. Anmeldungen und Tray-Programme bleiben angemeldet.</p>
+      <label>Zur Bestätigung bitte <strong>WIEDERHERSTELLEN</strong> eintippen<input name="confirm" autocomplete="off" required></label>`,
+    submitLabel: "Wiederherstellen", danger: true,
+    onSubmit: async (f) => {
+      if (f.confirm.value.trim().toUpperCase() !== "WIEDERHERSTELLEN") throw new Error("Bitte WIEDERHERSTELLEN eintippen.");
+      await api("POST", "/api/admin/backups/restore", { name: btn.dataset.restore, confirm: f.confirm.value });
+      toast("Wiederhergestellt. Der vorherige Stand wurde zusätzlich gesichert.");
+      viewAdminBackups();
+    },
+  }));
+}
+
 /* ------------------------------------------------------- Urlaub & Abwesenheit */
 const isBoss = () => state.me.role === "partner" || state.me.is_admin;
 const isPartner = () => state.me.role === "partner";
@@ -1353,7 +1619,7 @@ async function viewVacPerson(uid) {
     </div>
     ${acc.groups.length ? `<p class="muted small">Gruppen: ${acc.groups.map(esc).join(", ")}</p>` : ""}
     <div class="card table-wrap">
-      <h2 style="margin-top:0">Abwesenheiten ${year}</h2>
+      <h2>Abwesenheiten ${year}</h2>
       ${list.length ? `<table><thead><tr><th>Zeitraum</th><th>Art</th><th class="num">Tage</th><th>Status</th><th>Hinweise / Entscheidung</th><th></th></tr></thead>
         <tbody>${list.map((a) => `<tr class="${["abgelehnt", "storniert"].includes(a.status) ? "off" : ""}">
           <td style="white-space:nowrap">${esc(period(a))}</td>
@@ -1480,7 +1746,7 @@ async function viewVacSubstitutions() {
   await refreshPendingCount();
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("vertretung")}
-    <div class="card"><h2 style="margin-top:0">Anfragen an Sie</h2>
+    <div class="card"><h2>Anfragen an Sie</h2>
       ${s.open.length ? s.open.map((x) => `<div class="row" style="border-bottom:1px solid var(--line, #ddd);padding:.5rem 0">
         <div><b>${esc(x.user_name)}</b>: ${esc(x.type_label)} ${esc(period(x))}
           <div class="small">Vertretung nötig am <b>${esc(x.days_text)}</b> (${esc(x.group)})${x.team ? " · offene Anfrage an mehrere" : " · an Sie persönlich"}</div></div>
@@ -1489,7 +1755,7 @@ async function viewVacSubstitutions() {
         <button class="stop" data-dec="${x.id}">${x.team ? "Kann nicht" : "Ablehnen"}</button></div>`).join("")
         : `<p class="muted">Keine offenen Anfragen.</p>`}
     </div>
-    <div class="card"><h2 style="margin-top:0">Ihre Zusagen</h2>
+    <div class="card"><h2>Ihre Zusagen</h2>
       ${s.confirmed.length ? `<table><thead><tr><th>für</th><th>Tage</th><th>Stand</th></tr></thead><tbody>
         ${s.confirmed.map((x) => `<tr><td>${esc(x.user_name)}</td><td>${esc(x.days_text)}</td>
           <td>${x.status === "genehmigt" ? `<span class="badge ok">steht fest</span>` : `<span class="badge warn">liegt den Partnern vor</span>`}</td></tr>`).join("")}</tbody></table>`
@@ -1630,7 +1896,7 @@ async function viewVacPending() {
           <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
         </div></div>`;
     }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
-    ${waiting.length ? `<div class="card"><h2 style="margin-top:0">Warten noch auf die Vertretung (${waiting.length})</h2>
+    ${waiting.length ? `<div class="card"><h2>Warten noch auf die Vertretung (${waiting.length})</h2>
       <p class="muted small">Diese Anträge kommen zur Entscheidung, sobald die Vertretung bestätigt hat.</p>
       <table><tbody>${waiting.map((a) => `<tr><td><b>${esc(a.user_name)}</b></td><td>${esc(a.type_label)} ${esc(period(a))}</td>
         <td>${substituteHtml(a)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
@@ -1716,7 +1982,7 @@ async function viewVacExpiry() {
       <a class="btn" href="#/urlaub/resturlaub?jahr=${year - 1}">‹</a><b style="min-width:4rem;text-align:center">${year}</b>
       <a class="btn" href="#/urlaub/resturlaub?jahr=${year + 1}">›</a></div>
     <div class="card">
-      <h2 style="margin-top:0">Resturlaub aus ${year - 1}</h2>
+      <h2>Resturlaub aus ${year - 1}</h2>
       <p class="muted small">${exp ? `Resturlaub verfällt am <b>${esc(exp)}</b> nur bei Personen, die Sie hier darauf hinweisen.
         „Hinweisen“ schickt der Person sofort eine Meldung im Programm; der Zeitpunkt wird gespeichert.
         Bei „nicht melden“ verfällt der Resturlaub nicht. Ein Hinweis lässt sich nicht zurücknehmen.`
@@ -1761,7 +2027,7 @@ async function viewVacExpiry() {
     try {
       await send([{ user_id: +b.dataset.uid, decision: b.dataset.dec }],
         b.dataset.dec === "hinweisen" ? "Hinweis verschickt." : "Gespeichert – kein Verfall.");
-    } catch (e) { toast(e.message); b.disabled = false; }
+    } catch (e) { toast(e.message, "error"); b.disabled = false; }
   });
 }
 
@@ -1829,7 +2095,7 @@ async function viewVacSpecialDays() {
           <td><button class="link danger" data-del="${d.date}">entfernen</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Keine Sondertage eingetragen.</p>`}
     </div>
-    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2 style="margin-top:0">Feiertage NRW ${year + i}</h2>
+    <div class="grid">${[hol, hol2].map((h, i) => `<div class="card"><h2>Feiertage NRW ${year + i}</h2>
       <table><tbody>${h.holidays.map((x) => `<tr><td>${WD[new Date(x.date + "T12:00").getDay()]} ${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>`;
   $("#add").onclick = () => openDialog({
     title: "Sondertag",

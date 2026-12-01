@@ -9,12 +9,13 @@ from datetime import date, datetime, time, timedelta
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from .. import audit, korrektur
+from .. import audit, korrektur, vergessen
 from ..calc import Calculator, month_range, required_break
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db
 from ..holidays import nrw_holidays
 from ..merge import merge_adjacent
+from ..notify import notify, partner_ids
 from ..pdf import month_report_pdf
 from ..timeutil import (day_bounds_utc, from_db, local_today, now_utc, parse_local, to_db,
                         to_local_str)
@@ -143,59 +144,71 @@ def _minute(dt: datetime) -> datetime:
 @router.get("/clock/status")
 def clock_status(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     with db.conn() as c:
-        st = Calculator(c, user.id).status()
+        st = _status(c, user.id)
     st["user"] = {"id": user.id, "display_name": user.display_name}
     return st
+
+
+def _status(c: sqlite3.Connection, uid: int) -> dict:
+    # Bei vergessenem Ausstempeln zählt der laufende Abschnitt nicht weiter (sonst stünden
+    # heute und in der Woche viele Stunden zu viel, bis das Ende nachgetragen ist).
+    row = vergessen.forgotten_entry(c, uid)
+    calc = Calculator(c, uid, now=from_db(row["start_utc"]) if row is not None else None)
+    return vergessen.status_extras(c, uid, calc.status())
 
 
 @router.post("/clock/start")
 def clock_start(data: ClockIn = Body(default_factory=ClockIn),
                 user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
-    now = now_utc()
     with db.tx() as c:
-        if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
-                     "AND deleted_at IS NULL", (user.id,)).fetchone():
-            raise HTTPException(409, "Die Zeiterfassung läuft bereits.")
-        start = now
-        backdated = False
-        if data.start:
-            # Beginn heute um die angegebene Uhrzeit – ohne Bezug auf frühere Tage
-            start = parse_local(f"{local_today().isoformat()}T{data.start}")
-            if start > now + FUTURE_TOLERANCE:
-                raise HTTPException(400, "Der Beginn darf nicht in der Zukunft liegen.")
-            start = min(start, now)
-            backdated = now - start > FUTURE_TOLERANCE
-        else:
-            # Annahme: Beim ersten Einstempeln des Tages wird die Zeit fürs Hochfahren des
-            # Rechners dazugerechnet (Einstellung, Standard 1 Minute) – nicht nach einer Pause
-            # und nicht, wenn der Beginn von Hand eingegeben wurde.
-            lo, _ = day_bounds_utc(local_today())
-            first_today = not c.execute(
-                "SELECT 1 FROM time_entries WHERE user_id = ? AND deleted_at IS NULL "
-                "AND COALESCE(end_utc, start_utc) > ?", (user.id, to_db(lo))).fetchone()
-            extra = _pc_minutes(c, "rechner_minuten_start")
-            if first_today and extra:
-                start = max(now - timedelta(minutes=extra), lo)
-        # nie in einen vorherigen Abschnitt hinein
-        last = c.execute("SELECT MAX(end_utc) FROM time_entries WHERE user_id = ? "
-                         "AND deleted_at IS NULL", (user.id,)).fetchone()[0]
-        if last and from_db(last) > start and not data.start:
-            start = from_db(last)
-        _check_locked(c, start)
-        _validate(c, user.id, start, None, None)
-        cur = c.execute(
-            """INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, updated_at)
-               VALUES (?, ?, NULL, ?, ?, ?)""",
-            (user.id, to_db(start), data.source, to_db(now), to_db(now)),
-        )
-        if backdated:
-            row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
-            audit.log(c, actor_id=user.id, target_user_id=user.id, entity="zeiteintrag",
-                      entity_id=cur.lastrowid, action="nachgetragen", new=_audit_view(row),
-                      reason="Arbeitsbeginn beim Einstempeln geändert")
-        merge_adjacent(c, cur.lastrowid, actor_id=user.id)
+        _start(c, user, data.source, data.start)
     with db.conn() as c:
-        return Calculator(c, user.id).status()
+        return _status(c, user.id)
+
+
+def _start(c: sqlite3.Connection, user: CurrentUser, source: str, start_hm: str | None) -> None:
+    now = now_utc()
+    if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
+                 "AND deleted_at IS NULL", (user.id,)).fetchone():
+        raise HTTPException(409, "Die Zeiterfassung läuft bereits.")
+    start = now
+    backdated = False
+    if start_hm:
+        # Beginn heute um die angegebene Uhrzeit – ohne Bezug auf frühere Tage
+        start = parse_local(f"{local_today().isoformat()}T{start_hm}")
+        if start > now + FUTURE_TOLERANCE:
+            raise HTTPException(400, "Der Beginn darf nicht in der Zukunft liegen.")
+        start = min(start, now)
+        backdated = now - start > FUTURE_TOLERANCE
+    else:
+        # Annahme: Beim ersten Einstempeln des Tages wird die Zeit fürs Hochfahren des
+        # Rechners dazugerechnet (Einstellung, Standard 1 Minute) – nicht nach einer Pause
+        # und nicht, wenn der Beginn von Hand eingegeben wurde.
+        lo, _ = day_bounds_utc(local_today())
+        first_today = not c.execute(
+            "SELECT 1 FROM time_entries WHERE user_id = ? AND deleted_at IS NULL "
+            "AND COALESCE(end_utc, start_utc) > ?", (user.id, to_db(lo))).fetchone()
+        extra = _pc_minutes(c, "rechner_minuten_start")
+        if first_today and extra:
+            start = max(now - timedelta(minutes=extra), lo)
+    # nie in einen vorherigen Abschnitt hinein
+    last = c.execute("SELECT MAX(end_utc) FROM time_entries WHERE user_id = ? "
+                     "AND deleted_at IS NULL", (user.id,)).fetchone()[0]
+    if last and from_db(last) > start and not start_hm:
+        start = from_db(last)
+    _check_locked(c, start)
+    _validate(c, user.id, start, None, None)
+    cur = c.execute(
+        """INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, updated_at)
+           VALUES (?, ?, NULL, ?, ?, ?)""",
+        (user.id, to_db(start), source, to_db(now), to_db(now)),
+    )
+    if backdated:
+        row = c.execute("SELECT * FROM time_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=user.id, entity="zeiteintrag",
+                  entity_id=cur.lastrowid, action="nachgetragen", new=_audit_view(row),
+                  reason="Arbeitsbeginn beim Einstempeln geändert")
+    merge_adjacent(c, cur.lastrowid, actor_id=user.id)
 
 
 @router.post("/clock/stop")
@@ -209,6 +222,11 @@ def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
                         "AND deleted_at IS NULL", (user.id,)).fetchone()
         if row is None:
             raise HTTPException(409, "Die Zeiterfassung läuft gerade nicht.")
+        if vergessen.forgotten_entry(c, user.id, now) is not None:
+            day = from_db(row["start_utc"]).astimezone(TZ).strftime("%d.%m.%Y")
+            raise HTTPException(409, f"Die Zeiterfassung läuft noch vom {day}. Bitte die "
+                                     "Zeiterfassung im Browser öffnen und das Ende für diesen "
+                                     "Tag nachtragen.")
         end = max(now, from_db(row["start_utc"]))
         if data.feierabend:
             end += timedelta(minutes=_pc_minutes(c, "rechner_minuten_ende"))
@@ -219,7 +237,74 @@ def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
                   (to_db(end), to_db(now), row["id"]))
         merge_adjacent(c, row["id"], actor_id=user.id)
     with db.conn() as c:
-        return Calculator(c, user.id).status()
+        return _status(c, user.id)
+
+
+class Forgotten(BaseModel):
+    entry_id: int
+    ende: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$")     # am Tag des Abschnitts
+    pause: int = Field(0, ge=0, le=600)                                 # Minuten ohne Uhrzeit
+    beginn_heute: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    begruendung: str | None = Field(None, max_length=500)
+    source: str = Field("web", pattern="^(web|tray)$")
+
+
+@router.post("/clock/vergessen")
+def clock_forgotten(data: Forgotten, user: CurrentUser = Depends(current_user),
+                    db: Database = Depends(get_db)):
+    """Ausstempeln vergessen: Ende (und ggf. Pause) für den früheren Tag nachtragen und auf
+    Wunsch gleich für heute einstempeln.
+
+    Annahme: Das gilt nicht als Korrektur alter Zeiten, sondern ergänzt einen fehlenden Wert.
+    Es ist daher auch außerhalb der Korrekturfrist möglich (sonst könnte die Person nicht
+    weiterstempeln); die Partner bekommen dann einen Hinweis. Protokolliert wird immer."""
+    now = now_utc()
+    with db.tx() as c:
+        row = vergessen.forgotten_entry(c, user.id, now)
+        if row is None or row["id"] != data.entry_id:
+            raise HTTPException(409, "Es gibt keinen vergessenen Abschnitt (mehr). Bitte die "
+                                     "Seite neu laden.")
+        start = from_db(row["start_utc"])
+        day = start.astimezone(TZ).date()
+        end = parse_local(f"{day.isoformat()}T{data.ende}")
+        if _minute(end) <= _minute(start):
+            raise HTTPException(400, f"Das Ende muss nach dem Beginn "
+                                     f"({to_local_str(start)[11:]} Uhr) liegen.")
+        if data.pause and data.pause >= minutes_between_local(start, end):
+            raise HTTPException(400, "Die Pause ist länger als der ganze Zeitraum.")
+        _check_locked(c, start, end)
+        _validate(c, user.id, start, end, row["id"])
+        outside = vergessen.suggestion(c, user.id, row, now)["ausserhalb_frist"] \
+            and not (user.is_partner or user.is_admin)
+        c.execute("UPDATE time_entries SET end_utc = ?, updated_at = ? WHERE id = ?",
+                  (to_db(end), to_db(now), row["id"]))
+        new = c.execute("SELECT * FROM time_entries WHERE id = ?", (row["id"],)).fetchone()
+        reason = "Ausstempeln vergessen – Ende nachgetragen"
+        if _reason(data.begruendung):
+            reason += f": {_reason(data.begruendung)}"
+        audit.log(c, actor_id=user.id, target_user_id=user.id, entity="zeiteintrag",
+                  entity_id=row["id"], action="geaendert", old=_audit_view(row),
+                  new=_audit_view(new), reason=reason)
+        if data.pause:
+            old_min = _get_day_break(c, user.id, day)
+            _set_day_break(c, actor=user.id, uid=user.id, day=day, minutes=old_min + data.pause,
+                           old_min=old_min, reason=reason)
+        merge_adjacent(c, row["id"], actor_id=user.id)
+        if outside:
+            notify(c, partner_ids(c, exclude=user.id), kind="vergessen",
+                   title=f"{user.display_name}: Ende für den {day.strftime('%d.%m.%Y')} "
+                         "nachgetragen",
+                   body=f"Ausstempeln vergessen, Ende {data.ende} Uhr außerhalb der "
+                        "Korrekturfrist nachgetragen. Details im Änderungsprotokoll.",
+                   link="#/protokoll")
+        if data.beginn_heute:
+            _start(c, user, data.source, data.beginn_heute)
+    with db.conn() as c:
+        return _status(c, user.id)
+
+
+def minutes_between_local(start: datetime, end: datetime) -> int:
+    return int((_minute(end) - _minute(start)).total_seconds() // 60)
 
 
 # ------------------------------------------------------- Einträge/Korrekturen
