@@ -258,3 +258,17 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 67. **Ein Hinweis ist nur bis zum Stichtag möglich und lässt sich nicht zurücknehmen.** „Nicht
     melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
     (nicht die Verwaltung ohne Partnerrolle).
+
+## Datensicherung (0.2.17)
+
+68. **Sicherungsordner und Aufbewahrung** stehen in `daten/sicherung.json`, nicht in der Datenbank –
+    sonst würde eine Wiederherstellung auch die Sicherungseinstellungen zurückdrehen. Standard:
+    `daten/sicherungen`, letzte 30 tägliche Sicherungen. Sicherungen „von Hand“ und „vor
+    Wiederherstellung“ bleiben ebenso viele Tage liegen.
+69. **Sichern und Wiederherstellen darf die Verwaltung** (Personen mit Verwaltungsrecht, auch
+    Partner mit diesem Recht). Wiederherstellen nur nach Eintippen von „WIEDERHERSTELLEN“; vorher
+    wird immer der aktuelle Stand gesichert.
+70. **Nach einer Wiederherstellung bleiben alle angemeldet** (Browser und Tray-Programme), sofern
+    es die Person in der Sicherung gibt. Der Vorgang steht im Änderungsprotokoll.
+71. **Neuinstallationen laufen auf Port 80** (Adresse ohne Portnummer, z. B. `http://zeiterfassung`).
+    Bestehende Installationen behalten bei einer Aktualisierung ihren bisherigen Port.

@@ -680,11 +680,13 @@ const ACTIONS = {
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
+  wiederhergestellt: "wiederhergestellt",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
   gruppe: "Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
+  datensicherung: "Datensicherung",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
@@ -1004,7 +1006,8 @@ function readWeek(f) {
   return { ...out, weekly_minutes: weekly };
 }
 function adminTabs(active) {
-  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"]];
+  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
+    ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 function showPassword(name, pw) {
@@ -1020,6 +1023,7 @@ async function viewAdmin(parts) {
   if (!state.me.is_admin) { app.innerHTML = `<div class="error">Nur für die Verwaltung.</div>`; return; }
   if (parts[0] === "person") return viewAdminPerson(+parts[1]);
   if (parts[0] === "einstellungen") return viewAdminSettings();
+  if (parts[0] === "sicherung") return viewAdminBackups();
   if (parts[0] === "sondertage") { location.hash = "#/urlaub/sondertage"; return; }  // alter Link
   const users = await api("GET", "/api/admin/users");
   app.innerHTML = `
@@ -1248,6 +1252,86 @@ async function viewAdminSettings() {
       toast("Gespeichert.");
     } catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
   };
+}
+
+function fmtSize(b) {
+  if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
+  return `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+async function viewAdminBackups() {
+  const b = await api("GET", "/api/admin/backups");
+  const newest = b.entries[0];
+  const ageH = newest ? (Date.now() - new Date(newest.created).getTime()) / 3600e3 : Infinity;
+  let status;
+  if (b.last_error) {
+    status = `<div class="error">Die letzte Sicherung ist fehlgeschlagen (${esc(fmtDateTime(b.last_error_at))}): ${esc(b.last_error)}</div>`;
+  } else if (!b.folder_reachable) {
+    status = `<div class="error">Der Sicherungsordner ist nicht erreichbar: ${esc(b.effective_folder)}</div>`;
+  } else if (ageH > 48) {
+    status = `<div class="error">${newest ? `Die letzte Sicherung ist vom ${esc(fmtDateTime(newest.created))} – älter als zwei Tage.` : "Es gibt noch keine Sicherung."}
+      Läuft der Server dauerhaft? Mit „Jetzt sichern“ lässt sich sofort eine erstellen.</div>`;
+  } else {
+    status = `<p><span class="badge ok">in Ordnung</span> Letzte Sicherung: ${esc(fmtDateTime(newest.created))}</p>`;
+  }
+  app.innerHTML = `
+    <h1>Verwaltung</h1>${adminTabs("sicherung")}
+    <div class="card" style="max-width:760px">
+      <h2 style="margin-top:0">Stand</h2>
+      ${status}
+      <p class="muted small">Der Server sichert die Datenbank jeden Tag automatisch (die erste Sicherung des Tages entsteht
+        kurz nach dem Start bzw. nach Mitternacht). Aufbewahrt werden die letzten ${esc(b.keep_days)} täglichen Sicherungen.</p>
+      <button class="primary" id="now">Jetzt sichern</button>
+    </div>
+    <form class="card" id="bset" style="max-width:760px">
+      <h2 style="margin-top:0">Einstellungen</h2>
+      <label>Sicherungsordner (leer = Standard: ${esc(b.default_folder)})
+        <input name="folder" value="${esc(b.folder)}" placeholder="z. B. D:\\Sicherung oder \\\\NAS\\Sicherung\\Zeiterfassung"></label>
+      <p class="muted small">Am besten ein anderes Laufwerk oder ein Netzwerkordner (NAS), damit die Sicherung einen
+        Festplattenschaden übersteht. Bei Netzwerkordnern den vollständigen Pfad \\\\Server\\Freigabe angeben, keinen
+        Laufwerksbuchstaben. Beim Speichern prüft das Programm, ob es dort schreiben darf.</p>
+      <label>Wie viele tägliche Sicherungen aufbewahren?
+        <input type="number" name="keep" min="1" max="3650" value="${esc(b.keep_days)}" style="max-width:10rem"></label>
+      <div class="error" hidden></div>
+      <button class="primary">Speichern</button>
+    </form>
+    <div class="card table-wrap" style="max-width:760px">
+      <h2 style="margin-top:0">Vorhandene Sicherungen</h2>
+      <p class="muted small">Ordner: ${esc(b.effective_folder)}</p>
+      ${b.entries.length ? `<table><thead><tr><th>erstellt</th><th>Art</th><th class="num">Größe</th><th></th></tr></thead><tbody>
+        ${b.entries.map((e) => `<tr><td>${esc(fmtDateTime(e.created))}</td><td>${esc(e.kind_label)}</td>
+          <td class="num">${esc(fmtSize(e.size))}</td>
+          <td class="num"><button data-restore="${esc(e.name)}" data-when="${esc(fmtDateTime(e.created))}">Wiederherstellen</button></td></tr>`).join("")}
+        </tbody></table>` : `<p class="muted">Noch keine Sicherung vorhanden.</p>`}
+    </div>`;
+  $("#now").onclick = async (e) => {
+    e.target.disabled = true;
+    try { await api("POST", "/api/admin/backups/now"); toast("Sicherung erstellt."); viewAdminBackups(); }
+    catch (ex) { toast(ex.message); e.target.disabled = false; }
+  };
+  $("#bset").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api("PUT", "/api/admin/backups/settings", { folder: f.folder.value.trim(), keep_days: parseInt(f.keep.value || "30", 10) });
+      toast("Gespeichert.");
+      viewAdminBackups();
+    } catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
+  };
+  app.querySelectorAll("[data-restore]").forEach((btn) => btn.onclick = () => openDialog({
+    title: "Sicherung wiederherstellen",
+    body: `<p><strong>Achtung:</strong> Der gesamte Datenbestand wird auf den Stand vom <strong>${esc(btn.dataset.when)}</strong>
+      zurückgesetzt. Alles, was seitdem erfasst oder geändert wurde (Zeiten, Anträge, Personen …), ist danach nicht mehr da.</p>
+      <p>Vorher wird automatisch eine Sicherung des jetzigen Stands angelegt – die Wiederherstellung lässt sich also
+      rückgängig machen. Anmeldungen und Tray-Programme bleiben angemeldet.</p>
+      <label>Zur Bestätigung bitte <strong>WIEDERHERSTELLEN</strong> eintippen<input name="confirm" autocomplete="off" required></label>`,
+    submitLabel: "Wiederherstellen", danger: true,
+    onSubmit: async (f) => {
+      if (f.confirm.value.trim().toUpperCase() !== "WIEDERHERSTELLEN") throw new Error("Bitte WIEDERHERSTELLEN eintippen.");
+      await api("POST", "/api/admin/backups/restore", { name: btn.dataset.restore, confirm: f.confirm.value });
+      toast("Wiederhergestellt. Der vorherige Stand wurde zusätzlich gesichert.");
+      viewAdminBackups();
+    },
+  }));
 }
 
 /* ------------------------------------------------------- Urlaub & Abwesenheit */

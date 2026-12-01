@@ -11,9 +11,9 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
-from .api import absences, admin, auth, corrections, org, partner, special_days, times
+from .api import absences, admin, backups as backups_api, auth, corrections, org, partner, special_days, times
 from .merge import merge_all
-from .backup import BackupThread
+from .backup import BackupManager, BackupThread
 from .config import Config, load_config
 from .db import Database
 from .security import generate_initial_password, hash_password
@@ -38,13 +38,14 @@ def ensure_first_admin(db: Database, data_dir: Path, port: int = 8080) -> str | 
         audit.log(c, actor_id=None, target_user_id=cur.lastrowid, entity="benutzer",
                   entity_id=cur.lastrowid, action="angelegt",
                   new={"username": "admin", "hinweis": "Erstes Verwaltungskonto"})
+    pt = "" if port == 80 else f":{port}"
     f = data_dir / "ERSTES-ADMIN-PASSWORT.txt"
     f.write_text(
         "Erste Anmeldung an der Zeiterfassung\r\n"
         "====================================\r\n\r\n"
         "1. Im Browser die Adresse des Servers öffnen:\r\n"
-        f"     auf dem Server selbst:   http://localhost:{port}\r\n"
-        f"     von anderen Rechnern:    http://<Servername>:{port}\r\n\r\n"
+        f"     auf dem Server selbst:   http://localhost{pt}\r\n"
+        f"     von anderen Rechnern:    http://<Servername>{pt}   (z. B. http://zeiterfassung)\r\n\r\n"
         f"2. Anmelden mit  Benutzername: admin   Passwort: {pw}\r\n\r\n"
         "3. Das Programm verlangt sofort ein neues, eigenes Passwort.\r\n\r\n"
         "4. Danach diese Datei löschen.\r\n",
@@ -64,11 +65,13 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
     with db.tx() as c:
         merge_all(c)
 
+    backups = BackupManager(config.db_path, config.data_dir, config.backup_days)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         backup = None
         if start_backups:
-            backup = BackupThread(config.db_path, config.backup_dir, config.backup_days)
+            backup = BackupThread(backups)
             backup.start()
         yield
         if backup:
@@ -78,6 +81,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
                   docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
     app.state.db = db
     app.state.config = config
+    app.state.backups = backups
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -100,7 +104,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
         return response
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
-              org.router, special_days.router, corrections.router):
+              org.router, special_days.router, corrections.router, backups_api.router):
         app.include_router(r)
 
     @app.get("/api/health")

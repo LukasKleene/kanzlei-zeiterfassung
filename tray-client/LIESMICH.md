@@ -13,7 +13,7 @@ Benötigt nur Windows 10/11 (enthaltene Windows PowerShell 5.1). Keine Administr
 
 1. Diesen Ordner auf ein Netzlaufwerk kopieren.
 2. Datei `server.txt` anlegen (Vorlage: `server.txt.beispiel`) mit der Serveradresse,
-   z. B. `http://zeiterfassung:8080` – dann fragt das Programm nicht danach.
+   z. B. `http://zeiterfassung` (bzw. mit Portnummer, falls der Server nicht auf Port 80 läuft) – dann fragt das Programm nicht danach.
 3. Jede Person führt einmal **`installieren.cmd`** aus. Das kopiert das Programm nach
    `%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, legt eine Verknüpfung im Autostart an und startet es.
 4. Beim ersten Start meldet man sich mit Benutzername und Passwort an. Danach bleibt das
