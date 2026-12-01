@@ -152,8 +152,9 @@ function renderNav() {
   $("#topbar").hidden = false;
   $("#kanzlei").textContent = state.kanzlei + " · Zeiterfassung";
   document.title = `Zeiterfassung – ${state.kanzlei}`;
-  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"], ["#/protokoll", "Protokoll"]];
-  if (me.role === "partner" || me.is_admin) items.splice(3, 0, ["#/partner", "Übersicht"]);
+  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
+  if (me.role === "partner" || me.is_admin) items.push(["#/partner", "Übersicht"]);
+  if (me.role === "partner") items.push(["#/protokoll", "Protokoll"]);
   if (me.is_admin) items.push(["#/verwaltung", "Verwaltung"]);
   const cur = "#/" + (location.hash.slice(2).split("?")[0].split("/")[0] || "");
   $("#nav").innerHTML = items.map(([h, l]) =>
@@ -610,7 +611,11 @@ function diffHtml(o, n) {
 
 async function viewAudit() {
   const q = query();
-  const isBoss = state.me.role === "partner" || state.me.is_admin;
+  if (state.me.role !== "partner") {
+    app.innerHTML = `<div class="error">Das Änderungsprotokoll ist nur für Partner einsehbar.</div>`;
+    return;
+  }
+  const isBoss = true;
   const users = await loadUsers();
   const params = new URLSearchParams();
   if (q.user) params.set("user_id", q.user);
@@ -674,7 +679,7 @@ async function viewPartner() {
       </table>
       <p class="muted small">Überstundenkonto: Stand Ende letzter Woche. Klick auf eine Zeile öffnet die Monatsansicht.</p>
     </div>
-    <p><a href="#/protokoll">→ Änderungsprotokoll aller Personen</a></p>`;
+    ${state.me.role === "partner" ? `<p><a href="#/protokoll">→ Änderungsprotokoll aller Personen</a></p>` : ""}`;
   $$("[data-user]").forEach((tr) => tr.onclick = () => {
     location.hash = `#/zeiten?monat=${month}&user=${tr.dataset.user}`;
   });

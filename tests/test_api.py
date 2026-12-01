@@ -85,9 +85,10 @@ def test_correction_is_logged_and_visible_to_partners(app, make_user):
     assert changed["old"]["beginn"] == f"{day}T07:00" and changed["new"]["beginn"] == f"{day}T06:45"
     assert changed["reason"] == "Beginn war früher" and changed["actor"] == "Mia"
 
-    # Andere Mitarbeitende sehen das Protokoll von Mia nicht, Mia sieht ihr eigenes
+    # Nur Partner sehen das Protokoll – Mitarbeitende auch nicht ihr eigenes
     assert other.get(f"/api/audit?user_id={mia_id}").status_code == 403
-    assert len(mia.get("/api/audit").json()) >= 3
+    assert mia.get("/api/audit").status_code == 403
+    assert mia.get(f"/api/audit?user_id={mia_id}").status_code == 403
 
 
 def test_adjacent_entries_are_no_overlap(app, make_user):
@@ -251,7 +252,8 @@ def test_clock_start_with_earlier_time(app, make_user):
     assert st.status_code == 200, st.text
     assert st.json()["running_since"] == f"{now.date().isoformat()}T{at}"
     assert mia.post("/api/clock/stop").status_code == 200
-    log = mia.get("/api/audit").json()
+    paula, _ = make_user("paula", role="partner")
+    log = paula.get(f"/api/audit?user_id={mia_id}").json()
     assert log[0]["reason"] == "Arbeitsbeginn beim Einstempeln geändert"
     fut = (now + timedelta(hours=1)).strftime("%H:%M") if now.hour < 23 else None
     if fut:
@@ -319,7 +321,8 @@ def test_backfill_with_break_creates_gap(make_user):
     d = next(x for x in mia.get(f"/api/report/month?monat={month}").json()["days"]
              if x["date"] == day)
     assert d["worked"] == 480 and d["breaks"] == 60 and d["missing_break"] == 0
-    log = mia.get("/api/audit").json()[0]
+    paula, _ = make_user("paula", role="partner")
+    log = paula.get(f"/api/audit?user_id={mia_id}").json()[0]
     assert log["new"]["pause_min"] == 60 and log["new"]["ende"] == f"{day}T17:00"
     assert mia.post("/api/entries", {"start": f"{day}T18:00", "end": f"{day}T18:30",
                                      "break_minutes": 30}).status_code == 400
@@ -412,7 +415,9 @@ def test_rename_user_keeps_data(app, admin_api, make_user):
     assert Api(app).c.post("/api/auth/login", json={"username": "mia", "password": "Mein-Passwort-1"}).status_code == 401
     Api(app).login("mia.müller", "Mein-Passwort-1")
     # Änderung steht im Protokoll
-    log = admin_api.get(f"/api/audit?user_id={uid}")
+    assert admin_api.get(f"/api/audit?user_id={uid}").status_code == 403   # Verwaltung: nein
+    paula, _ = make_user("paula", role="partner")
+    log = paula.get(f"/api/audit?user_id={uid}")
     assert log.status_code == 200 and "Mia.Müller" in log.text
 
 
