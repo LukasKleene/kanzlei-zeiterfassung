@@ -59,10 +59,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ## Urlaub und Abwesenheiten (Etappe 2)
 
 ### Urlaubsanspruch
-22. **Urlaubstage werden in Arbeitstagen der jeweiligen Person gezählt.** Bei einer
-    3-Tage-Woche kostet eine Woche Urlaub 3 Tage. Der Jahresanspruch wird im Sollzeit-Modell
-    ebenfalls in Arbeitstagen dieser Person eingetragen (z. B. 18 statt 30 Tage). Ein Tag zählt
-    als ganzer Urlaubstag, egal wie viele Stunden an diesem Tag zu arbeiten wären.
+22. **Urlaubstage werden als Arbeitstage Mo–Fr gezählt** (siehe auch Punkt 44): eine Woche
+    Urlaub kostet 5 Tage, auch bei Teilzeit. Der Jahresanspruch wird deshalb in 5-Tage-Wochen
+    angegeben (z. B. 30 Tage). Ein Tag zählt als ganzer Urlaubstag und mindert das Wochensoll um 1/5.
 23. **Anspruch anteilig**: Je vollem Kalendermonat der Beschäftigung 1/12 des Jahresanspruchs
     des dann gültigen Sollzeit-Modells, auf halbe Tage aufgerundet. Bei einem Wechsel in Teilzeit
     während des Jahres wird also anteilig gerechnet; bereits erworbene Tage werden nicht umgerechnet.
@@ -125,3 +124,24 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     neuem Antrag, Krankmeldung und Stornierung; die Person bei Entscheidung und bei Einträgen durch
     andere. Für den späteren E-Mail-Versand ist alles vorbereitet (E-Mail-Adresse je Person,
     Versandvermerk je Nachricht); eine E-Mail enthält dann bewusst nur einen kurzen Hinweis.
+
+### Sollzeit (Wochenstunden)
+43. **Die Sollzeit wird nur als Wochenarbeitszeit eingegeben und je Woche (Mo–So) abgerechnet**:
+    gearbeitete Stunden der Woche gegen die Wochenstunden. Wann und an welchen Tagen gearbeitet
+    wird, spielt für das Konto keine Rolle. Das Überstundenkonto zeigt den Stand am Ende der
+    letzten abgeschlossenen Woche; für die laufende Woche wird „gearbeitet“ und „noch offen“ angezeigt.
+44. **Feiertage, Urlaub, Krankheit usw. mindern das Wochensoll um 1/5 je Tag (Mo–Fr)**, z. B. bei
+    40 Wochenstunden um 8 Stunden. Urlaubstage werden entsprechend als Arbeitstage Mo–Fr gezählt.
+    Wer regelmäßig an weniger als 5 Tagen arbeitet, bekommt für den Urlaub trotzdem Mo–Fr gerechnet;
+    der Jahresanspruch ist daher wie bei Vollzeit in 5-Tage-Wochen anzugeben (z. B. 30 Tage).
+45. **Die gesetzlichen Hinweise (Pausen, 10 Stunden, Ruhezeit) bleiben tagesbezogen**, weil das
+    Arbeitszeitgesetz so rechnet.
+46. Ältere Sollzeit-Modelle mit Stunden je Wochentag bleiben gültig und werden als Wochensumme angezeigt.
+
+### Stempeln: Zeit für Hoch- und Herunterfahren des Rechners
+47. **Beim ersten Einstempeln des Tages wird 1 Minute fürs Hochfahren und beim Feierabend 1 Minute
+    fürs Herunterfahren dazugerechnet** (Stempeluhr und Tray-Programm). Nicht bei „Pause“ und beim
+    Weiterarbeiten nach einer Pause, nicht beim Nachtragen und nicht, wenn beim Einstempeln ein
+    früherer Beginn von Hand eingegeben wird. Beide Werte sind unter Verwaltung › Einstellungen
+    einstellbar (0–15 Minuten, 0 = aus). Der Zuschlag steht direkt in Beginn bzw. Ende des Eintrags,
+    ist dort also sichtbar.

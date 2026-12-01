@@ -37,9 +37,11 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
                 "running_since": st["running_since"],
                 "today_worked": st["today"]["net"],
                 "today_target": st["today"]["target"],
+                "week_worked": st["week"]["worked"],
+                "week_target": st["week"]["target"],
                 "today_hints": st["today"]["hints"],
                 "month_diff": sum(d.diff for d in month_days if d.counts),
-                "balance": st["balance_until_yesterday"],
+                "balance": st["balance_until_last_week"],
                 "open_hints": sum(len(d.hints) for d in month_days),
             })
     return out

@@ -10,7 +10,8 @@
    jeden Partner:
    - Rolle „Partner“ für die vier Partner (sehen Übersicht und Protokoll aller Personen).
    - Häkchen „darf verwalten“ für die Person(en), die Benutzer und Sollzeiten pflegen.
-   - Sollzeit je Wochentag (z. B. Teilzeit Mo–Mi je 6 Stunden).
+   - Sollzeit: wöchentliche Arbeitszeit in Stunden (z. B. 40 oder 19,5). Abgerechnet wird je
+     Woche, egal an welchen Tagen gearbeitet wird.
    - „Überstundenkonto ab“: Tag, ab dem das Konto rechnet (z. B. Einführungstag).
    - Nach dem Anlegen wird ein **vorläufiges Passwort** angezeigt – der Person persönlich mitteilen.
 4. Bestehende Überstunden aus der bisherigen Liste: Person öffnen › **+ Buchung** ›
@@ -22,12 +23,12 @@
 
 ## 2. Täglich (alle)
 
-- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“.
+- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“. Beim ersten Einstempeln des Tages und bei „Feierabend“ wird je 1 Minute fürs Hoch- bzw. Herunterfahren des Rechners dazugerechnet (einstellbar).
   Oder über das Uhr-Symbol unten rechts in der Taskleiste (Tray-Programm).
 - **Vor dem Rechnerstart gearbeitet / Stempeln vergessen?** „Zeit nachtragen“ (die übliche
   Arbeitszeit ist vorausgefüllt; für heute genügt der echte Beginn, „Bis“ leer lassen) oder bei einem
   Eintrag „Korrigieren“ – eine Begründung ist freiwillig. Die Änderung wird protokolliert.
-- **Meine Zeiten**: Monatsübersicht mit Soll, Ist, Pausen, Plus/Minus und Hinweisen nach dem
+- **Meine Zeiten**: Monatsübersicht mit Zeiten, Pausen, Wochensummen (Soll, Ist, Plus/Minus) und Hinweisen nach dem
   Arbeitszeitgesetz; „PDF herunterladen“ erzeugt einen einseitigen Nachweis.
 - **Handy**: im Kanzlei-WLAN die Adresse öffnen und „Zum Startbildschirm hinzufügen“.
 
@@ -41,7 +42,7 @@
 ## 4. Urlaub einrichten (Partner oder Verwaltung)
 
 1. **Urlaubstage pro Jahr** stehen im Sollzeit-Modell der Person (Verwaltung › Personen ›
-   Person öffnen). Bei Teilzeit in Arbeitstagen dieser Person (3-Tage-Woche: z. B. 18).
+   Person öffnen), gezählt in Arbeitstagen Mo–Fr (z. B. 30) – auch bei Teilzeit.
 2. **Resturlaub bei Einführung**: Urlaub › Jahresübersicht › Person anklicken › **+ Abweichung**
    › „Resturlaub bei Einführung“. Im Einführungsjahr vorher schon genommene Tage mit
    „Vor Einführung bereits genommen“ eintragen.
