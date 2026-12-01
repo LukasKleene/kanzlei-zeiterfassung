@@ -130,3 +130,12 @@ def test_approved_vacation_credits_target(app, make_user):
     days = calc(app, uid).days(date(2026, 11, 30), date(2026, 12, 1))
     assert days[0].credited == 480 and days[0].diff == 0
     assert days[1].credited == 240 and days[1].diff == -240
+
+
+def test_pdf_text_wrap_fits_width():
+    from zeiterfassung.pdf import text_width, wrap
+    name = "Brockmeier, Faulhaber, Rudolph, Wältring Rechtsanwälte und Notare"
+    assert abs(text_width("Arbeitszeitnachweis", 16, bold=True) - 153.824) < 0.01   # Adobe-Metrik
+    lines = wrap(name, 9.5, 200)
+    assert len(lines) == 2 and " ".join(lines) == name
+    assert all(text_width(line, 9.5) <= 200 for line in lines)
