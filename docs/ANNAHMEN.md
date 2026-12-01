@@ -259,7 +259,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
     (nicht die Verwaltung ohne Partnerrolle).
 
-### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.17)
+### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18)
 68. **Als vergessen gilt ein Abschnitt, der an einem früheren Tag begonnen hat und über 12 Stunden
     läuft.** Arbeit über Mitternacht, die noch keine 12 Stunden läuft, zählt nicht dazu.
 69. **Beim nächsten Öffnen der Stempeluhr erscheint ein Hinweis mit Vorschlag:** Ende = Beginn +

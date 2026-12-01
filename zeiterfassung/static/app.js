@@ -68,9 +68,11 @@ function addDays(iso, n) {
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-function toast(msg) {
+/** Kurzmeldung unten; kind "error" für Fehler (rot). */
+function toast(msg, kind = "") {
   const t = $("#toast");
   t.textContent = msg;
+  t.className = kind;
   t.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { t.hidden = true; }, 3500);
@@ -152,7 +154,7 @@ function renderNav() {
   $("#topbar").hidden = false;
   $("#kanzlei").textContent = state.kanzlei + " · Zeiterfassung";
   document.title = `Zeiterfassung – ${state.kanzlei}`;
-  const items = [["#/", "Stempeluhr"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
+  const items = [["#/", "Start"], ["#/zeiten", "Meine Zeiten"], ["#/urlaub", "Urlaub"]];
   if (me.role === "partner" || me.is_admin) items.push(["#/partner", "Übersicht"]);
   if (me.role === "partner") items.push(["#/anwesenheit", "Anwesenheit"]);
   if (me.role === "partner") items.push(["#/protokoll", "Protokoll"]);
@@ -309,7 +311,12 @@ async function viewClock() {
     const weekWorked = st.week.worked + extra;
     $("#worked").textContent = fmtMin(worked);
     $("#weekWorked").textContent = fmtMin(weekWorked);
-    $("#remaining").textContent = st.week.target ? fmtMin(Math.max(0, st.week.target - weekWorked)) : "–";
+    const target = st.week.target;
+    const saldo = weekWorked - target;
+    $("#weekSaldo").innerHTML = !target ? "kein Wochensoll"
+      : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
+      : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
+    $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
     paintMaxHint(st, worked);
   };
   let dayInfo = "";
@@ -335,18 +342,21 @@ async function viewClock() {
       </div>
       ${st.running ? "" : `<div class="muted small" style="margin-top:.6rem">Schon früher angefangen? Uhrzeit ändern, dann „Starten“.</div>`}
     </div>
-    <div class="grid">
-      <div class="card stat"><div class="label">Diese Woche gearbeitet</div><div class="value" id="weekWorked">–</div>
-        <div class="muted small">Soll diese Woche: ${st.week.target ? fmtMin(st.week.target) : "–"}</div></div>
-      <div class="card stat"><div class="label">Noch offen diese Woche</div><div class="value" id="remaining">–</div></div>
-      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
-        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
-        <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
+    ${t.hints.map((h) => `<div class="hint">⚠ ${esc(h)}</div>`).join("")}
+    <div class="grid stats">
+      <div class="card stat"><div class="label">Diese Woche</div><div class="value" id="weekWorked">–</div>
+        <div class="bar" aria-hidden="true"><span id="weekBar"></span></div>
+        <div class="muted small" id="weekSaldo"></div></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
         <div class="muted small">Stand Ende letzter Woche</div></div>
+      <a class="card stat stat-link" href="#/urlaub" id="ovVacation"><div class="label">Resturlaub ${todayIso().slice(0, 4)}</div>
+        <div class="value">…</div><div class="muted small">&nbsp;</div></a>
+      <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
+        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
+        <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
     </div>
-    ${t.hints.map((h) => `<div class="hint">⚠ ${esc(h)}</div>`).join("")}
+    <div class="grid overview" id="overview"></div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Heute erfasst</h2><span class="spacer"></span>
         <button data-act="add">+ Zeit nachtragen</button></div>
@@ -373,7 +383,9 @@ async function viewClock() {
   };
   showForgotten(st);
   paint();
-  startTimer(tick, 15000);
+  loadOverview();
+  let ticks = 0;
+  startTimer(() => { tick(); if (++ticks % 8 === 0) loadOverview(); }, 15000);
   $$("[data-act=start]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     const at = $("#startAt");
@@ -382,13 +394,13 @@ async function viewClock() {
     try {
       await api("POST", "/api/clock/start", body);
       toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
     if (st.vergessen) return forgottenDialog(st.vergessen);
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message); }
+    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -399,6 +411,98 @@ async function viewClock() {
     entryDialog({ entry: e, userId: state.me.id, onDone: viewClock,
       dayBreak: e.start.slice(0, 10) === t.date ? t.break_duration : undefined });
   });
+}
+
+/* Startseite „Auf einen Blick“: Resturlaub, eigene offene Anträge, Vertretungsanfragen und –
+   nur für Partner – offene Entscheidungen und Anwesenheit. Jede Abfrage darf einzeln scheitern,
+   die Stempeluhr bleibt davon unberührt. */
+async function loadOverview() {
+  const box = $("#overview");
+  if (!box) return;
+  const year = todayIso().slice(0, 4);
+  const soft = (p) => p.catch(() => null);
+  const partner = isPartner();
+  const [acc, absences, corr, subs, pending, pres] = await Promise.all([
+    soft(api("GET", `/api/vacation/account?jahr=${year}`)),
+    soft(api("GET", "/api/absences?status=beantragt")),
+    soft(api("GET", "/api/korrekturantraege?status=beantragt")),
+    soft(api("GET", "/api/substitutions")),
+    partner ? soft(api("GET", "/api/absences/pending")) : null,
+    partner ? soft(api("GET", "/api/partner/anwesenheit")) : null,
+  ]);
+  if (!$("#overview")) return;   // Ansicht inzwischen gewechselt
+
+  const vac = $("#ovVacation");
+  if (vac) {
+    const ok = acc && acc.tracked && acc.has_vacation_days;
+    $(".value", vac).innerHTML = ok ? `${fmtDays(acc.available)} <span class="unit">Tage</span>` : "–";
+    $(".value", vac).classList.toggle("neg", !!ok && acc.available < 0);
+    $(".small", vac).innerHTML = !ok ? "noch kein Urlaubskonto"
+      : acc.carryover_will_expire ? `<span class="neg">${fmtDays(acc.carryover_will_expire)} Tage verfallen am ${esc(fmtDate(acc.carryover_expires))}</span>`
+      : acc.pending ? `beantragt: ${fmtDays(acc.pending)} · danach ${fmtDays(acc.available_after_pending)}`
+      : `geplant: ${fmtDays(acc.planned)} · genommen: ${fmtDays(acc.taken)}`;
+  }
+
+  const item = (href, main, sub = "", badge = "") =>
+    `<li><a href="${href}"><span>${main}${sub ? `<span class="muted small">${sub}</span>` : ""}</span>${badge}</a></li>`;
+  const cards = [];
+
+  // Eigene offene Anträge (Urlaub/Abwesenheit und Korrekturen)
+  const ownAbs = (absences || []).filter((a) => a.user_id === state.me.id);
+  const ownCorr = (corr || []).filter((r) => r.user_id === state.me.id);
+  const own = [
+    ...ownAbs.map((a) => item(`#/urlaub?jahr=${a.start_date.slice(0, 4)}`, `${esc(a.type_label)}: ${esc(period(a))}`,
+      a.waiting_substitute ? "wartet auf die Vertretung" : "liegt den Partnern vor", `<span class="badge warn">offen</span>`)),
+    ...ownCorr.map((r) => item("#/korrekturen", `Korrektur ${esc(fmtDate(r.date))}`, esc(r.kind_label),
+      `<span class="badge warn">offen</span>`)),
+  ];
+  cards.push(`<div class="card">
+    <div class="card-head"><h2>Meine offenen Anträge</h2><a href="#/urlaub" class="small">Urlaub beantragen</a></div>
+    ${own.length ? `<ul class="list">${own.join("")}</ul>` : `<p class="muted empty">Keine offenen Anträge.</p>`}
+  </div>`);
+
+  // Zu erledigen: Vertretungsanfragen an mich; Partner zusätzlich Entscheidungen
+  const todo = [];
+  for (const x of subs?.open || []) {
+    todo.push(item("#/urlaub/vertretung", `Vertretung für ${esc(x.user_name || "Kollegin/Kollege")}`,
+      `${esc(x.days_text || "")}${x.group ? ` · ${esc(x.group)}` : ""}`, `<span class="badge warn">bitte antworten</span>`));
+  }
+  if (partner) {
+    const decide = (pending || []).filter((a) => a.can_decide);
+    const waiting = (pending || []).filter((a) => a.waiting_substitute).length;
+    for (const a of decide.slice(0, 5)) {
+      const n = (a.problems || []).filter((p) => p.level === "problem").length;
+      todo.push(item("#/urlaub/antraege", `${esc(a.user_name)}: ${esc(a.type_label)}`, esc(period(a)),
+        n ? `<span class="badge warn">${n} Problempunkt${n > 1 ? "e" : ""}</span>` : `<span class="badge ok">keine Probleme</span>`));
+    }
+    if (decide.length > 5) todo.push(item("#/urlaub/antraege", `… und ${decide.length - 5} weitere Anträge`));
+    const corrDecide = (corr || []).filter((r) => r.can_decide).length;
+    if (corrDecide) todo.push(item("#/korrekturen", corrDecide === 1 ? "1 Korrekturantrag" : `${corrDecide} Korrekturanträge`,
+      "Zeiten außerhalb des Korrekturzeitraums", `<span class="badge warn">entscheiden</span>`));
+    if (waiting) todo.push(`<li class="muted small note">${waiting === 1 ? "1 Antrag wartet" : `${waiting} Anträge warten`} noch auf die Vertretung.</li>`);
+  }
+  if (partner || todo.length) {
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Zu erledigen</h2>${partner ? `<a href="#/urlaub/antraege" class="small">Alle Anträge</a>` : ""}</div>
+      ${todo.length ? `<ul class="list">${todo.join("")}</ul>` : `<p class="muted empty">Nichts zu entscheiden.</p>`}
+    </div>`);
+  }
+
+  // Partner: Kurzblick Anwesenheit je Gruppe
+  if (pres) {
+    const groups = pres.groups.filter((g) => g.total);
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Anwesenheit jetzt</h2><a href="#/anwesenheit" class="small">Details</a></div>
+      <p class="pres-total"><b>${pres.all.da}</b> ${pres.all.da === 1 ? "Person" : "Personen"} eingestempelt
+        <span class="muted small">· Stand ${esc(pres.updated)} Uhr</span></p>
+      <ul class="list">${groups.map((g) => {
+        const a = g.ampel ? AMPEL[g.ampel] : null;
+        return item("#/anwesenheit", esc(g.name), g.min_present !== null ? `mindestens ${g.min_present} nötig` : "",
+          `<span class="pres-mini">${g.counts.da} von ${g.total}${a ? ` <span class="ampel ${g.ampel}" title="${esc(a[0])}" role="img" aria-label="${esc(a[0])}"></span>` : ""}</span>`);
+      }).join("")}</ul>
+    </div>`);
+  }
+  box.innerHTML = cards.join("");
 }
 
 /* Dialog: Zeit nachtragen / korrigieren / löschen */
@@ -1009,7 +1113,7 @@ async function viewCorrections() {
   $$("[data-reject]").forEach((b) => b.onclick = () => decide(+b.dataset.reject, false));
   $$("[data-withdraw]").forEach((b) => b.onclick = async () => {
     try { await api("POST", `/api/korrekturantraege/${b.dataset.withdraw}/zurueckziehen`); toast("Antrag zurückgezogen."); }
-    catch (e) { toast(e.message); }
+    catch (e) { toast(e.message, "error"); }
     viewCorrections();
   });
 }
@@ -1839,7 +1943,7 @@ async function viewVacExpiry() {
     try {
       await send([{ user_id: +b.dataset.uid, decision: b.dataset.dec }],
         b.dataset.dec === "hinweisen" ? "Hinweis verschickt." : "Gespeichert – kein Verfall.");
-    } catch (e) { toast(e.message); b.disabled = false; }
+    } catch (e) { toast(e.message, "error"); b.disabled = false; }
   });
 }
 
