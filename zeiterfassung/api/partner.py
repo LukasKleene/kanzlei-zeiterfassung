@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..calc import Calculator, month_range
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
+from ..expiry import expiry_reminder
 from ..presence import presence_by_group
 from ..timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
 
@@ -96,6 +97,9 @@ def audit_log(user_id: int | None = None, von: date | None = None, bis: date | N
 
 @router.get("/notifications")
 def notifications(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    if user.is_partner:
+        with db.tx() as c:
+            expiry_reminder(c)
     with db.conn() as c:
         rows = c.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50",
                          (user.id,)).fetchall()
