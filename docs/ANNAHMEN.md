@@ -119,6 +119,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 39. **Gruppen und Regeln pflegen Partner und Verwaltung.** Eine Person kann mehreren Gruppen angehören.
     Die frühere Auswahl „Stelle / Vertretungsgruppe / Team“ hatte keine Wirkung und ist entfallen;
     es gibt nur noch „Gruppen“ (z. B. „Empfang“).
+    Beim **Anlegen einer Person** muss mindestens eine Gruppe gewählt werden (mehrere möglich),
+    sobald es Gruppen gibt. Partner sind davon ausgenommen. Später ändern geht wie bisher über
+    Urlaub › Gruppen & Regeln.
 
 ### Datenschutz
 40. **Wer was sieht** (wird auf dem Server geprüft, nicht nur in der Oberfläche ausgeblendet):

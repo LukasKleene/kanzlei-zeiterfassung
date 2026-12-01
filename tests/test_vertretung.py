@@ -14,6 +14,7 @@ def setup(make_user):
     otto, otto_id = make_user("otto")
     carl, carl_id = make_user("carl")
     paula, _ = make_user("paula", role="partner")
+    dora, _ = make_user("dora")          # nicht in der Gruppe
     g = paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1, "substitute_mode": "immer",
                                        "member_ids": [anna_id, bert_id, otto_id, carl_id]}).json()
     assert g["substitute_mode"] == "immer"
@@ -27,7 +28,6 @@ def setup(make_user):
     g = paula.put(f"/api/org-groups/{g['id']}", {"name": "Empfang", "min_present": 1,
                                                 "substitute_mode": "immer",
                                                 "member_ids": [anna_id, bert_id, otto_id, carl_id]}).json()
-    dora, _ = make_user("dora")          # nicht in der Gruppe
     return dict(dora=dora, anna=anna, bert=bert, otto=otto, carl=carl, paula=paula, otto_id=otto_id,
                 carl_id=carl_id, anna_id=anna_id, group=g)
 
@@ -201,3 +201,20 @@ def test_only_when_otherwise_nobody_there(make_user):
     # „keine“ schaltet es ab
     paula.put(f"/api/org-groups/{g['id']}", grp | {"substitute_mode": "keine"})
     assert need("2027-03-03", "2027-03-10") is None
+
+
+def test_new_employee_needs_group(make_user, admin_api):
+    paula, _ = make_user("paula", role="partner")
+    body = {"username": "neu", "display_name": "Neu", "role": "employee",
+            "tracking_start": "2026-12-01"}
+    assert admin_api.post("/api/admin/users", body).status_code == 200      # noch keine Gruppen
+    g = paula.post("/api/org-groups", {"name": "Empfang"}).json()
+    r = admin_api.post("/api/admin/users", body | {"username": "neu2"})
+    assert r.status_code == 400 and "Gruppe" in r.json()["detail"]
+    assert admin_api.post("/api/admin/users", body | {"username": "neu3", "group_ids": [999]}).status_code == 400
+    r = admin_api.post("/api/admin/users", body | {"username": "neu4", "group_ids": [g["id"]]})
+    assert r.status_code == 200
+    members = paula.get("/api/org-groups").json()[0]["members"]
+    assert [m["id"] for m in members] == [r.json()["user"]["id"]]
+    # Partner ohne Gruppe ist erlaubt
+    assert admin_api.post("/api/admin/users", body | {"username": "p2", "role": "partner"}).status_code == 200

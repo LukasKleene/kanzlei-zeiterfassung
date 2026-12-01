@@ -980,7 +980,9 @@ async function viewAdmin(parts) {
         <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`).join("")}</tbody>
     </table></div>`;
   $$("[data-id]").forEach((tr) => tr.onclick = () => { location.hash = `#/verwaltung/person/${tr.dataset.id}`; });
-  $("#new").onclick = () => openDialog({
+  $("#new").onclick = async () => {
+    const groups = await api("GET", "/api/org-groups");
+    const dlg = openDialog({
     title: "Person anlegen",
     body: `
       <div class="form-grid">
@@ -992,13 +994,19 @@ async function viewAdmin(parts) {
         <label>Überstundenkonto ab<input type="date" name="tracking_start" value="${todayIso()}" required></label>
       </div>
       <label class="check"><input type="checkbox" name="is_admin"> darf Personen und Einstellungen verwalten</label>
+      ${groups.length ? `<div class="label-like">Gruppe / Team <span id="grpreq">(Pflicht, mehrere möglich)</span></div>
+        <div class="checklist">${groups.map((g) => `<label class="check"><input type="checkbox" name="grp" value="${g.id}"> ${esc(g.name)}</label>`).join("")}</div>`
+        : `<p class="muted small">Noch keine Gruppen angelegt (Urlaub › Gruppen & Regeln).</p>`}
       <h2>Sollzeit</h2>
       ${weekInputs({ mon: 480, tue: 480, wed: 480, thu: 480, fri: 480 })}
       <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="30"></label>`,
     submitLabel: "Anlegen",
     onSubmit: async (f) => {
       const week = readWeek(f);
+      const groupIds = $$("input[name=grp]:checked", f).map((x) => +x.value);
+      if (groups.length && f.role.value !== "partner" && !groupIds.length) throw new Error("Bitte mindestens eine Gruppe (Team) auswählen.");
       const body = {
+        group_ids: groupIds,
         username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value,
         is_admin: f.is_admin.checked, personnel_number: f.personnel_number.value.trim() || null,
         entry_date: f.entry_date.value || null, tracking_start: f.tracking_start.value,
@@ -1011,7 +1019,11 @@ async function viewAdmin(parts) {
       setTimeout(() => showPassword(r.user.display_name, r.initial_password), 0);
       return true;
     },
-  });
+    });
+    const f = $("form", dlg);
+    const req = $("#grpreq", dlg);
+    if (req) f.role.onchange = () => { req.textContent = f.role.value === "partner" ? "(optional, mehrere möglich)" : "(Pflicht, mehrere möglich)"; };
+  };
 }
 
 async function viewAdminPerson(id) {
