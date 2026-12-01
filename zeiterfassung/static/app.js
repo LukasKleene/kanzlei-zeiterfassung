@@ -947,12 +947,6 @@ async function viewAccount() {
       <h2>Passwort ändern</h2>
       ${passwordForm("pw")}
     </div>
-    <div class="card">
-      <h2 style="margin-top:0">Auf dem Handy nutzen</h2>
-      <p class="muted small">Im Kanzlei-WLAN diese Adresse im Handy-Browser öffnen und über das Browser-Menü
-        „Zum Startbildschirm hinzufügen“ wählen.</p>
-      <p><code>${esc(location.origin)}</code></p>
-    </div>
     <div class="center"><button id="logout">Abmelden</button>
     <p class="muted small">Programmversion ${esc(state.version || "?")}</p></div>
     </div>`;

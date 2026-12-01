@@ -8,7 +8,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
    und unter Linux/Docker.
 2. **Internet nur bei der Installation** (Python-Pakete laden), nicht im Betrieb. Die
    Oberfläche lädt nichts von außen.
-3. **HTTP im Kanzleinetz ist zunächst akzeptabel**, HTTPS wird empfohlen (Passwörter, Handy-App).
+3. **HTTP im Kanzleinetz ist zunächst akzeptabel**, HTTPS wird empfohlen (Passwörter). Eine Nutzung auf dem Handy ist nicht vorgesehen (nur Gäste-WLAN ohne Zugriff aufs Kanzleinetz).
 4. **Zeitzone** ist immer deutsche Zeit (Europe/Berlin); Sommer-/Winterzeit wird berücksichtigt.
 5. **Browser-Anmeldung** bleibt 14 Tage bestehen (verlängert sich bei Nutzung), das
    Tray-Programm ein Jahr. Nach 5 falschen Passwörtern ist das Konto 10 Minuten gesperrt.

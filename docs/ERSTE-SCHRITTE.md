@@ -30,7 +30,6 @@
   Eintrag „Korrigieren“ – eine Begründung ist freiwillig. Die Änderung wird protokolliert.
 - **Meine Zeiten**: Monatsübersicht mit Zeiten, Pausen, Wochensummen (Soll, Ist, Plus/Minus) und Hinweisen nach dem
   Arbeitszeitgesetz; „PDF herunterladen“ erzeugt einen einseitigen Nachweis.
-- **Handy**: im Kanzlei-WLAN die Adresse öffnen und „Zum Startbildschirm hinzufügen“.
 
 ## 3. Partner
 
