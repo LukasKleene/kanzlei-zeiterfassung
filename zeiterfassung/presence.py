@@ -10,12 +10,14 @@ oder „nicht eingestempelt“. Die Ampel vergleicht „da“ mit der Mindestbes
 * rot  – selbst wenn alle noch nicht Eingestempelten kämen, reicht es nicht
 * ohne Mindestbesetzung: keine Ampel
 
-Personen übergreifender Gruppen (org_group_support, z. B. Auszubildende) zählen bei der
-Gruppe mit, so wie bei der Prüfung „mindestens anwesend“.
+Personen übergreifender Gruppen (org_group_support, z. B. Auszubildende) zählen bei einer
+anderen Gruppe nur an Tagen mit, an denen sie dort als bestätigte Vertretung eingesetzt sind
+(genehmigte Abwesenheit). In ihrer eigenen Gruppe stehen sie dann als „vertritt“.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 from .calc import Calculator
@@ -71,6 +73,31 @@ def ampel(min_present: int | None, counts: dict) -> str | None:
     return "rot"
 
 
+def substitutes_on(c, day: date) -> dict[int, dict[int, str]]:
+    """Wer vertritt am Tag `day` als Mitglied einer übergreifenden Gruppe in einer anderen
+    Gruppe? Grundlage: genehmigte Abwesenheit mit bestätigter Vertretung, deren Vertretungstage
+    `day` enthalten. Ergebnis: {Gruppe: {vertretende Person: vertretene Person}}."""
+    iso = day.isoformat()
+    out: dict[int, dict[int, str]] = {}
+    rows = c.execute(
+        """SELECT a.user_id, a.sub_user_id, a.sub_days, a.start_date, a.end_date,
+                  u.display_name AS absent_name
+           FROM absences a JOIN users u ON u.id = a.user_id
+           WHERE a.status = 'genehmigt' AND a.sub_status = 'bestaetigt'
+             AND a.sub_user_id IS NOT NULL AND a.start_date <= ? AND a.end_date >= ?""",
+        (iso, iso)).fetchall()
+    for r in rows:
+        days = json.loads(r["sub_days"] or "[]")
+        if days and iso not in days:
+            continue
+        for g in c.execute("SELECT group_id FROM org_group_members WHERE user_id = ?",
+                           (r["user_id"],)):
+            gid = g["group_id"]
+            if r["sub_user_id"] in support_members(c, gid):
+                out.setdefault(gid, {})[r["sub_user_id"]] = r["absent_name"]
+    return out
+
+
 def presence_by_group(c, day: date | None = None, now: datetime | None = None) -> dict:
     day = day or local_today()
     now = now or now_utc()
@@ -79,29 +106,48 @@ def presence_by_group(c, day: date | None = None, now: datetime | None = None) -
         st = person_status(c, r["id"], day, now)
         if st is not None:
             people[r["id"]] = st
+    group_rows = c.execute("SELECT id, name, min_present FROM org_groups ORDER BY name").fetchall()
+    names = {g["id"]: g["name"] for g in group_rows}
+    subs = substitutes_on(c, day)
+    away: dict[int, list[str]] = {}          # Person -> Gruppen, in denen sie heute vertritt
+    for gid, helpers in subs.items():
+        for uid in helpers:
+            away.setdefault(uid, []).append(names[gid])
 
-    def block(name, member_ids, min_present=None, gid=None, support=()):
-        """support: Personen übergreifender Gruppen (z. B. Auszubildende) – zählen bei der
-        Mindestbesetzung mit, werden aber als Unterstützung gekennzeichnet."""
+    def block(name, member_ids, min_present=None, gid=None, helpers=None):
+        """helpers: Personen übergreifender Gruppen (z. B. Auszubildende), die heute hier
+        als bestätigte Vertretung eingesetzt sind – nur dann zählen sie hier mit. In ihrer
+        eigenen Gruppe stehen sie an diesem Tag als „vertritt“ (keine Doppelzählung)."""
         own = set(member_ids)
-        members = [people[u] for u in own if u in people]
-        members += [{**people[u], "support": True} for u in set(support) - own if u in people]
+        members = []
+        for u in own:
+            if u not in people:
+                continue
+            m = dict(people[u])
+            if u in away and m["status"] in ("da", "fehlt"):
+                m["status"] = "vertritt"
+                m["detail"] = "vertritt heute in " + ", ".join(sorted(away[u]))
+            members.append(m)
+        for u, absent_name in (helpers or {}).items():
+            if u in people and u not in own:
+                members.append({**people[u], "support": True, "for": absent_name})
         members.sort(key=lambda p: (p.get("support", False), p["display_name"].lower()))
-        counts = {k: 0 for k in ("da", "urlaub", "krank", "abwesend", "frei", "fehlt")}
+        counts = {k: 0 for k in ("da", "urlaub", "krank", "abwesend", "frei", "fehlt", "vertritt")}
         for m in members:
             counts[m["status"]] += 1
         return {"id": gid, "name": name, "min_present": min_present, "counts": counts,
                 "total": len(members), "ampel": ampel(min_present, counts), "members": members}
 
     groups, grouped = [], set()
-    for g in c.execute("SELECT id, name, min_present FROM org_groups ORDER BY name").fetchall():
+    for g in group_rows:
         ids = group_member_ids(c, g["id"])
         grouped.update(ids)
-        groups.append(block(g["name"], ids, g["min_present"], g["id"],
-                            support_members(c, g["id"])))
+        groups.append(block(g["name"], ids, g["min_present"], g["id"], subs.get(g["id"])))
     rest = [u for u in people if u not in grouped]
     if rest:
         groups.append(block("Ohne Gruppe", rest))
-    all_counts = block("Alle", list(people))["counts"]
+    all_counts = {k: 0 for k in ("da", "urlaub", "krank", "abwesend", "frei", "fehlt")}
+    for p in people.values():
+        all_counts[p["status"]] += 1
     return {"date": day.isoformat(), "updated": to_local_str(now)[11:16],
             "groups": groups, "all": all_counts}
