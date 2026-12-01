@@ -812,17 +812,19 @@ async function viewPartner() {
 const PRES = {
   da: ["da", "ok"], fehlt: ["nicht eingestempelt", "warn"], urlaub: ["Urlaub", ""],
   krank: ["krank", "bad"], abwesend: ["abwesend", ""], frei: ["heute frei", ""],
+  vertritt: ["vertritt anderswo", ""],
 };
 const AMPEL = { gruen: ["Besetzung erreicht", "ok"], gelb: ["noch zu wenige eingestempelt", "warn"],
   rot: ["Mindestbesetzung unterschritten", "bad"] };
 function presCounts(c) {
-  return ["da", "fehlt", "urlaub", "krank", "abwesend", "frei"].filter((k) => c[k])
+  return ["da", "fehlt", "urlaub", "krank", "abwesend", "vertritt", "frei"].filter((k) => c[k])
     .map((k) => `<span class="badge ${PRES[k][1]}">${c[k]} ${PRES[k][0]}</span>`).join(" ");
 }
 function presDetail(m) {
   if (m.status === "da") return `seit ${esc(timeOf(m.since))}${m.detail ? ` (${esc(m.detail)})` : ""}`;
   if (m.status === "fehlt") return `nicht eingestempelt${m.detail ? ` (${esc(m.detail)})` : ""}`;
   if (m.status === "frei") return `heute frei (${esc(m.detail)})`;
+  if (m.status === "vertritt") return esc(m.detail);
   return esc(m.detail || PRES[m.status][0]);
 }
 const onPresence = () => (location.hash.slice(1).split("?")[0] || "") === "/anwesenheit";
@@ -847,13 +849,15 @@ async function viewPresence() {
           : `<span class="muted">${g.id === null ? "Personen ohne Gruppe" : "keine Mindestbesetzung festgelegt"}</span>`}</div>
         <div class="small" style="margin-top:.4rem">${presCounts(g.counts)}</div>
         <details data-key="${esc(key)}" ${open.has(key) ? "open" : ""}><summary class="small">Personen</summary>
-          <ul class="pres-list">${g.members.map((m) => `<li><span class="dot ${m.status === "da" ? "on" : ""}"></span>${esc(m.display_name)}${m.support ? ` <span class="badge" title="aus einer übergreifenden Gruppe, zählt mit">hilft aus</span>` : ""}
+          <ul class="pres-list">${g.members.map((m) => `<li><span class="dot ${m.status === "da" ? "on" : ""}"></span>${esc(m.display_name)}${m.support ? ` <span class="badge" title="bestätigte Vertretung aus einer übergreifenden Gruppe, zählt heute hier mit">vertritt ${esc(m.for)}</span>` : ""}
             <span class="muted small">– ${presDetail(m)}</span></li>`).join("") || `<li class="muted">keine Mitglieder</li>`}</ul></details>
       </div>`;
     }).join("")}</div>
     <p class="muted small">„Da“ heißt: gerade eingestempelt. Die Ampel vergleicht das mit der Mindestbesetzung der Gruppe
       (einstellbar unter Urlaub › Gruppen): grün = erreicht, gelb = noch zu wenige eingestempelt, aber noch erreichbar,
-      rot = wegen Urlaub, Krankheit oder anderer Abwesenheit nicht erreichbar. Nur für Partner sichtbar.</p>`;
+      rot = wegen Urlaub, Krankheit oder anderer Abwesenheit nicht erreichbar. Personen aus übergreifenden Gruppen
+      (z. B. Auszubildende) zählen bei einer anderen Gruppe nur an Tagen mit, an denen sie dort als bestätigte Vertretung
+      eingesetzt sind. Nur für Partner sichtbar.</p>`;
   $$("details[data-key]").forEach((d) => d.ontoggle = () => {
     if (d.open) open.add(d.dataset.key); else open.delete(d.dataset.key);
   });

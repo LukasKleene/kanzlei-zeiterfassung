@@ -212,7 +212,9 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
         if not absences:
             continue
         limit, min_present = g["max_absent"], g["min_present"]
-        helpers = support_members(conn, g["id"], exclude={req.user_id, *others})
+        helpers = set(support_members(conn, g["id"], exclude={req.user_id, *others}))
+        own_row = conn.execute("SELECT * FROM absences WHERE id = ?",
+                               (req.exclude_id,)).fetchone() if req.exclude_id else None
         conflict_days: list[date] = []
         overlap_days: list[date] = []
         involved: dict[int, sqlite3.Row] = {}
@@ -228,8 +230,13 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
                 involved.setdefault(a["id"], a)
             n_absent = len(absent) + 1
             too_many = limit is not None and n_absent > limit
+            # Übergreifende Gruppen (z. B. Auszubildende) zählen nur als bestätigte Vertretung
+            # an diesem Tag – für diesen Antrag oder eine der überschneidenden Abwesenheiten.
+            subs = [confirmed_substitute(a, d) for a in (own_row, *absent.values())]
+            subs = [u for u in subs if u in helpers]
             too_few = min_present is not None and (
-                len(others) + 1 - n_absent + _present_count(conn, helpers, d, statuses)) < min_present
+                len(others) + 1 - n_absent + _present_count(conn, sorted(set(subs)), d, statuses)
+            ) < min_present
             if (limit is None and min_present is None) or too_many or too_few:
                 conflict_days.append(d)
         if not overlap_days:
@@ -312,6 +319,16 @@ def support_members(conn: sqlite3.Connection, group_id: int, exclude: set[int] =
            JOIN org_group_members m ON m.group_id = s.support_group_id
            JOIN users u ON u.id = m.user_id
            WHERE s.group_id = ? AND u.active = 1""", (group_id,)) if r["user_id"] not in exclude]
+
+
+def confirmed_substitute(row, d: date) -> int | None:
+    """Person, die für diese Abwesenheit am Tag d als Vertretung bestätigt hat (oder None)."""
+    if row is None or row["sub_status"] != "bestaetigt" or not row["sub_user_id"]:
+        return None
+    days = json.loads(row["sub_days"] or "[]")
+    if days and d.isoformat() not in days:
+        return None
+    return row["sub_user_id"]
 
 
 def _present_count(conn: sqlite3.Connection, uids: list[int], d: date,

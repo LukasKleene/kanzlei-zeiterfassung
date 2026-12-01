@@ -8,7 +8,7 @@ from test_vacation import req
 
 
 def counts(**kw):
-    base = {k: 0 for k in ("da", "urlaub", "krank", "abwesend", "frei", "fehlt")}
+    base = {k: 0 for k in ("da", "urlaub", "krank", "abwesend", "frei", "fehlt", "vertritt")}
     return {**base, **kw}
 
 
@@ -85,20 +85,46 @@ def test_reasons_and_red_light(app, make_user):
     assert g["counts"]["da"] == 1 and g["ampel"] == "rot"
 
 
-def test_support_group_counts_for_group(make_user):
+def test_support_group_counts_only_as_confirmed_substitute(app, make_user):
     anna, anna_id = make_user("anna")
-    azubi, azubi_id = make_user("azubi")
+    bert, bert_id = make_user("bert")
+    eva, eva_id = make_user("eva")
     paula, _ = make_user("paula", role="partner")
-    gid = paula.post("/api/org-groups", {"name": "Auszubildende", "member_ids": [azubi_id]}).json()["id"]
-    r = paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1, "member_ids": [anna_id],
-                                       "support_group_ids": [gid]})
-    assert r.status_code == 200, r.text
-    azubi.post("/api/clock/start")
-    data = paula.get("/api/partner/anwesenheit").json()
-    empfang = next(g for g in data["groups"] if g["name"] == "Empfang")
-    assert empfang["counts"]["da"] == 1 and empfang["ampel"] == "gruen"
-    helper = next(m for m in empfang["members"] if m["id"] == azubi_id)
-    assert helper["support"] is True and helper["status"] == "da"
-    # Azubi ist Mitglied der eigenen Gruppe, nicht „Ohne Gruppe“
-    rest = [m["id"] for g in data["groups"] if g["id"] is None for m in g["members"]]
-    assert azubi_id not in rest
+    azubis = paula.post("/api/org-groups", {"name": "Auszubildende", "member_ids": [eva_id]}).json()
+    paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1, "substitute_mode": "immer",
+                                   "member_ids": [anna_id, bert_id],
+                                   "support_group_ids": [azubis["id"]]})
+    db = app.state.db
+
+    def groups(day):
+        with db.conn() as c:
+            return {g["name"]: g for g in presence_by_group(c, day=day)["groups"]}
+
+    # ohne Vertretungsfall: Eva zählt nur bei den Auszubildenden
+    g = groups(date(2027, 3, 3))
+    assert eva_id not in [m["id"] for m in g["Empfang"]["members"]]
+    assert g["Empfang"]["total"] == 2
+    assert [m["id"] for m in g["Auszubildende"]["members"]] == [eva_id]
+
+    # Anna hat am 03.03. Urlaub, Eva vertritt (bestätigt) – erst nach Genehmigung zählt sie
+    a = anna.post("/api/absences", {"type_code": "urlaub", "start_date": "2027-03-03",
+                                    "end_date": "2027-03-03", "substitute_id": eva_id}).json()
+    assert eva.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 200
+    assert eva_id not in [m["id"] for m in groups(date(2027, 3, 3))["Empfang"]["members"]]
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+
+    g = groups(date(2027, 3, 3))
+    emp = {m["id"]: m for m in g["Empfang"]["members"]}
+    assert emp[anna_id]["status"] == "urlaub"
+    assert emp[eva_id]["support"] is True and emp[eva_id]["for"] == "Anna"
+    assert emp[eva_id]["status"] == "fehlt"          # noch nicht eingestempelt
+    assert g["Empfang"]["counts"]["fehlt"] == 2      # Bert und Eva
+    # bei den Auszubildenden an diesem Tag „vertritt“, nicht doppelt
+    azu = g["Auszubildende"]
+    assert azu["members"][0]["status"] == "vertritt" and "Empfang" in azu["members"][0]["detail"]
+    assert azu["counts"]["vertritt"] == 1 and azu["counts"]["fehlt"] == 0
+
+    # am Tag danach wieder nur bei den Auszubildenden
+    g = groups(date(2027, 3, 4))
+    assert eva_id not in [m["id"] for m in g["Empfang"]["members"]]
+    assert g["Auszubildende"]["members"][0]["status"] == "fehlt"

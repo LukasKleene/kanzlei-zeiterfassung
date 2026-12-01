@@ -232,6 +232,14 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     oder „nicht eingestempelt“. Beantragte, noch nicht genehmigte Abwesenheiten zählen nicht.
 62. **Ampel** gegen „mindestens anwesend“ der Gruppe: grün = erreicht; gelb = zu wenige da, aber mit
     den noch nicht Eingestempelten erreichbar; rot = wegen Abwesenheiten nicht erreichbar. Ohne
-    Mindestbesetzung keine Ampel. Personen übergreifender Gruppen (z. B. Auszubildende) zählen mit
-    und sind als „hilft aus“ markiert. Personen ohne Gruppe stehen unter „Ohne Gruppe“. Die Seite
+    Mindestbesetzung keine Ampel. Personen ohne Gruppe stehen unter „Ohne Gruppe“. Die Seite
     aktualisiert sich alle 30 Sekunden.
+63. **Übergreifende Gruppen nur im Vertretungsfall** (Alexanders Wunsch, Version 0.2.13): Personen
+    aus übergreifenden Gruppen (z. B. Auszubildende) zählen bei einer anderen Gruppe nur an Tagen,
+    an denen sie dort als **bestätigte Vertretung einer genehmigten Abwesenheit** eingesetzt sind
+    (markiert „vertritt Name“). In ihrer eigenen Gruppe stehen sie an diesen Tagen als „vertritt
+    anderswo“ und zählen dort nicht als „da“ – keine Doppelzählung.
+    Genauso bei der Prüfung „mindestens anwesend“ von Urlaubsanträgen: Auszubildende o. Ä. zählen
+    nur an Tagen mit, an denen sie für diesen Antrag oder eine überschneidende Abwesenheit als
+    Vertretung **bestätigt** haben. Vor der Zusage zeigt der Antrag deshalb ggf. den Problempunkt,
+    nach der Zusage wird neu geprüft.
