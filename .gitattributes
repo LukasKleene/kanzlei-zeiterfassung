@@ -1,3 +1,4 @@
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
 *.beispiel text eol=crlf
+zeiterfassung/tray/*.txt text eol=crlf

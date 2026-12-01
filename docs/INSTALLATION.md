@@ -84,9 +84,10 @@ Ohne Namen wird – falls es kein Konto `admin` mehr gibt – das älteste Verwa
 
 ## Tray-Programm auf den Arbeitsplätzen
 
-Siehe [tray-client/LIESMICH.md](../tray-client/LIESMICH.md). Kurz: Ordner `tray-client` auf ein
-Netzlaufwerk legen, `server.txt` mit der Serveradresse dazulegen, jede Person führt einmal
-`installieren.cmd` aus (keine Administratorrechte nötig).
+Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://<server>/api/tray/paket.zip` im Browser
+abrufen und entpacken (die Serveradresse ist schon eingetragen), jede Person führt einmal
+`installieren.cmd` aus (keine Administratorrechte nötig) – oder die IT einmal je PC
+`installieren-alle-benutzer.cmd`. Aktualisierungen holt sich das Programm selbst vom Server.
 
 ## Einstellungen (Umgebungsvariablen)
 

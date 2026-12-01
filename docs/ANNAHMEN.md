@@ -46,9 +46,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     für sie kein Plus/Minus.
 
 ## Tray-Programm
-18. **Erster einfacher Wurf** in Windows PowerShell (keine Installation, keine Admin-Rechte).
-    Fragt einmal täglich beim Start „Arbeitszeit jetzt beginnen?“. Beim Herunterfahren wird
-    **nicht** automatisch ausgestempelt.
+18. In Windows PowerShell 5.1 (keine Installation, keine Admin-Rechte), wird vom Server verteilt
+    und aktualisiert sich selbst. Fragt einmal täglich beim Start bzw. ersten Entsperren
+    „Arbeitszeit jetzt beginnen?“ (nicht an Feiertagen und bei eingetragener Abwesenheit). Beim
+    Herunterfahren mit laufender Zeit hält es Windows an und fragt nach „Feierabend“; es wird
+    **nicht** ungefragt ausgestempelt. Vergessenes Ausstempeln: Als Ende wird der Zeitpunkt
+    vorgeschlagen, an dem der Rechner zuletzt entsperrt benutzt wurde.
 19. Das Tray-Programm konnte in der Entwicklungsumgebung nicht unter Windows ausprobiert
     werden – bitte beim ersten Test besonders darauf achten.
 

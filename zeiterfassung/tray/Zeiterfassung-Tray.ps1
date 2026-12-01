@@ -1,0 +1,758 @@
+﻿﻿<#
+  Kanzlei-Zeiterfassung – Tray-Programm (Uhr-Symbol im Infobereich der Taskleiste)
+
+  Rechtsklick: Arbeit beginnen (auch mit geänderter Startzeit), Pause, Feierabend,
+               Zeiterfassung öffnen, Mit Windows starten, Abmelden, Beenden.
+  Doppelklick: öffnet die Zeiterfassung im Browser.
+
+  Zusätzlich:
+   - Morgens (Programmstart oder erstes Entsperren des Tages): "Arbeitszeit beginnen?" mit
+     änderbarer Startzeit. Ohne Änderung rechnet der Server die Minute fürs Hochfahren dazu.
+   - Beim Herunterfahren mit laufender Zeit: Hinweis mit "Feierabend buchen und herunterfahren".
+   - Wurde das Ausstempeln vergessen: Vorschlag für das Ende (Zeitpunkt, an dem der Rechner
+     zuletzt benutzt wurde) und für den Beginn heute.
+   - Sprechblase kurz vor und bei Erreichen der Höchstarbeitszeit.
+   - Aktualisiert sich selbst vom Zeiterfassungs-Server.
+
+  Benötigt nur Windows PowerShell 5.1 (in Windows 10/11 enthalten), keine Installation, keine
+  Administratorrechte, kein Internet. Die Serveradresse steht in "server.txt". Der
+  Anmeldeschlüssel wird mit der Windows-Datenschutz-API (DPAPI) verschlüsselt im
+  Benutzerprofil gespeichert.
+#>
+param([string]$Programmordner = $PSScriptRoot)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName Microsoft.VisualBasic
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+# ---- Nur eine Instanz je Benutzer
+$createdNew = $false
+$mutex = New-Object System.Threading.Mutex($true, 'Local\KanzleiZeiterfassungTray', [ref]$createdNew)
+if (-not $createdNew) { exit }
+
+$AppName   = 'Kanzlei-Zeiterfassung'
+$DataDir   = Join-Path $env:APPDATA 'Kanzlei-Zeiterfassung'        # Einstellungen, Anmeldung
+$LocalDir  = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'   # Programm (Aktualisierungen)
+$TokenFile = Join-Path $DataDir 'anmeldung.dat'
+$ServerFileUser = Join-Path $DataDir 'server.txt'
+$AskFile   = Join-Path $DataDir 'gefragt-am.txt'
+$ActivityFile = Join-Path $DataDir 'zuletzt-benutzt.txt'
+$NoAutostartFile = Join-Path $DataDir 'kein-autostart.txt'
+$NoShutdownAskFile = Join-Path $DataDir 'beim-herunterfahren-nicht-fragen.txt'
+$LinkName  = 'Kanzlei-Zeiterfassung.lnk'
+New-Item -ItemType Directory -Force -Path $DataDir, $LocalDir | Out-Null
+
+$script:Server = $null
+$script:Token = $null
+$script:Status = $null
+$script:Locked = $false
+$script:Suspended = $false
+$script:DialogOpen = $false
+$script:LastUpdateCheck = [datetime]::MinValue
+$script:ForgottenAsked = $null
+$script:HintsShown = @{}
+
+# ------------------------------------------------- Windows-Nachrichten
+# Kleines Hilfsfenster (unsichtbar), das Herunterfahren, Sperren/Entsperren und Ruhezustand
+# meldet. Läuft im selben Thread wie das Symbol, daher ohne Umwege nutzbar.
+if (-not ('KzNachrichten' -as [type])) {
+    Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+public class KzNachrichten : NativeWindow {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool ShutdownBlockReasonCreate(IntPtr hWnd, string reason);
+    [DllImport("user32.dll")]
+    public static extern bool ShutdownBlockReasonDestroy(IntPtr hWnd);
+    [DllImport("wtsapi32.dll")]
+    static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int flags);
+
+    public event EventHandler Herunterfahren;   // Windows fragt, ob beendet werden darf
+    public event EventHandler Beendet;          // Windows fährt jetzt wirklich herunter
+    public event EventHandler Gesperrt;
+    public event EventHandler Entsperrt;
+    public event EventHandler Ruhezustand;
+    public event EventHandler Aufgewacht;
+    public bool Blockieren;
+
+    public KzNachrichten() {
+        CreateHandle(new CreateParams());
+        try { WTSRegisterSessionNotification(Handle, 0); } catch { }
+    }
+
+    void Melden(EventHandler h) {
+        if (h != null) { try { h(this, EventArgs.Empty); } catch { } }
+    }
+
+    protected override void WndProc(ref Message m) {
+        switch (m.Msg) {
+            case 0x0011:   // WM_QUERYENDSESSION
+                Melden(Herunterfahren);
+                m.Result = Blockieren ? IntPtr.Zero : (IntPtr)1;
+                return;
+            case 0x0016:   // WM_ENDSESSION
+                if (m.WParam != IntPtr.Zero) Melden(Beendet);
+                break;
+            case 0x02B1:   // WM_WTSSESSION_CHANGE
+                if ((int)m.WParam == 7) Melden(Gesperrt);
+                else if ((int)m.WParam == 8) Melden(Entsperrt);
+                break;
+            case 0x0218:   // WM_POWERBROADCAST
+                int w = (int)m.WParam;
+                if (w == 4) Melden(Ruhezustand);
+                else if (w == 7 || w == 0x12) Melden(Aufgewacht);
+                break;
+        }
+        base.WndProc(ref m);
+    }
+}
+'@
+}
+
+# ------------------------------------------------------------------ Hilfen
+function Read-Text([string]$f) {
+    if (Test-Path $f) { try { return ([string](Get-Content $f -Raw)).Trim() } catch { } }
+    return ''
+}
+
+function Get-ServerUrl {
+    foreach ($f in @($ServerFileUser, (Join-Path $Programmordner 'server.txt'),
+                     (Join-Path $PSScriptRoot 'server.txt'))) {
+        $u = Read-Text $f
+        if ($u) { return $u.TrimEnd('/') }
+    }
+    $u = [Microsoft.VisualBasic.Interaction]::InputBox(
+        "Bitte die Adresse des Zeiterfassungs-Servers eingeben`n(erhalten Sie von der Verwaltung, z. B. http://zeiterfassung):",
+        $AppName, 'http://')
+    if (-not $u -or $u -eq 'http://') { return $null }
+    $u = $u.Trim().TrimEnd('/')
+    Set-Content -Path $ServerFileUser -Value $u -Encoding UTF8
+    return $u
+}
+
+function Save-Token([string]$t) {
+    $sec = ConvertTo-SecureString $t -AsPlainText -Force
+    ConvertFrom-SecureString $sec | Set-Content -Path $TokenFile -Encoding ASCII
+}
+
+function Load-Token {
+    if (-not (Test-Path $TokenFile)) { return $null }
+    try {
+        $sec = Get-Content $TokenFile -Raw | ConvertTo-SecureString
+        $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+    } catch { return $null }
+}
+
+function Format-Min([int]$m) {
+    $sign = if ($m -lt 0) { '-' } else { '' }
+    $m = [Math]::Abs($m)
+    return ('{0}{1}:{2:00}' -f $sign, [int][Math]::Floor($m / 60), ($m % 60))
+}
+
+function Has-Prop($obj, [string]$name) {
+    return ($null -ne $obj) -and ($obj.PSObject.Properties.Name -contains $name)
+}
+
+function Invoke-Api([string]$Method, [string]$Path, $Body = $null, [int]$Timeout = 10) {
+    $headers = @{}
+    if ($script:Token) { $headers['Authorization'] = "Bearer $($script:Token)" }
+    $params = @{ Method = $Method; Uri = "$($script:Server)$Path"; Headers = $headers;
+                 TimeoutSec = $Timeout; UseBasicParsing = $true }
+    if ($null -ne $Body) {
+        $params['ContentType'] = 'application/json; charset=utf-8'
+        $params['Body'] = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress))
+    }
+    try {
+        return Invoke-RestMethod @params
+    } catch {
+        $code = $null
+        $detail = $null
+        if ($_.Exception.Response) {
+            $code = [int]$_.Exception.Response.StatusCode
+            try { $detail = ($_.ErrorDetails.Message | ConvertFrom-Json).detail } catch { }
+        }
+        if (-not $detail) { $detail = 'Der Server ist nicht erreichbar. Sind Sie im Kanzleinetz?' }
+        $err = New-Object System.Exception([string]$detail)
+        $err.Data['code'] = $code
+        throw $err
+    }
+}
+
+# Zeitpunkt, an dem der Rechner zuletzt benutzt wurde (nicht gesperrt). Dient als Vorschlag
+# für das Ende, wenn das Ausstempeln vergessen wurde.
+function Save-Activity {
+    try { Set-Content -Path $ActivityFile -Value ((Get-Date).ToString('yyyy-MM-ddTHH:mm')) } catch { }
+}
+
+# ------------------------------------------------------ Selbstaktualisierung
+function Restart-Self {
+    $launcher = Join-Path $Programmordner 'Zeiterfassung.cmd'
+    $tray.Visible = $false
+    try { $mutex.ReleaseMutex(); $mutex.Dispose() } catch { }
+    if (Test-Path $launcher) {
+        Start-Process -FilePath $launcher -WindowStyle Hidden
+    } else {
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden',
+            '-File', "`"$(Join-Path $LocalDir 'Zeiterfassung-Tray.ps1')`"")
+    }
+    [System.Windows.Forms.Application]::Exit()
+}
+
+# Lädt eine neue Fassung vom Server, wenn sich die Prüfsumme unterscheidet.
+# Gibt $true zurück, wenn eine neue Fassung bereitliegt (dann neu starten).
+function Update-Self {
+    $script:LastUpdateCheck = Get-Date
+    try {
+        $v = Invoke-Api 'GET' '/api/tray/version' -Timeout 5
+        if (-not (Has-Prop $v 'sha256') -or -not $v.sha256) { return $false }
+        $mine = (Get-FileHash -Algorithm SHA256 -LiteralPath $PSCommandPath).Hash.ToLower()
+        if ($mine -eq $v.sha256.ToLower()) { return $false }
+        $tmp = Join-Path $LocalDir 'Zeiterfassung-Tray.neu'
+        Invoke-WebRequest -Uri "$($script:Server)/api/tray/datei/Zeiterfassung-Tray.ps1" `
+            -OutFile $tmp -UseBasicParsing -TimeoutSec 20
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower() -ne $v.sha256.ToLower()) {
+            Remove-Item $tmp -ErrorAction SilentlyContinue
+            return $false
+        }
+        Move-Item -Force $tmp (Join-Path $LocalDir 'Zeiterfassung-Tray.ps1')
+        return $true
+    } catch { return $false }
+}
+
+# ------------------------------------------------------------- Dialoge
+function New-Dialog([string]$title, [int]$w, [int]$h) {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = $title
+    $f.ClientSize = New-Object System.Drawing.Size($w, $h)
+    $f.StartPosition = 'CenterScreen'
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.TopMost = $true
+    $f.ShowInTaskbar = $true
+    $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    return $f
+}
+
+function New-Label([string]$text, [int]$x, [int]$y, [int]$w, [int]$h = 0) {
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = $text
+    $l.Location = New-Object System.Drawing.Point($x, $y)
+    if ($h -gt 0) { $l.Size = New-Object System.Drawing.Size($w, $h) }
+    else { $l.MaximumSize = New-Object System.Drawing.Size($w, 0); $l.AutoSize = $true }
+    return $l
+}
+
+function New-Button([string]$text, [int]$x, [int]$y, [int]$w) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.Location = New-Object System.Drawing.Point($x, $y)
+    $b.Size = New-Object System.Drawing.Size($w, 30)
+    return $b
+}
+
+function New-TimePicker([int]$x, [int]$y, [datetime]$value) {
+    $p = New-Object System.Windows.Forms.DateTimePicker
+    $p.Format = 'Custom'; $p.CustomFormat = 'HH:mm'; $p.ShowUpDown = $true
+    $p.Location = New-Object System.Drawing.Point($x, $y)
+    $p.Width = 80
+    $p.Value = $value
+    return $p
+}
+
+function Show-Login {
+    $form = New-Dialog "$AppName – Anmelden" 340 205
+    $l1 = New-Label 'Benutzername' 15 12 300
+    $u = New-Object System.Windows.Forms.TextBox -Property @{ Location = '15,34'; Width = 310; Text = $env:USERNAME }
+    $l2 = New-Label 'Passwort' 15 66 300
+    $p = New-Object System.Windows.Forms.TextBox -Property @{ Location = '15,88'; Width = 310; UseSystemPasswordChar = $true }
+    $msg = New-Label '' 15 118 310 36
+    $msg.ForeColor = [System.Drawing.Color]::Firebrick
+    $ok = New-Button 'Anmelden' 140 162 90
+    $cancel = New-Button 'Abbrechen' 235 162 90
+    $cancel.DialogResult = 'Cancel'
+    $form.Controls.AddRange(@($l1, $u, $l2, $p, $msg, $ok, $cancel))
+    $form.AcceptButton = $ok; $form.CancelButton = $cancel
+    $ok.Add_Click({
+        try {
+            $script:Token = $null
+            $r = Invoke-Api 'POST' '/api/auth/login' @{ username = $u.Text; password = $p.Text;
+                                                       device = $true; label = $env:COMPUTERNAME }
+            if (-not (Has-Prop $r 'token') -or -not $r.token) { throw (New-Object System.Exception([string]$r.detail)) }
+            if ($r.user.must_change_password) {
+                $msg.Text = 'Bitte zuerst im Browser ein eigenes Passwort festlegen, dann hier erneut anmelden.'
+                Start-Process $script:Server
+                return
+            }
+            $script:Token = $r.token
+            Save-Token $r.token
+            $form.DialogResult = 'OK'
+            $form.Close()
+        } catch { $msg.Text = $_.Exception.Message }
+    })
+    $form.Add_Shown({ if ($u.Text) { $p.Focus() } })
+    $script:DialogOpen = $true
+    try { return ($form.ShowDialog() -eq 'OK') } finally { $script:DialogOpen = $false; $form.Dispose() }
+}
+
+# Startzeit abfragen. Rückgabe: $null = abgebrochen, '' = jetzt (Server rechnet die Minute fürs
+# Hochfahren dazu), 'HH:mm' = von Hand geänderter Beginn.
+function Show-StartDialog([bool]$morning) {
+    $resume = $script:Status -and $script:Status.today.entries.Count -gt 0
+    $title = if ($morning) { 'Guten Morgen!' } elseif ($resume) { 'Weiterarbeiten' } else { 'Arbeit beginnen' }
+    $form = New-Dialog "$AppName – $title" 360 175
+    $head = if ($morning) { 'Guten Morgen! Arbeitszeit jetzt beginnen?' }
+            elseif ($resume) { 'Ab wann arbeiten Sie weiter?' } else { 'Ab wann arbeiten Sie heute?' }
+    $l1 = New-Label $head 15 14 330
+    $l1.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold)
+    $l2 = New-Label $(if ($resume) { 'Weiter ab' } else { 'Beginn' }) 15 52 90
+    $picker = New-TimePicker 110 48 (Get-Date)
+    $l3 = New-Label 'Schon früher angefangen, z. B. vor dem Rechnerstart? Dann die Uhrzeit ändern.' 15 84 330
+    $l3.ForeColor = [System.Drawing.Color]::DimGray
+    $ok = New-Button 'Starten' 150 132 95
+    $no = New-Button $(if ($morning) { 'Nicht jetzt' } else { 'Abbrechen' }) 250 132 95
+    $no.DialogResult = 'Cancel'
+    $form.Controls.AddRange(@($l1, $l2, $picker, $l3, $ok, $no))
+    $form.AcceptButton = $ok; $form.CancelButton = $no
+    $script:StartEdited = $false
+    $script:PickerAuto = $false
+    $picker.Add_ValueChanged({ if (-not $script:PickerAuto) { $script:StartEdited = $true } })
+    # Solange nichts geändert wurde, zeigt das Feld die aktuelle Uhrzeit (Dialog bleibt evtl. offen)
+    $tick = New-Object System.Windows.Forms.Timer
+    $tick.Interval = 15000
+    $tick.Add_Tick({ if (-not $script:StartEdited) { $script:PickerAuto = $true; $picker.Value = Get-Date; $script:PickerAuto = $false } })
+    $tick.Start()
+    $ok.Add_Click({ $form.DialogResult = 'OK'; $form.Close() })
+    $script:DialogOpen = $true
+    try {
+        if ($form.ShowDialog() -ne 'OK') { return $null }
+        if (-not $script:StartEdited) { return '' }
+        $hm = $picker.Value.ToString('HH:mm')
+        if ($hm -eq (Get-Date).ToString('HH:mm')) { return '' }
+        return $hm
+    } finally { $tick.Stop(); $tick.Dispose(); $script:DialogOpen = $false; $form.Dispose() }
+}
+
+# Ausstempeln vergessen: Ende vorschlagen (zuletzt benutzt, sonst Vorschlag des Servers),
+# Pause und Beginn heute ebenfalls vorbelegt und änderbar.
+function Show-ForgottenDialog($v) {
+    $day = [datetime]::ParseExact($v.datum, 'yyyy-MM-dd', $null)
+    $begin = [datetime]::ParseExact($v.beginn, 'yyyy-MM-ddTHH:mm', $null)
+    $suggest = $null; $fromPc = $false
+    $act = Read-Text $ActivityFile
+    if ($act) {
+        try {
+            $a = [datetime]::ParseExact($act, 'yyyy-MM-ddTHH:mm', $null)
+            if ($a.Date -eq $day.Date -and $a -gt $begin) { $suggest = $a; $fromPc = $true }
+        } catch { }
+    }
+    if (-not $suggest -and (Has-Prop $v 'ende_vorschlag') -and $v.ende_vorschlag) {
+        try { $suggest = [datetime]::ParseExact($v.ende_vorschlag, 'yyyy-MM-ddTHH:mm', $null) } catch { }
+    }
+    if (-not $suggest) { $suggest = $begin.AddHours(8) }
+    $pause = 0
+    if ((Has-Prop $v 'pause_vorschlag') -and $v.pause_vorschlag) { $pause = [int]$v.pause_vorschlag }
+
+    $de = New-Object System.Globalization.CultureInfo('de-DE')
+    $dayText = $day.ToString('dddd, dd.MM.', $de)
+    $form = New-Dialog "$AppName – Feierabend nachtragen" 420 330
+    $l1 = New-Label "Am $dayText wurde kein Feierabend gebucht." 15 14 390
+    $l1.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold)
+    $why = if ($fromPc) { "Die Zeit läuft seit $($begin.ToString('HH:mm')) Uhr. Ihr Rechner wurde zuletzt um $($suggest.ToString('HH:mm')) Uhr benutzt – das ist als Ende vorgeschlagen." }
+           else { "Die Zeit läuft seit $($begin.ToString('HH:mm')) Uhr. Als Ende ist Beginn plus Sollzeit vorgeschlagen." }
+    $l2 = New-Label "$why Bitte prüfen und bei Bedarf ändern." 15 44 390
+    $l3 = New-Label "Ende am $($day.ToString('dd.MM.'))" 15 112 150
+    $end = New-TimePicker 175 108 $suggest
+    $l4 = New-Label 'Pause an dem Tag (Min.)' 15 146 150
+    $num = New-Object System.Windows.Forms.NumericUpDown -Property @{ Location = '175,142'; Width = 80; Minimum = 0; Maximum = 600; Increment = 5; Value = $pause }
+    $chk = New-Object System.Windows.Forms.CheckBox -Property @{ Location = '15,180'; Width = 160; Text = 'Heute einstempeln ab'; Checked = $true }
+    $start = New-TimePicker 175 178 (Get-Date)
+    $chk.Add_CheckedChanged({ $start.Enabled = $chk.Checked })
+    $note = ''
+    if ((Has-Prop $v 'ausserhalb_frist') -and $v.ausserhalb_frist) {
+        $note = 'Der Tag liegt außerhalb der Korrekturfrist. Die Partner erhalten einen Hinweis.'
+    }
+    $l5 = New-Label $note 15 214 390
+    $l5.ForeColor = [System.Drawing.Color]::DimGray
+    $msg = New-Label '' 15 244 390 30
+    $msg.ForeColor = [System.Drawing.Color]::Firebrick
+    $ok = New-Button 'Übernehmen' 175 286 110
+    $later = New-Button 'Später' 295 286 110
+    $later.DialogResult = 'Cancel'
+    $form.Controls.AddRange(@($l1, $l2, $l3, $end, $l4, $num, $chk, $start, $l5, $msg, $ok, $later))
+    $form.AcceptButton = $ok; $form.CancelButton = $later
+    $ok.Add_Click({
+        $reason = if ($fromPc) { 'Ende nach letzter Benutzung des Rechners (Tray-Programm)' } else { 'Feierabend nachgetragen (Tray-Programm)' }
+        $body = @{ entry_id = [int]$v.entry_id; ende = $end.Value.ToString('HH:mm'); pause = [int]$num.Value;
+                   beginn_heute = $null; begruendung = $reason }
+        if ($chk.Checked) { $body.beginn_heute = $start.Value.ToString('HH:mm') }
+        try {
+            $script:Status = Invoke-Api 'POST' '/api/clock/vergessen' $body
+            Update-Ui
+            $form.DialogResult = 'OK'
+            $form.Close()
+        } catch { $msg.Text = $_.Exception.Message }
+    })
+    $script:DialogOpen = $true
+    try { return ($form.ShowDialog() -eq 'OK') } finally { $script:DialogOpen = $false; $form.Dispose() }
+}
+
+# --------------------------------------------------------------- Symbol
+# Grün mit gelben Zeigern = Zeit läuft, Ocker = Pause, Grau = aus, Grau mit rotem Punkt = keine Verbindung
+function New-StatusIcon([string]$state) {
+    $bmp = New-Object System.Drawing.Bitmap(32, 32)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $g.Clear([System.Drawing.Color]::Transparent)
+    switch ($state) {
+        'on'    { $fill = [System.Drawing.Color]::FromArgb(47, 74, 61);   $hand = [System.Drawing.Color]::FromArgb(236, 185, 0) }
+        'pause' { $fill = [System.Drawing.Color]::FromArgb(176, 128, 32); $hand = [System.Drawing.Color]::White }
+        default { $fill = [System.Drawing.Color]::FromArgb(150, 142, 126); $hand = [System.Drawing.Color]::White }
+    }
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush($fill)), 1, 1, 30, 30)
+    $pen = New-Object System.Drawing.Pen($hand, 3)
+    $g.DrawLine($pen, 16, 16, 16, 7)
+    $g.DrawLine($pen, 16, 16, 23, 20)
+    if ($state -eq 'offline') {
+        $g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)), 18, 18, 14, 14)
+        $g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::Firebrick)), 20, 20, 10, 10)
+    }
+    $g.Dispose()
+    return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+}
+$Icons = @{ on = (New-StatusIcon 'on'); pause = (New-StatusIcon 'pause'); off = (New-StatusIcon 'off'); offline = (New-StatusIcon 'offline') }
+
+$tray = New-Object System.Windows.Forms.NotifyIcon
+$tray.Icon = $Icons.off
+$tray.Text = $AppName
+$tray.Visible = $true
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$miStatus = $menu.Items.Add('Wird geladen …'); $miStatus.Enabled = $false
+$menu.Items.Add('-') | Out-Null
+$miStart   = $menu.Items.Add('Arbeit beginnen')
+$miStartAt = $menu.Items.Add('Arbeit beginnen ab …')
+$miPause   = $menu.Items.Add('Pause')
+$miStop    = $menu.Items.Add('Feierabend')
+$menu.Items.Add('-') | Out-Null
+$miOpen    = $menu.Items.Add('Zeiterfassung öffnen')
+$miAuto    = New-Object System.Windows.Forms.ToolStripMenuItem('Mit Windows starten')
+$miAsk     = New-Object System.Windows.Forms.ToolStripMenuItem('Beim Herunterfahren an Feierabend erinnern')
+$menu.Items.Add($miAuto) | Out-Null
+$menu.Items.Add($miAsk) | Out-Null
+$miLogin   = $menu.Items.Add('Anmelden …')
+$miExit    = $menu.Items.Add('Beenden')
+$miStart.Font = New-Object System.Drawing.Font($miStart.Font, [System.Drawing.FontStyle]::Bold)
+$tray.ContextMenuStrip = $menu
+
+function Show-Balloon([string]$text, [string]$kind = 'Info') {
+    $tray.BalloonTipTitle = $AppName
+    $tray.BalloonTipText = $text
+    $tray.BalloonTipIcon = $kind
+    $tray.ShowBalloonTip(5000)
+}
+
+function Get-RunningSince {
+    $s = [string]$script:Status.running_since
+    if (-not $s) { return '' }
+    if ($s.Substring(0, 10) -eq (Get-Date).ToString('yyyy-MM-dd')) { return $s.Substring(11, 5) }
+    return ([datetime]::ParseExact($s, 'yyyy-MM-ddTHH:mm', $null)).ToString('dd.MM. HH:mm')
+}
+
+function Update-Ui {
+    $st = $script:Status
+    $miLogin.Text = if ($script:Token) { 'Abmelden' } else { 'Anmelden …' }
+    if ($null -eq $st) {
+        $miStatus.Text = if ($script:Token) { 'Keine Verbindung zum Server' } else { 'Nicht angemeldet' }
+        $miStart.Enabled = -not $script:Token; $miStartAt.Enabled = $miStart.Enabled
+        $miPause.Enabled = $false; $miStop.Enabled = $false
+        $tray.Icon = if ($script:Token) { $Icons.offline } else { $Icons.off }
+        $tray.Text = if ($script:Token) { "$AppName – keine Verbindung" } else { "$AppName – nicht angemeldet" }
+        return
+    }
+    $worked = Format-Min $st.today.net
+    $bal = Format-Min $st.balance_until_last_week
+    $hasToday = $st.today.entries.Count -gt 0
+    if ($st.running) {
+        $miStatus.Text = "Läuft seit $(Get-RunningSince) Uhr · heute $worked h"
+        $tray.Icon = $Icons.on
+        $state = 'läuft'
+    } elseif ($hasToday) {
+        $miStatus.Text = "Pause oder Feierabend · heute $worked h"
+        $tray.Icon = $Icons.pause
+        $state = 'Pause'
+    } else {
+        $miStatus.Text = 'Heute noch nicht begonnen'
+        $tray.Icon = $Icons.off
+        $state = 'aus'
+    }
+    $miStart.Text = if ($hasToday) { 'Weiterarbeiten' } else { 'Arbeit beginnen' }
+    $miStartAt.Text = if ($hasToday) { 'Weiterarbeiten ab …' } else { 'Arbeit beginnen ab …' }
+    $miStart.Enabled = -not $st.running
+    $miStartAt.Enabled = -not $st.running
+    $miPause.Enabled = [bool]$st.running
+    $miStop.Enabled = [bool]$st.running
+    $t = "Zeiterfassung: $state · heute $worked · Konto $bal"
+    if ($t.Length -gt 63) { $t = $t.Substring(0, 63) }   # Windows-Grenze für Tooltips
+    $tray.Text = $t
+}
+
+function Refresh-Status {
+    if (-not $script:Token) { $script:Status = $null; Update-Ui; return }
+    try {
+        $script:Status = Invoke-Api 'GET' '/api/clock/status'
+    } catch {
+        $script:Status = $null
+        if ($_.Exception.Data['code'] -eq 401) {
+            $script:Token = $null
+            Remove-Item $TokenFile -ErrorAction SilentlyContinue
+            Show-Balloon 'Bitte neu anmelden (Rechtsklick auf das Uhr-Symbol › Anmelden).' 'Warning'
+        }
+    }
+    Update-Ui
+    Show-Hints
+}
+
+# Sprechblasen, die der Server liefert (z. B. Höchstarbeitszeit) – je Text einmal am Tag
+function Show-Hints {
+    $st = $script:Status
+    if (-not (Has-Prop $st 'hoechstarbeitszeit')) { return }
+    $h = $st.hoechstarbeitszeit
+    if (-not (Has-Prop $h 'hinweis') -or -not $h.hinweis) { return }
+    $key = (Get-Date).ToString('yyyy-MM-dd') + '|' + $h.hinweis
+    if ($script:HintsShown.ContainsKey($key)) { return }
+    $script:HintsShown[$key] = $true
+    Show-Balloon ([string]$h.hinweis) 'Warning'
+}
+
+function Ensure-Login {
+    if ($script:Token) { return $true }
+    if (Show-Login) { Refresh-Status; return $true }
+    return $false
+}
+
+function Do-Start([string]$at) {
+    try {
+        $body = @{ source = 'tray' }
+        if ($at) { $body.start = $at }
+        $script:Status = Invoke-Api 'POST' '/api/clock/start' $body
+        Update-Ui
+        Show-Balloon $(if ($at) { "Arbeitszeit läuft seit $at Uhr." } else { 'Arbeitszeit läuft.' })
+    } catch {
+        Show-Balloon $_.Exception.Message 'Error'
+        Refresh-Status
+    }
+}
+
+function Do-Stop([bool]$feierabend) {
+    try {
+        $script:Status = Invoke-Api 'POST' '/api/clock/stop' @{ feierabend = $feierabend }
+        Update-Ui
+        Show-Balloon $(if ($feierabend) { 'Feierabend gebucht. Schönen Abend!' } else { 'Pause – gute Erholung!' })
+        return $true
+    } catch {
+        Show-Balloon $_.Exception.Message 'Error'
+        Refresh-Status
+        return $false
+    }
+}
+
+# Morgens fragen bzw. vergessenes Ausstempeln klären. Aufruf beim Start, beim Entsperren
+# und nach dem Ruhezustand.
+function Check-Day {
+    if ($script:DialogOpen -or $script:Locked -or $script:Suspended -or -not $script:Status) { return }
+    $st = $script:Status
+    if ((Has-Prop $st 'vergessen') -and $st.vergessen) {
+        if ($script:ForgottenAsked -eq $st.vergessen.entry_id) { return }
+        $script:ForgottenAsked = $st.vergessen.entry_id
+        [void](Show-ForgottenDialog $st.vergessen)
+        return
+    }
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    if ($st.running -or $st.today.entries.Count -gt 0) { return }
+    if ($st.today.holiday -or $st.today.absence) { return }     # Feiertag, Urlaub, krank …
+    if ((Read-Text $AskFile) -eq $today) { return }
+    Set-Content -Path $AskFile -Value $today
+    $at = Show-StartDialog $true
+    if ($null -ne $at) { Do-Start $at }
+}
+
+# ------------------------------------------------------------- Autostart
+function Get-LinkPaths {
+    return @((Join-Path ([Environment]::GetFolderPath('Startup')) $LinkName),
+             (Join-Path ([Environment]::GetFolderPath('CommonStartup')) $LinkName))
+}
+function Test-AutostartLink { foreach ($p in (Get-LinkPaths)) { if (Test-Path $p) { return $true } }; return $false }
+
+function Update-OptionChecks {
+    $miAuto.Checked = (Test-AutostartLink) -and -not (Test-Path $NoAutostartFile)
+    $miAsk.Checked = -not (Test-Path $NoShutdownAskFile)
+}
+
+$miAuto.Add_Click({
+    if ($miAuto.Checked) {
+        Set-Content -Path $NoAutostartFile -Value 'Autostart ausgeschaltet'
+    } else {
+        Remove-Item $NoAutostartFile -ErrorAction SilentlyContinue
+        if (-not (Test-AutostartLink)) {
+            try {
+                $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-LinkPaths)[0])
+                $s.TargetPath = Join-Path $Programmordner 'Zeiterfassung.cmd'
+                $s.Arguments = '/autostart'
+                $s.WorkingDirectory = $Programmordner
+                $s.WindowStyle = 7
+                $s.Description = $AppName
+                $s.Save()
+            } catch { Show-Balloon 'Autostart konnte nicht eingerichtet werden.' 'Error' }
+        }
+    }
+    Update-OptionChecks
+})
+$miAsk.Add_Click({
+    if ($miAsk.Checked) { Set-Content -Path $NoShutdownAskFile -Value 'nicht fragen' }
+    else { Remove-Item $NoShutdownAskFile -ErrorAction SilentlyContinue }
+    Update-OptionChecks
+})
+
+# --------------------------------------------------------- Herunterfahren
+$msgWin = New-Object KzNachrichten
+$ShutdownReason = 'Die Arbeitszeit läuft noch. Bitte zuerst Feierabend buchen.'
+
+function Release-Shutdown {
+    $msgWin.Blockieren = $false
+    try { [void][KzNachrichten]::ShutdownBlockReasonDestroy($msgWin.Handle) } catch { }
+}
+
+function Show-ShutdownDialog {
+    $form = New-Dialog "$AppName – Rechner herunterfahren" 430 175
+    $l1 = New-Label 'Die Arbeitszeit läuft noch.' 15 14 400
+    $l1.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold)
+    $l2 = New-Label "Sie arbeiten seit $(Get-RunningSince) Uhr. Soll vor dem Herunterfahren Feierabend gebucht werden?" 15 44 400
+    $b1 = New-Button 'Feierabend + herunterfahren' 15 92 195
+    $b2 = New-Button 'Feierabend + neu starten' 220 92 195
+    $b3 = New-Button 'Zeit weiterlaufen lassen' 15 132 195
+    $b4 = New-Button 'Abbrechen' 220 132 195
+    $form.Controls.AddRange(@($l1, $l2, $b1, $b2, $b3, $b4))
+    $form.CancelButton = $b4
+    $script:ShutdownChoice = 'cancel'
+    $b1.Add_Click({ $script:ShutdownChoice = 'shutdown'; $form.Close() })
+    $b2.Add_Click({ $script:ShutdownChoice = 'restart'; $form.Close() })
+    $b3.Add_Click({ $script:ShutdownChoice = 'continue'; $form.Close() })
+    $b4.Add_Click({ $script:ShutdownChoice = 'cancel'; $form.Close() })
+    $form.Add_Shown({ try { [void][KzNachrichten]::ShutdownBlockReasonCreate($form.Handle, $ShutdownReason) } catch { }; $form.Activate() })
+    $script:DialogOpen = $true
+    try { [void]$form.ShowDialog() } finally { $script:DialogOpen = $false; $form.Dispose() }
+    Release-Shutdown
+    switch ($script:ShutdownChoice) {
+        'shutdown' { if (Do-Stop $true) { Start-Process shutdown.exe -ArgumentList '/s', '/t', '0' -WindowStyle Hidden } }
+        'restart'  { if (Do-Stop $true) { Start-Process shutdown.exe -ArgumentList '/r', '/t', '0' -WindowStyle Hidden } }
+        'continue' { Show-Balloon 'Die Zeit läuft weiter. Sie können den Rechner jetzt herunterfahren.' }
+        default    { }
+    }
+}
+
+$shutdownTimer = New-Object System.Windows.Forms.Timer
+$shutdownTimer.Interval = 200
+$shutdownTimer.Add_Tick({ $shutdownTimer.Stop(); Show-ShutdownDialog })
+
+$msgWin.add_Herunterfahren({
+    Save-Activity
+    $ask = -not (Test-Path $NoShutdownAskFile)
+    if ($ask -and $script:Status -and $script:Status.running -and -not $script:DialogOpen) {
+        # Herunterfahren aufhalten, Windows zeigt den Grund an; danach unser Dialog
+        $msgWin.Blockieren = $true
+        try { [void][KzNachrichten]::ShutdownBlockReasonCreate($msgWin.Handle, $ShutdownReason) } catch { }
+        $shutdownTimer.Start()
+    } elseif (-not $script:DialogOpen) {
+        $msgWin.Blockieren = $false
+    }
+})
+$msgWin.add_Beendet({ Save-Activity })
+$msgWin.add_Gesperrt({ Save-Activity; $script:Locked = $true })
+$msgWin.add_Ruhezustand({ Save-Activity; $script:Suspended = $true })
+$onWake = {
+    $script:Locked = $false
+    $script:ForgottenAsked = $null
+    Save-Activity
+    Refresh-Status
+    Check-Day
+}
+$msgWin.add_Entsperrt($onWake)
+$msgWin.add_Aufgewacht({
+    $script:Suspended = $false
+    Refresh-Status
+    Check-Day      # nur wenn nicht gesperrt; sonst beim Entsperren
+})
+
+# --------------------------------------------------------------- Aktionen
+$miStart.Add_Click({
+    if (-not (Ensure-Login)) { return }
+    if ($script:Status -and $script:Status.running) { return }
+    Do-Start ''
+})
+$miStartAt.Add_Click({
+    if (-not (Ensure-Login)) { return }
+    $at = Show-StartDialog $false
+    if ($null -ne $at) { Do-Start $at }
+})
+$miPause.Add_Click({ [void](Do-Stop $false) })
+$miStop.Add_Click({ [void](Do-Stop $true) })
+$miOpen.Add_Click({ Start-Process $script:Server })
+$tray.Add_DoubleClick({ Start-Process $script:Server })
+$menu.Add_Opening({ Update-OptionChecks })
+$miLogin.Add_Click({
+    if ($script:Token) {
+        try { Invoke-Api 'POST' '/api/auth/logout' | Out-Null } catch { }
+        $script:Token = $null
+        Remove-Item $TokenFile -ErrorAction SilentlyContinue
+        $script:Status = $null
+        Update-Ui
+    } else {
+        if (Ensure-Login) { Check-Day }
+    }
+})
+$miExit.Add_Click({
+    if ($script:Status -and $script:Status.running) {
+        $a = [System.Windows.Forms.MessageBox]::Show(
+            "Die Arbeitszeit läuft noch (das Beenden des Symbols hält sie nicht an).`n`nJetzt Feierabend buchen?",
+            $AppName, 'YesNoCancel', 'Question')
+        if ($a -eq 'Cancel') { return }
+        if ($a -eq 'Yes') { [void](Do-Stop $true) }
+    }
+    $tray.Visible = $false
+    [System.Windows.Forms.Application]::Exit()
+})
+
+# ------------------------------------------------------------------ Start
+$script:Server = Get-ServerUrl
+if (-not $script:Server) { $tray.Visible = $false; exit }
+if (Update-Self) { Restart-Self; exit }
+$script:Token = Load-Token
+Update-OptionChecks
+if (-not $script:Token) { [void](Show-Login) }
+Refresh-Status
+Save-Activity
+Check-Day
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 60000
+$timer.Add_Tick({
+    if (-not $script:Locked -and -not $script:Suspended) { Save-Activity }
+    if ($script:Token) { Refresh-Status }
+    # Alle 4 Stunden nach einer neuen Fassung sehen (nicht während eines Dialogs)
+    if (-not $script:DialogOpen -and ((Get-Date) - $script:LastUpdateCheck).TotalHours -ge 4) {
+        if (Update-Self) { Restart-Self }
+    }
+})
+$timer.Start()
+
+[System.Windows.Forms.Application]::Run()
+$timer.Stop()
+$tray.Visible = $false
+$tray.Dispose()
+try { $msgWin.DestroyHandle() } catch { }
+try { $mutex.ReleaseMutex() } catch { }
