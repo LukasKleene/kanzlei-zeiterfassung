@@ -7,20 +7,23 @@
 
   Aufruf (PowerShell als Administrator, im entpackten Projektordner):
      powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
-  Optional:  -Ziel D:\Zeiterfassung  -Port 8080
+  Optional:  -Ziel D:\Zeiterfassung  -Port 80
+  Ohne -Port: bei einer Neuinstallation Port 80 (Adresse ohne Portnummer, z. B.
+  http://zeiterfassung), bei einer Aktualisierung der bisher eingestellte Port.
 
   Das Skript
    - kopiert das Programm nach <Ziel>\programm und legt <Ziel>\daten an,
    - richtet eine eigene Python-Umgebung ein,
    - registriert eine geplante Aufgabe "Kanzlei-Zeiterfassung", die den Server bei
      jedem Systemstart automatisch startet (und bei Absturz neu startet),
-   - öffnet den Port in der Windows-Firewall (nur Domänen-/privates Netz),
+   - öffnet den Port in der Windows-Firewall (nur Domänen-/privates Netz, nur lokales Subnetz),
+   - schaltet Standby/Ruhezustand im Netzbetrieb ab (der Server muss dauerhaft laufen),
    - startet den Server und zeigt das erste Admin-Passwort an.
   Erneutes Ausführen aktualisiert das Programm; die Daten bleiben erhalten.
 #>
 param(
     [string]$Ziel = 'C:\Kanzlei-Zeiterfassung',
-    [int]$Port = 8080
+    [int]$Port = 0
 )
 $ErrorActionPreference = 'Stop'
 $Quelle = Resolve-Path (Join-Path $PSScriptRoot '..\..')
@@ -36,6 +39,16 @@ $NeueVersion = Get-Version "$Quelle\zeiterfassung\__init__.py"
 if (-not $NeueVersion) { throw "Im Ordner $Quelle wurde kein Programm gefunden. Bitte das Skript aus dem entpackten Ordner starten." }
 $AlteVersion = Get-Version "$Ziel\programm\zeiterfassung\__init__.py"
 
+# Port: angegeben > bisher in server-starten.cmd eingestellt > 80
+$StartCmd = "$Ziel\server-starten.cmd"
+$BisherPort = $null
+if (Test-Path $StartCmd) {
+    $m = Select-String -Path $StartCmd -Pattern '^\s*set KZ_PORT=(\d+)' | Select-Object -First 1
+    if ($m) { $BisherPort = [int]$m.Matches[0].Groups[1].Value }
+}
+if ($Port -le 0) { $Port = if ($BisherPort) { $BisherPort } else { 80 } }
+$PortTeil = if ($Port -eq 80) { '' } else { ":$Port" }
+
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Bitte PowerShell "Als Administrator ausführen".'
@@ -49,6 +62,7 @@ if (-not $py) { throw 'Python wurde nicht gefunden. Bitte zuerst Python 3.11+ f�
 Write-Host ''
 Write-Host "Neue Version:        $NeueVersion  (aus $Quelle)"
 if ($AlteVersion) { Write-Host "Bisher installiert:  $AlteVersion" }
+Write-Host "Port:                $Port"
 Write-Host "Installiere nach $Ziel ..."
 New-Item -ItemType Directory -Force -Path "$Ziel\programm", "$Ziel\daten" | Out-Null
 
@@ -103,6 +117,10 @@ for ($i = 0; $i -lt 15; $i++) {
     Start-Sleep -Seconds 1
     if (-not (Get-PortProzesse)) { $frei = $true; break }
 }
+if ((Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $_.OwningProcess -eq 4 })) {
+    throw "Port $Port wird von Windows selbst belegt (meist IIS/Webserver-Rolle oder ein anderer Dienst über http.sys). Bitte diesen Dienst beenden oder das Skript mit einem anderen Port starten, z. B. -Port 8080."
+}
 if (-not $frei) {
     $belegt = (Get-PortProzesse | ForEach-Object { $p = Get-Process -Id $_ -ErrorAction SilentlyContinue; "$_ ($($p.Path))" }) -join ', '
     throw "Port $Port ist noch belegt (Prozess: $belegt). Bitte den Rechner neu starten und das Skript dann erneut ausführen."
@@ -142,8 +160,13 @@ rem set KZ_SSL_KEY=$Ziel\daten\schluessel.pem
 cd /d "$Ziel\programm"
 "$Ziel\venv\Scripts\python.exe" -m zeiterfassung >> "$Ziel\daten\server.log" 2>&1
 "@
-if (-not (Test-Path "$Ziel\server-starten.cmd")) {
-    Set-Content -Path "$Ziel\server-starten.cmd" -Value $start -Encoding ASCII
+if (-not (Test-Path $StartCmd)) {
+    Set-Content -Path $StartCmd -Value $start -Encoding ASCII
+} elseif ($BisherPort -ne $Port) {
+    # Nur die Port-Zeile ändern, eigene Anpassungen (z. B. HTTPS) bleiben erhalten
+    $zeilen = Get-Content $StartCmd | ForEach-Object { if ($_ -match '^\s*set KZ_PORT=') { "set KZ_PORT=$Port" } else { $_ } }
+    Set-Content -Path $StartCmd -Value $zeilen -Encoding ASCII
+    Write-Host "Port in server-starten.cmd auf $Port geändert."
 }
 
 # Geplante Aufgabe: beim Systemstart, als SYSTEM, Neustart bei Fehler
@@ -152,17 +175,36 @@ $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
-    -Settings $settings -Description 'Zeiterfassung der Kanzlei (Server)' -Force | Out-Null
-
-# Firewall: nur im Firmen-/Privatnetz
-if (-not (Get-NetFirewallRule -DisplayName $TaskName -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName $TaskName -Direction Inbound -Protocol TCP -LocalPort $Port `
-        -Action Allow -Profile Domain, Private | Out-Null
+# Läuft die Aufgabe bereits unter einem eigenen Konto (z. B. für Sicherungen auf ein NAS, siehe
+# docs/INSTALLATION.md), bleibt sie unverändert – sonst ginge das gespeicherte Kennwort verloren.
+$Konto = if ($task) { $task.Principal.UserId } else { $null }
+$eigenesKonto = $Konto -and ($Konto -notmatch '^(NT AUTHORITY\\)?SYSTEM$') -and ($Konto -ne 'S-1-5-18')
+if ($eigenesKonto) {
+    Write-Host "Geplante Aufgabe läuft unter dem Konto $Konto – bleibt so."
+} else {
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
+        -Settings $settings -Description 'Zeiterfassung der Kanzlei (Server)' -Force | Out-Null
 }
+
+# Firewall: nur im Firmen-/Privatnetz und nur aus dem eigenen Netz (kein Zugriff von außen)
+$regel = Get-NetFirewallRule -DisplayName $TaskName -ErrorAction SilentlyContinue
+if (-not $regel) {
+    New-NetFirewallRule -DisplayName $TaskName -Direction Inbound -Protocol TCP -LocalPort $Port `
+        -RemoteAddress LocalSubnet -Action Allow -Profile Domain, Private | Out-Null
+} else {
+    $regel | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol TCP -LocalPort $Port
+    $regel | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet
+}
+
+# Kein Standby/Ruhezustand im Netzbetrieb – sonst ist die Zeiterfassung plötzlich weg
+try {
+    & powercfg.exe /change standby-timeout-ac 0 | Out-Null
+    & powercfg.exe /change hibernate-timeout-ac 0 | Out-Null
+} catch { Write-Host 'Hinweis: Energieoptionen konnten nicht gesetzt werden – bitte Standby von Hand abschalten.' }
 
 # Datenordner nur für Administratoren und SYSTEM
 icacls "$Ziel\daten" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+if ($eigenesKonto) { icacls "$Ziel\daten" /grant:r "$($Konto):(OI)(CI)F" | Out-Null }
 
 Enable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
 Start-ScheduledTask -TaskName $TaskName
@@ -170,7 +212,7 @@ Write-Host 'Server wird gestartet ...'
 $laufend = $null
 for ($i = 0; $i -lt 40; $i++) {
     Start-Sleep -Seconds 1
-    try { $laufend = (Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 2).version; break } catch { }
+    try { $laufend = (Invoke-RestMethod "http://127.0.0.1$PortTeil/api/health" -TimeoutSec 2).version; break } catch { }
 }
 if (-not $laufend) {
     Write-Host ''
@@ -194,12 +236,12 @@ if ($laufend -ne $NeueVersion) {
 
 $pwFile = "$Ziel\daten\ERSTES-ADMIN-PASSWORT.txt"
 if (Test-Path $pwFile) { Write-Host ''; Get-Content $pwFile -Encoding UTF8 }
-$url = "http://$($env:COMPUTERNAME):$Port"
+$url = "http://$($env:COMPUTERNAME)$PortTeil"
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Green
 Write-Host " Fertig. Die Zeiterfassung läuft jetzt in Version $laufend." -ForegroundColor Green
 Write-Host " Im Browser öffnen:  $url" -ForegroundColor Green
-Write-Host " (auf diesem Rechner auch: http://localhost:$Port)" -ForegroundColor Green
+Write-Host " (auf diesem Rechner auch: http://localhost$PortTeil)" -ForegroundColor Green
 Write-Host ' Im Browser einmal Strg+F5 drücken, damit die neue Oberfläche geladen wird.' -ForegroundColor Green
 Write-Host '============================================================' -ForegroundColor Green
-Start-Process "http://localhost:$Port"
+Start-Process "http://localhost$PortTeil"

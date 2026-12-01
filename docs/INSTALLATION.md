@@ -1,99 +1,293 @@
-# Installation (für den IT-Betreuer)
+# Installationsanleitung für den IT-Betreuer
 
-> **Annahme:** Das Betriebssystem des Kanzlei-Servers steht noch nicht fest. Der Server läuft
-> deshalb sowohl unter **Windows** (als geplante Aufgabe, die wie ein Dienst beim Systemstart
-> anläuft) als auch unter **Linux** bzw. überall, wo **Docker** läuft. Beide Wege sind unten beschrieben.
+Diese Anleitung beschreibt Einrichtung, Aktualisierung, Datensicherung und Fehlersuche des
+Zeiterfassungs-Servers der Kanzlei auf einem **Windows-Server** (oder einem dauerhaft
+laufenden Windows-PC).
 
-Anforderungen: sehr gering (1 CPU-Kern, 1 GB RAM, < 1 GB Platte für Jahre). Der Server muss
-dauerhaft laufen und im Kanzleinetz unter einem festen Namen oder einer festen IP erreichbar sein.
-Internetzugang ist nur während der Installation nötig (Python-Pakete), nicht im Betrieb.
+**Rahmenbedingungen**
 
-## Variante A: Windows (ohne Docker)
+- Betrieb **ausschließlich im Kanzleinetz**. Kein Zugriff aus dem Internet, keine Portfreigabe
+  im Router, keine Nutzung per Handy (Gäste-WLAN hat keinen Zugriff aufs Kanzleinetz).
+- Keine Cloud, keine externen Dienste. Internet wird nur **während der Installation**
+  gebraucht (Python und Python-Pakete), nicht im Betrieb.
+- Keine Anbindung an Active Directory oder Microsoft 365 – das Programm hat eine eigene
+  Benutzerverwaltung.
+- Arbeitsplätze: Windows-PCs mit aktuellem Browser (Edge, Chrome, Firefox) und optional dem
+  Tray-Programm (Uhr-Symbol in der Taskleiste).
 
-1. **Python 3.11 oder neuer** von python.org installieren – „Install for all users“ und
-   „Add python.exe to PATH“ anhaken.
-2. Projekt (ZIP von GitHub) auf den Server kopieren und entpacken.
-3. PowerShell **als Administrator** öffnen, in den entpackten Ordner wechseln und ausführen:
+**Was am Ende läuft**
+
+| Teil | Ort |
+|---|---|
+| Programm | `C:\Kanzlei-Zeiterfassung\programm` |
+| Python-Umgebung | `C:\Kanzlei-Zeiterfassung\venv` |
+| **Daten** (Datenbank, Sicherungen, Protokolldatei) | `C:\Kanzlei-Zeiterfassung\daten` |
+| Startdatei (Port, HTTPS) | `C:\Kanzlei-Zeiterfassung\server-starten.cmd` |
+| Autostart | geplante Aufgabe **„Kanzlei-Zeiterfassung“** (beim Systemstart, als SYSTEM, Neustart nach Absturz) |
+| Adresse für alle | `http://zeiterfassung` (Port 80) |
+
+Anforderungen an die Hardware sind gering: 1 CPU-Kern, 1 GB RAM, unter 1 GB Plattenplatz für
+viele Jahre.
+
+---
+
+## 1. Vorbereitung
+
+1. **Feste IP-Adresse** für den Server vergeben (im Router als DHCP-Reservierung oder statisch).
+2. **Python 3.11 oder neuer** von <https://www.python.org/downloads/windows/> installieren.
+   Im Installer **„Use admin privileges“ / „Install for all users“** und
+   **„Add python.exe to PATH“** anhaken.
+3. **Netzwerkprofil** des Servers auf „Privat“ bzw. „Domäne“ stellen (nicht „Öffentlich“) –
+   die Firewall-Freigabe gilt nur für diese Profile.
+   *Einstellungen › Netzwerk und Internet › Ethernet › Netzwerkprofiltyp: Privat.*
+4. Port 80 muss frei sein. Läuft auf dem Server bereits IIS (Webserver-Rolle) oder ein anderer
+   Webdienst, entweder diesen abschalten oder einen anderen Port wählen (siehe Abschnitt 3).
+
+## 2. Installation
+
+1. Aktuelle Version als ZIP herunterladen:
+   <https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip>
+2. ZIP auf dem Server entpacken, z. B. nach `C:\Install\kanzlei-zeiterfassung-main`.
+   (Rechtsklick auf die ZIP › Eigenschaften › ggf. „Zulassen“ anhaken, dann entpacken.)
+3. **PowerShell als Administrator** öffnen und ausführen:
    ```powershell
+   cd C:\Install\kanzlei-zeiterfassung-main
    powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
    ```
-   Optional `-Ziel D:\Zeiterfassung -Port 8080`.
-4. Das Skript zeigt am Ende die Adresse (z. B. `http://SERVER01:8080`) und das **erste
-   Admin-Passwort** (liegt auch in `C:\Kanzlei-Zeiterfassung\daten\ERSTES-ADMIN-PASSWORT.txt`;
-   Datei nach der ersten Anmeldung löschen).
+   Optionen: `-Ziel D:\Zeiterfassung` (anderer Installationsordner), `-Port 8080` (anderer Port).
 
-Was eingerichtet wird: Programm in `C:\Kanzlei-Zeiterfassung\programm`, Daten in `...\daten`
-(nur Administratoren/SYSTEM haben Zugriff), geplante Aufgabe **„Kanzlei-Zeiterfassung“**
-(Start bei Systemstart als SYSTEM, Neustart nach Absturz), Firewall-Freigabe für den Port
-(nur Domänen-/Privatnetz). Protokoll des Servers: `...\daten\server.log`.
+Das Skript erledigt:
 
-**Aktualisieren:** neue Version entpacken, Skript erneut ausführen. Daten bleiben erhalten;
-die Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht. Angemeldet bleibt man
-dabei, weil die Anmeldungen im Datenordner liegen.
-Das Skript beendet den alten Server vollständig, ersetzt die Programmdateien und fragt am Ende
-die laufende Version ab. Grün „Fertig … Version x.y.z“ heißt: Update hat geklappt. Rot
-„ACHTUNG: Die Aktualisierung hat NICHT geklappt“ heißt: Server-Rechner neu starten und Skript
-erneut ausführen. Die laufende Version steht auch unter „Mein Konto“ unten bzw.
-`http://<Server>:8080/api/health`. Im Browser danach einmal **Strg+F5** drücken.
+- kopiert das Programm, richtet die Python-Umgebung ein und lädt die Pakete,
+- legt die geplante Aufgabe „Kanzlei-Zeiterfassung“ an (Autostart beim Hochfahren, auch ohne
+  angemeldeten Benutzer, Neustart nach Absturz),
+- öffnet den Port in der Windows-Firewall – **nur** Profile Domäne/Privat und **nur** für
+  Rechner aus dem eigenen Subnetz,
+- schaltet **Standby und Ruhezustand** im Netzbetrieb ab,
+- schränkt den Datenordner auf Administratoren und SYSTEM ein,
+- startet den Server und prüft, ob er antwortet.
 
-## Variante B: Linux oder Windows mit Docker
+Am Ende steht in Grün **„Fertig. Die Zeiterfassung läuft jetzt in Version …“** und darunter
+das **Startpasswort** für das Konto `admin`.
 
-```bash
-git clone <repository> kanzlei-zeiterfassung   # oder ZIP entpacken
-cd kanzlei-zeiterfassung
-docker compose up -d --build
-cat daten/ERSTES-ADMIN-PASSWORT.txt
+### Startpasswort und erste Anmeldung
+
+- Das Startpasswort steht auch in `C:\Kanzlei-Zeiterfassung\daten\ERSTES-ADMIN-PASSWORT.txt`.
+- Im Browser `http://zeiterfassung` (oder vorerst `http://<IP-Adresse>`) öffnen, mit `admin` und
+  dem Startpasswort anmelden. Das Programm verlangt sofort ein eigenes Passwort.
+- Danach die Datei `ERSTES-ADMIN-PASSWORT.txt` **löschen**.
+- Das neue Passwort an die Büroleitung bzw. die Partner übergeben. Die weitere Einrichtung
+  (Personen, Sollzeiten, Gruppen) steht in [ERSTE-SCHRITTE.md](ERSTE-SCHRITTE.md).
+
+## 3. Sprechende Adresse `http://zeiterfassung`
+
+Damit alle die Zeiterfassung ohne IP-Adresse und ohne Portnummer erreichen:
+
+1. **Port 80** – ist bei einer Neuinstallation voreingestellt. Dann braucht die Adresse keine
+   Portnummer.
+2. **DNS-Eintrag** `zeiterfassung` → feste IP des Servers anlegen. Je nach Netz:
+   - **Router** (z. B. FRITZ!Box): *Heimnetz › Netzwerk* – dem Server den Namen
+     `zeiterfassung` geben; die FRITZ!Box löst dann `zeiterfassung` bzw.
+     `zeiterfassung.fritz.box` auf. Bei anderen Routern: „Lokaler DNS“ / „Hostname“ /
+     „Static DNS“.
+   - **Eigener DNS-Server** (Windows-Server mit DNS-Rolle): A-Eintrag `zeiterfassung` in der
+     lokalen Zone.
+   - Notlösung ohne DNS: Eintrag `192.168.x.y  zeiterfassung` in
+     `C:\Windows\System32\drivers\etc\hosts` auf jedem PC.
+3. Test von einem Arbeitsplatz: `http://zeiterfassung/api/health` im Browser öffnen – es muss
+   `{"ok":true,"version":"…"}` erscheinen.
+
+**Port nachträglich ändern:** Skript mit `-Port <Nummer>` erneut ausführen. Es passt
+`server-starten.cmd` und die Firewall-Regel an. Danach Adresse im Tray-Programm
+(`server.txt`) und in Browser-Lesezeichen anpassen. War bisher Port 8080 eingestellt, bleibt
+er bei einer Aktualisierung ohne `-Port` erhalten.
+
+## 4. HTTPS (optional)
+
+Im Kanzleinetz funktioniert alles mit `http://`. HTTPS verschlüsselt zusätzlich die
+Anmeldedaten im Netz.
+
+1. Zertifikat für den Namen `zeiterfassung` (und ggf. den vollen Namen, z. B.
+   `zeiterfassung.fritz.box`) erstellen – am besten von einer **internen Zertifizierungsstelle**,
+   deren Stammzertifikat auf allen Kanzlei-PCs als „Vertrauenswürdige Stammzertifizierungsstelle“
+   installiert ist. Ein selbst signiertes Zertifikat geht auch, erzeugt aber auf jedem PC eine
+   Warnung, bis es dort als vertrauenswürdig eingetragen ist.
+2. Zertifikat und privaten Schlüssel im **PEM-Format** nach
+   `C:\Kanzlei-Zeiterfassung\daten\zertifikat.pem` und `…\daten\schluessel.pem` legen.
+3. In `C:\Kanzlei-Zeiterfassung\server-starten.cmd` die beiden Zeilen `rem set KZ_SSL_…`
+   aktivieren (das `rem ` entfernen). Für die übliche Adresse ohne Portnummer zusätzlich
+   `set KZ_PORT=443` setzen und das Skript einmal mit `-Port 443` ausführen (passt die Firewall an).
+4. Server neu starten (am einfachsten; nur die Aufgabe zu beenden lässt unter Umständen den
+   alten Serverprozess weiterlaufen).
+5. Adresse ist dann `https://zeiterfassung`; `server.txt` des Tray-Programms anpassen.
+
+Hinweis: Das Installationsskript prüft am Ende per `http://`. Bei aktivem HTTPS meldet es
+deshalb ggf. „Server antwortet nicht“, obwohl er läuft – dann `https://zeiterfassung/api/health`
+im Browser prüfen.
+
+## 5. Aktualisieren
+
+1. Neue Version als ZIP herunterladen (immer derselbe Link):
+   <https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip>
+2. Entpacken (alten entpackten Ordner vorher löschen oder neuen Ordner nehmen).
+3. PowerShell als Administrator, Skript wie bei der Installation ausführen:
+   ```powershell
+   cd C:\Install\kanzlei-zeiterfassung-main
+   powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
+   ```
+
+Das Skript zeigt oben „Neue Version“ und „Bisher installiert“, beendet den alten Server
+vollständig, ersetzt die Programmdateien und fragt am Ende die laufende Version ab.
+
+- Grün **„Fertig … Version x.y.z“**: Update hat geklappt.
+- Rot **„ACHTUNG: Die Aktualisierung hat NICHT geklappt“**: Server neu starten und Skript erneut
+  ausführen.
+
+Daten, Anmeldungen, Port und eigene Anpassungen in `server-starten.cmd` bleiben erhalten; die
+Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht. Vor größeren Updates
+empfiehlt sich unter *Verwaltung › Datensicherung* ein Klick auf „Jetzt sichern“.
+
+Nach dem Update auf den Arbeitsplätzen einmal **Strg+F5** im Browser drücken (siehe Abschnitt 9).
+
+## 6. Datensicherung
+
+### Automatisch im Programm
+
+- Der Server sichert die Datenbank **jeden Tag automatisch** (erste Sicherung kurz nach dem
+  Start, danach täglich nach Mitternacht). Die Sicherung ist eine konsistente Kopie, auch
+  während gearbeitet wird.
+- **Standardordner:** `C:\Kanzlei-Zeiterfassung\daten\sicherungen`.
+  **Aufbewahrung:** die letzten 30 täglichen Sicherungen.
+- Beides lässt sich im Browser unter **Verwaltung › Datensicherung** ändern. Dort stehen auch
+  der Stand der letzten Sicherung (mit Warnung, wenn sie fehlgeschlagen oder älter als zwei
+  Tage ist), die Liste aller Sicherungen, „Jetzt sichern“ und „Wiederherstellen“.
+
+### Sicherung auf anderes Laufwerk oder NAS
+
+Damit eine Sicherung einen Plattenschaden übersteht, sollte sie auf einem **anderen
+Datenträger** liegen.
+
+- **Zweite Platte / USB-Platte im Server:** einfach den Ordner eintragen, z. B. `D:\Sicherung\Zeiterfassung`.
+- **NAS / Netzwerkfreigabe:** den vollständigen Pfad `\\NAS\Sicherung\Zeiterfassung` eintragen,
+  **keinen Laufwerksbuchstaben** (verbundene Laufwerke wie `S:` gibt es für die geplante Aufgabe
+  nicht). Beim Speichern prüft das Programm, ob es dort schreiben darf.
+
+#### NAS ohne Active Directory
+
+Der Server läuft als Konto **SYSTEM**. In einem Netz **ohne Active Directory** darf SYSTEM in
+der Regel nicht auf ein NAS schreiben. Dann die geplante Aufgabe unter einem eigenen Konto
+laufen lassen:
+
+1. Auf dem Server ein lokales Konto anlegen, z. B. `zeiterfassung`, mit sicherem Kennwort
+   (Kennwort läuft nicht ab).
+2. Auf dem NAS einen Benutzer mit **gleichem Namen und Kennwort** anlegen und ihm Schreibrecht
+   auf die Freigabe geben.
+3. Dem Konto Vollzugriff auf `C:\Kanzlei-Zeiterfassung\daten` geben:
+   `icacls C:\Kanzlei-Zeiterfassung\daten /grant zeiterfassung:(OI)(CI)F`
+4. Aufgabenplanung › „Kanzlei-Zeiterfassung“ › Eigenschaften › „Benutzer oder Gruppe ändern“
+   → `zeiterfassung`; „Unabhängig von der Benutzeranmeldung ausführen“ und „Mit höchsten
+   Privilegien ausführen“ anhaken; Kennwort eingeben. Danach den Server neu starten.
+5. Im Programm unter *Verwaltung › Datensicherung* den NAS-Pfad eintragen und speichern.
+
+Das Installationsskript lässt eine Aufgabe, die unter einem eigenen Konto läuft, bei
+Aktualisierungen unverändert.
+
+### Zusätzlich: normale Kanzlei-Datensicherung
+
+Bitte den **gesamten Ordner `C:\Kanzlei-Zeiterfassung\daten`** in die übliche Datensicherung
+der Kanzlei aufnehmen (Sicherungssoftware, Image, NAS-Sync). Darin liegen die Datenbank
+(`zeiterfassung.sqlite3`), die Sicherungseinstellungen (`sicherung.json`), ggf. Zertifikate
+und die Protokolldatei `server.log`. Für eine Wiederherstellung aus der Kanzlei-Sicherung
+bitte eine Datei aus dem Ordner `sicherungen` verwenden (die laufende Datenbank kann in einer
+Datei-Sicherung unvollständig sein).
+
+### Wiederherstellen
+
+**Im Browser (Normalfall):** *Verwaltung › Datensicherung* › bei der gewünschten Sicherung
+„Wiederherstellen“ › zur Bestätigung `WIEDERHERSTELLEN` eintippen. Das Programm
+
+- prüft die Sicherung auf Beschädigung,
+- legt **vorher automatisch eine Sicherung des jetzigen Stands** an (Art „vor
+  Wiederherstellung“) – damit lässt sich die Wiederherstellung rückgängig machen,
+- spielt die Sicherung ein, ohne dass der Server neu gestartet werden muss,
+- lässt alle angemeldet (Browser und Tray-Programme) und vermerkt den Vorgang im
+  Änderungsprotokoll.
+
+**Auf dem Server (falls die Oberfläche nicht geht):** Eingabeaufforderung als Administrator
+(der Server darf dabei weiterlaufen):
+```bat
+cd /d C:\Kanzlei-Zeiterfassung\programm
+set KZ_DATEN=C:\Kanzlei-Zeiterfassung\daten
+..\venv\Scripts\python.exe -m zeiterfassung sicherungen
+..\venv\Scripts\python.exe -m zeiterfassung wiederherstellen zeiterfassung-2026-12-01.sqlite3
 ```
-Der Server läuft dann auf Port 8080 und startet nach einem Neustart automatisch.
-Aktualisieren: neue Version holen, `docker compose up -d --build`.
+`sicherungen` listet die vorhandenen Dateien; beim Wiederherstellen gelten dieselben
+Sicherheitsnetze wie im Browser (Prüfung, Vorab-Sicherung, Anmeldungen bleiben).
+Sofortige Sicherung von Hand: `..\venv\Scripts\python.exe -m zeiterfassung sichern`.
 
-## HTTPS (empfohlen)
+**Neuer Server nach Totalausfall:** Programm wie in Abschnitt 2 installieren, die letzte Sicherungsdatei in den Ordner `C:\Kanzlei-Zeiterfassung\daten\sicherungen`
+kopieren und wie oben mit `wiederherstellen` einspielen. Danach DNS-Eintrag auf die neue IP
+zeigen lassen. Tray-Programme und Browser müssen sich in diesem Fall einmal neu anmelden; es gelten
+wieder die bisherigen Passwörter (die neue Datei `ERSTES-ADMIN-PASSWORT.txt` ist dann ungültig und kann gelöscht werden).
 
-Im Kanzleinetz funktioniert alles auch mit `http://`. Für HTTPS spricht: Passwörter gehen sonst
-unverschlüsselt durchs Netz.
+## 7. Tray-Programm auf den Arbeitsplätzen
 
-Zertifikat und Schlüssel (PEM) in den Datenordner legen, dann
-- Windows: in `C:\Kanzlei-Zeiterfassung\server-starten.cmd` die beiden `KZ_SSL_...`-Zeilen aktivieren,
-  geplante Aufgabe neu starten;
-- Docker: in `docker-compose.yml` `KZ_SSL_CERT`/`KZ_SSL_KEY` eintragen.
+Siehe [tray-client/LIESMICH.md](../tray-client/LIESMICH.md). Kurz: Ordner `tray-client` auf ein
+Netzlaufwerk legen, daneben eine Datei `server.txt` mit der Adresse (`http://zeiterfassung`)
+anlegen, jede Person führt einmal `installieren.cmd` aus (keine Administratorrechte nötig).
 
-Am saubersten ist ein Zertifikat einer internen Zertifizierungsstelle, deren Stammzertifikat
-auf den Kanzlei-PCs installiert ist. Alternativ kann ein vorhandener
-Reverse-Proxy (z. B. auf der Firewall/NAS) HTTPS übernehmen.
+## 8. Notfall: Admin-Passwort vergessen
 
-## Datensicherung
-
-- Der Server legt **täglich** eine konsistente Kopie der Datenbank in `daten\sicherungen\` ab
-  (30 Tage, einstellbar über `KZ_BACKUP_TAGE`).
-- Bitte den **gesamten Ordner `daten`** in die normale Kanzlei-Datensicherung aufnehmen.
-- Sofortige Sicherung: `python -m zeiterfassung sichern` (mit gesetztem `KZ_DATEN`).
-- Wiederherstellen: Server stoppen, `zeiterfassung.sqlite3` durch eine Sicherung ersetzen
-  (Dateien `-wal`/`-shm` daneben löschen), Server starten.
-
-## Notfall: Admin-Passwort vergessen
-
-Auf dem Server (Windows, als Administrator):
+Auf dem Server, Eingabeaufforderung als Administrator:
 ```bat
 set KZ_DATEN=C:\Kanzlei-Zeiterfassung\daten
 C:\Kanzlei-Zeiterfassung\venv\Scripts\python.exe -m zeiterfassung admin-passwort
 ```
-Docker: `docker compose exec zeiterfassung python -m zeiterfassung admin-passwort`
-
+Das neue Passwort wird angezeigt und muss bei der nächsten Anmeldung geändert werden.
 Wurde das Konto `admin` umbenannt, den Benutzernamen anhängen, z. B. `… admin-passwort m.müller`.
 Ohne Namen wird – falls es kein Konto `admin` mehr gibt – das älteste Verwaltungskonto zurückgesetzt.
 
-## Tray-Programm auf den Arbeitsplätzen
+## 9. Fehlersuche
 
-Siehe [tray-client/LIESMICH.md](../tray-client/LIESMICH.md). Kurz: Ordner `tray-client` auf ein
-Netzlaufwerk legen, `server.txt` mit der Serveradresse dazulegen, jede Person führt einmal
-`installieren.cmd` aus (keine Administratorrechte nötig).
+| Beobachtung | Prüfen / Lösung |
+|---|---|
+| Seite lädt nicht | Auf dem Server `http://localhost/api/health` öffnen. Antwortet er dort, aber nicht vom Arbeitsplatz: Firewall-Regel „Kanzlei-Zeiterfassung“, Netzwerkprofil „Privat“, DNS-Eintrag (`ping zeiterfassung` vom Arbeitsplatz). |
+| Server antwortet auch lokal nicht | Aufgabenplanung › „Kanzlei-Zeiterfassung“: Status „Wird ausgeführt“? Letzte Zeilen in `C:\Kanzlei-Zeiterfassung\daten\server.log` ansehen. Server neu starten. |
+| Port belegt | Das Skript meldet „Port … wird von Windows selbst belegt“: IIS/Webserver-Rolle o. ä. beenden oder mit `-Port 8080` installieren (Adresse dann `http://zeiterfassung:8080`). |
+| Nach Update alte Oberfläche / komische Anzeige | Im Browser **Strg+F5**. Hilft das nicht: Browserdaten für die Seite löschen (Edge/Chrome: Schloss- bzw. Info-Symbol links in der Adresszeile › Cookies und Websitedaten › Löschen), dann neu anmelden. Die laufende Version steht unter `/api/health` und unten unter „Mein Konto“. |
+| Update „hat nicht geklappt“ (rot) | Server neu starten, Skript erneut ausführen. |
+| Warnung unter *Verwaltung › Datensicherung* | Ordner erreichbar? Bei NAS: Konto der geplanten Aufgabe und Schreibrecht prüfen (Abschnitt 6). „Jetzt sichern“ zeigt die genaue Fehlermeldung. |
+| Tray-Programm „Server nicht erreichbar“ | Inhalt von `server.txt` prüfen (Adresse inkl. `http://`, ggf. Port), `http://zeiterfassung/api/health` am selben PC im Browser testen. |
+| Konto gesperrt nach falschen Passwörtern | Sperre löst sich nach kurzer Zeit von selbst; sonst in *Verwaltung › Personen* ein neues Passwort vergeben. |
+| Server war aus (Stromausfall) | Startet beim Hochfahren automatisch. Wer in der Zeit gearbeitet hat, trägt die Zeit nach. |
 
-## Einstellungen (Umgebungsvariablen)
+**Checkliste nach der Installation:** Feste IP ✔ · Netzwerkprofil Privat ✔ · `http://zeiterfassung`
+von einem Arbeitsplatz erreichbar ✔ · Startpasswort geändert und Datei gelöscht ✔ · Server
+startet nach Neustart von selbst ✔ · kein Standby ✔ · Sicherungsordner auf anderem
+Datenträger eingetragen, „Jetzt sichern“ erfolgreich ✔ · Ordner `daten` in Kanzlei-Sicherung ✔.
+
+---
+
+## Anhang: Betrieb mit Docker (Linux)
+
+Falls doch ein Linux-Server oder Docker verwendet wird:
+```bash
+# ZIP entpacken, dann im Ordner:
+docker compose up -d --build
+cat daten/ERSTES-ADMIN-PASSWORT.txt
+```
+Der Server läuft auf Port 8080 und startet nach einem Neustart automatisch. Aktualisieren:
+neue Version entpacken, `docker compose up -d --build`. Befehle wie `sichern`,
+`wiederherstellen` und `admin-passwort` mit `docker compose exec zeiterfassung python -m zeiterfassung …`.
+
+## Anhang: Einstellungen über Umgebungsvariablen
+
+Werden in `server-starten.cmd` gesetzt.
 
 | Variable | Bedeutung | Standard |
 |---|---|---|
 | `KZ_DATEN` | Datenordner | `./daten` |
-| `KZ_PORT` | Port | `8080` |
-| `KZ_HOST` | Netzwerkadresse | `0.0.0.0` (alle) |
-| `KZ_SSL_CERT`, `KZ_SSL_KEY` | HTTPS-Zertifikat und -Schlüssel | – |
-| `KZ_BACKUP_TAGE` | Aufbewahrung der täglichen Sicherungen | `30` |
+| `KZ_PORT` | Port | `80` bei Installation mit Skript (Programm ohne Angabe: `8080`) |
+| `KZ_HOST` | Netzwerkadresse, auf der der Server lauscht | `0.0.0.0` (alle) |
+| `KZ_SSL_CERT`, `KZ_SSL_KEY` | HTTPS-Zertifikat und -Schlüssel (PEM) | – |
+| `KZ_BACKUP_TAGE` | Aufbewahrung, solange in der Verwaltung nichts eingestellt ist | `30` |

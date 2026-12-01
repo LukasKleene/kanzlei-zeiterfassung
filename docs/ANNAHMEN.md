@@ -274,3 +274,17 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 72. **Ab 9:30 Stunden Arbeit am Tag erscheint auf der Stempeluhr eine Vorwarnung, ab 10 Stunden der
     Hinweis auf die Höchstarbeitszeit** (§ 3 ArbZG). Der Server liefert den Hinweis auch an das
     Tray-Programm.
+
+## Datensicherung (0.2.19)
+
+73. **Sicherungsordner und Aufbewahrung** stehen in `daten/sicherung.json`, nicht in der Datenbank –
+    sonst würde eine Wiederherstellung auch die Sicherungseinstellungen zurückdrehen. Standard:
+    `daten/sicherungen`, letzte 30 tägliche Sicherungen. Sicherungen „von Hand“ und „vor
+    Wiederherstellung“ bleiben ebenso viele Tage liegen.
+74. **Sichern und Wiederherstellen darf die Verwaltung** (Personen mit Verwaltungsrecht, auch
+    Partner mit diesem Recht). Wiederherstellen nur nach Eintippen von „WIEDERHERSTELLEN“; vorher
+    wird immer der aktuelle Stand gesichert.
+75. **Nach einer Wiederherstellung bleiben alle angemeldet** (Browser und Tray-Programme), sofern
+    es die Person in der Sicherung gibt. Der Vorgang steht im Änderungsprotokoll.
+76. **Neuinstallationen laufen auf Port 80** (Adresse ohne Portnummer, z. B. `http://zeiterfassung`).
+    Bestehende Installationen behalten bei einer Aktualisierung ihren bisherigen Port.
