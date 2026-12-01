@@ -13,24 +13,51 @@ from .config import TZ
 W, H = 595.28, 841.89          # A4 in Punkt
 MARGIN = 40
 
-# Zeichenbreiten von Helvetica (1/1000 em) für die häufigsten Zeichen; Rest geschätzt.
-_WIDTHS = {**{c: 556 for c in "0123456789"}, " ": 278, ":": 278, ".": 278, ",": 278,
-           "-": 333, "+": 584, "–": 556, "(": 333, ")": 333, "/": 278, "*": 389,
-           "i": 222, "l": 222, "j": 222, "f": 278, "t": 278, "r": 333, "I": 278,
-           "m": 833, "w": 722, "M": 833, "W": 944}
+# Zeichenbreiten der PDF-Standardschriften Helvetica / Helvetica-Bold (1/1000 em,
+# aus den Adobe-Schriftmetriken). Unbekannte Zeichen werden geschätzt.
+_CHARS = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÖÜäöüßéèáàç–—·…€§°„“”‘’'
+_WIDTHS = dict(zip(_CHARS, (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667,
+    667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722,
+    667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500,
+    556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278,
+    556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 667, 778, 722, 556, 556, 556, 611,
+    556, 556, 556, 556, 500, 556, 1000, 278, 1000, 556, 556, 400, 333, 333, 333, 222, 222,
+)))
+_WIDTHS_BOLD = dict(zip(_CHARS, (
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722,
+    722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722,
+    667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556,
+    611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333,
+    611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 722, 778, 722, 556, 611, 611, 611,
+    556, 556, 556, 556, 556, 556, 1000, 278, 1000, 556, 556, 400, 500, 500, 500, 278, 278,
+)))
 
 
 def text_width(s: str, size: float, bold: bool = False) -> float:
-    w = sum(_WIDTHS.get(ch, 500 if ch.islower() else 667) for ch in s)
-    return w * size / 1000 * (1.05 if bold else 1.0)
+    widths = _WIDTHS_BOLD if bold else _WIDTHS
+    return sum(widths.get(ch, 556 if ch.islower() else 722) for ch in s) * size / 1000
 
 
-def fit(s: str, size: float, max_width: float) -> str:
-    if text_width(s, size) <= max_width:
+def fit(s: str, size: float, max_width: float, bold: bool = False) -> str:
+    if text_width(s, size, bold) <= max_width:
         return s
-    while s and text_width(s + "…", size) > max_width:
+    while s and text_width(s + "…", size, bold) > max_width:
         s = s[:-1]
     return s + "…"
+
+
+def wrap(s: str, size: float, max_width: float, bold: bool = False) -> list[str]:
+    """Bricht an Leerzeichen um; einzelne überlange Wörter werden gekürzt."""
+    lines: list[str] = []
+    for word in s.split():
+        if lines and text_width(lines[-1] + " " + word, size, bold) <= max_width:
+            lines[-1] += " " + word
+        else:
+            lines.append(fit(word, size, max_width, bold))
+    return lines
 
 
 def _esc(s: str) -> bytes:
@@ -120,9 +147,21 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     pdf.text_rgb(MARGIN, top - 14, title, 16, MOSS, bold=True)
     pdf.rect(MARGIN, top - 40, 60, 2, 0, rgb=MUSTARD)
     pdf.text(MARGIN, top - 30, rep["user"]["display_name"], 11)
-    pdf.text(W - MARGIN, top - 14, kanzlei, 10, align="right", gray=0.35)
+    # Kanzleiname rechts neben dem Titel, bei Bedarf umgebrochen und verkleinert
+    name_w = min(240.0, W - 2 * MARGIN - text_width(title, 16, bold=True) - 24)
+    for k_size, max_lines in ((9.5, 2), (8.5, 3), (7.5, 3)):
+        k_lines = wrap(kanzlei, k_size, name_w)
+        if len(k_lines) <= max_lines:
+            break
+    if len(k_lines) > max_lines:
+        k_lines = k_lines[:max_lines - 1] + [fit(" ".join(k_lines[max_lines - 1:]), k_size, name_w)]
+    k_y = top - 10
+    for line in k_lines:
+        pdf.text(W - MARGIN, k_y, line, k_size, align="right", gray=0.35)
+        k_y -= k_size + 1.5
     if rep.get("locked"):
-        pdf.text(W - MARGIN, top - 32, "Monat abgeschlossen", 9, align="right", gray=0.35)
+        pdf.text(W - MARGIN, min(k_y - 1, top - 32), "Monat abgeschlossen", 8, align="right",
+                 gray=0.35)
 
     # Spalten: (Überschrift, rechte/linke Kante, Ausrichtung)
     x0 = MARGIN
