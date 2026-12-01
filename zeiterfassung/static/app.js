@@ -306,7 +306,7 @@ async function viewClock() {
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const paint = () => {
     if (!$("#worked")) return stopTimer();   // Ansicht inzwischen gewechselt
-    const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
+    const extra = st.running && !st.vergessen ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
     const weekWorked = st.week.worked + extra;
     $("#worked").textContent = fmtMin(worked);
@@ -317,6 +317,7 @@ async function viewClock() {
       : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
       : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
     $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
+    paintMaxHint(st, worked);
   };
   let dayInfo = "";
   if (t.holiday) dayInfo = `<span class="badge">${esc(t.holiday)}</span>`;
@@ -380,6 +381,7 @@ async function viewClock() {
       startAt.value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     }
   };
+  showForgotten(st);
   paint();
   loadOverview();
   let ticks = 0;
@@ -396,6 +398,7 @@ async function viewClock() {
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
+    if (st.vergessen) return forgottenDialog(st.vergessen);
     b.disabled = true;
     try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
@@ -687,6 +690,81 @@ function pauseDialog({ date, userId, minutes, onDone }) {
         ...(forOther ? { user_id: userId } : {}) });
       toast(m ? "Pause gespeichert." : "Pause entfernt.");
       onDone();
+    },
+  });
+}
+
+
+/* ------------------------------------------- Ausstempeln vergessen / 10 Stunden */
+function clockBanner(id, html) {
+  let el = $("#" + id);
+  if (!html) { if (el) el.remove(); return null; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = id;
+    el.className = "hint";
+    const h1 = $("h1", app);
+    if (h1) h1.insertAdjacentElement("afterend", el); else app.prepend(el);
+  }
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  return el;
+}
+
+/** Hinweis bei Annäherung an die Höchstarbeitszeit (10 h, § 3 ArbZG), live mitgezählt. */
+function paintMaxHint(st, worked) {
+  const h = st.hoechstarbeitszeit;
+  if (!h || st.vergessen || !st.running) return clockBanner("maxHint", null);
+  let txt = null;
+  if (worked >= h.grenze) txt = "Sie haben heute 10 Stunden gearbeitet – das ist die gesetzliche Höchstarbeitszeit (§ 3 ArbZG). Bitte jetzt Feierabend machen.";
+  else if (worked >= h.warnung_ab) txt = `Noch ${h.grenze - worked} Minuten bis zur Höchstarbeitszeit von 10 Stunden (§ 3 ArbZG).`;
+  clockBanner("maxHint", txt ? `⚠ ${esc(txt)}` : null);
+}
+
+/** Läuft die Erfassung noch von einem früheren Tag: Hinweis und Vorschlag zum Nachtragen. */
+function showForgotten(st) {
+  const v = st.vergessen;
+  if (!v) return clockBanner("forgotHint", null);
+  const el = clockBanner("forgotHint", `⚠ Am ${esc(WD[new Date(v.datum + "T12:00").getDay()])}, ${esc(fmtDate(v.datum))} wurde
+    vermutlich vergessen auszustempeln (läuft seit ${esc(timeOf(v.beginn))} Uhr).
+    <button class="link" data-forgot>Jetzt Ende nachtragen</button>`);
+  $("[data-forgot]", el).onclick = () => forgottenDialog(v);
+  if (showForgotten.shown !== v.entry_id) {   // je Abschnitt nur einmal von selbst öffnen
+    showForgotten.shown = v.entry_id;
+    forgottenDialog(v);
+  }
+}
+
+function forgottenDialog(v) {
+  const _n = new Date();
+  const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
+  const dayLabel = `${WD[new Date(v.datum + "T12:00").getDay()]}, ${fmtDate(v.datum)}`;
+  openDialog({
+    title: "Ausstempeln vergessen?",
+    submitLabel: "Speichern",
+    cancelLabel: "Später",
+    body: `
+      <p>Die Zeiterfassung läuft noch seit <b>${esc(dayLabel)}, ${esc(timeOf(v.beginn))} Uhr</b>.
+        Bitte das tatsächliche Ende für diesen Tag prüfen. Vorgeschlagen ist das Ende nach Ihrer Sollzeit${v.bereits_erfasst ? ` (an dem Tag schon erfasst: ${fmtMin(v.bereits_erfasst)} h)` : ""}.</p>
+      ${v.ausserhalb_frist ? `<div class="info">Der Tag liegt außerhalb der Korrekturfrist. Das Nachtragen ist trotzdem möglich,
+        die Partner erhalten aber einen Hinweis.</div>` : ""}
+      <div class="form-grid">
+        <label>Ende am ${esc(fmtDate(v.datum))}<input type="time" name="ende" value="${esc(timeOf(v.ende_vorschlag))}" required></label>
+        <label>Pause an dem Tag (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="${v.pause_vorschlag}" inputmode="numeric"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
+        <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>
+      <label>Begründung (freiwillig)<input name="reason" maxlength="500" placeholder="z. B. Feierabend-Stempeln vergessen"></label>
+      <p class="muted small">Die Pause wird zur Pause des Tages addiert und von der Arbeitszeit abgezogen.
+        Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
+    onSubmit: async (f) => {
+      if (!f.ende.value) throw new Error("Bitte das Ende angeben.");
+      const pause = parseInt(f.pause.value || "0", 10);
+      if (Number.isNaN(pause) || pause < 0 || pause > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      const body = { entry_id: v.entry_id, ende: f.ende.value, pause, begruendung: f.reason.value.trim() || null,
+                     beginn_heute: f.heute.checked && f.beginn.value ? f.beginn.value : null };
+      await api("POST", "/api/clock/vergessen", body);
+      toast(body.beginn_heute ? `Ende nachgetragen. Arbeitszeit läuft seit ${body.beginn_heute} Uhr.` : "Ende nachgetragen.");
+      viewClock();
     },
   });
 }
