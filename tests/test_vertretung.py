@@ -143,7 +143,7 @@ def test_group_without_kind(make_user):
     assert "Empfang" == g["name"]
 
 
-def test_support_group_can_substitute_and_counts_as_present(make_user):
+def test_support_group_counts_only_as_confirmed_substitute(make_user):
     anna, anna_id = make_user("anna")
     bert, bert_id = make_user("bert")
     eva, eva_id = make_user("eva")
@@ -163,11 +163,14 @@ def test_support_group_can_substitute_and_counts_as_present(make_user):
         "member_ids": [anna_id, bert_id], "support_group_ids": [azubis["id"]]}).json()
     assert [s["name"] for s in g["support_groups"]] == ["Auszubildende"]
     r = paula.post("/api/absences/check", body | {"user_id": anna_id}).json()
-    # Eva ist da -> nur noch Hinweis; und Eva kann vertreten
-    assert [q["level"] for q in r["problems"] if q["code"] == "vertretung"] == ["info"]
+    # Eva kann vertreten, zählt aber erst nach ihrer Zusage als anwesend
+    assert [q["level"] for q in r["problems"] if q["code"] == "vertretung"] == ["problem"]
     assert [c["name"] for c in r["substitution"]["candidates"]] == ["Eva"]
     a = anna.post("/api/absences", body | {"substitute_id": eva_id}).json()
     assert eva.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 200
+    # nach der Zusage: Mindestbesetzung erreicht -> nur noch Hinweis
+    pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
+    assert [q["level"] for q in pend[a["id"]]["problems"] if q["code"] == "vertretung"] == ["info"]
     # Gruppe löschen entfernt auch die Verknüpfung
     assert paula.delete(f"/api/org-groups/{azubis['id']}").status_code == 200
     assert paula.get("/api/org-groups").json()[0]["support_groups"] == []
@@ -218,3 +221,25 @@ def test_new_employee_needs_group(make_user, admin_api):
     assert [m["id"] for m in members] == [r.json()["user"]["id"]]
     # Partner ohne Gruppe ist erlaubt
     assert admin_api.post("/api/admin/users", body | {"username": "p2", "role": "partner"}).status_code == 200
+
+
+def test_confirmed_substitute_of_colleague_counts_for_min_present(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    eva, eva_id = make_user("eva")
+    paula, _ = make_user("paula", role="partner")
+    azubis = paula.post("/api/org-groups", {"name": "Auszubildende", "member_ids": [eva_id]}).json()
+    paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1, "substitute_mode": "immer",
+                                   "member_ids": [anna_id, bert_id],
+                                   "support_group_ids": [azubis["id"]]})
+    body = {"type_code": "urlaub", "start_date": "2027-03-03", "end_date": "2027-03-03"}
+    b = bert.post("/api/absences", body | {"substitute_id": eva_id}).json()
+    eva.post(f"/api/absences/{b['id']}/substitution", {"accept": True})
+    paula.post(f"/api/absences/{b['id']}/decision", {"approve": True})
+    # Eva vertritt Bert am 03.03. -> zählt für den Empfang; Annas Antrag bleibt im Rahmen
+    r = paula.post("/api/absences/check", body | {"user_id": anna_id}).json()
+    assert [q["level"] for q in r["problems"] if q["code"] == "vertretung"] == ["info"]
+    # am 04.03. vertritt Eva niemanden -> Bert ist da, auch im Rahmen; ohne Bert wäre es knapp
+    r = paula.post("/api/absences/check", {**body, "start_date": "2027-03-04",
+                                           "end_date": "2027-03-04", "user_id": anna_id}).json()
+    assert [q for q in r["problems"] if q["code"] == "vertretung"] == []

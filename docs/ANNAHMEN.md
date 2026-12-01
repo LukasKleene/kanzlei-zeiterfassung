@@ -239,3 +239,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     an denen sie dort als **bestätigte Vertretung einer genehmigten Abwesenheit** eingesetzt sind
     (markiert „vertritt Name“). In ihrer eigenen Gruppe stehen sie an diesen Tagen als „vertritt
     anderswo“ und zählen dort nicht als „da“ – keine Doppelzählung.
+    Genauso bei der Prüfung „mindestens anwesend“ von Urlaubsanträgen: Auszubildende o. Ä. zählen
+    nur an Tagen mit, an denen sie für diesen Antrag oder eine überschneidende Abwesenheit als
+    Vertretung **bestätigt** haben. Vor der Zusage zeigt der Antrag deshalb ggf. den Problempunkt,
+    nach der Zusage wird neu geprüft.
