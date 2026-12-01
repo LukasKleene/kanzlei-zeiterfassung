@@ -9,11 +9,12 @@ from datetime import date, datetime, time, timedelta
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import audit, korrektur
 from ..calc import Calculator, month_range, required_break
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db
 from ..holidays import nrw_holidays
+from ..merge import merge_adjacent
 from ..pdf import month_report_pdf
 from ..timeutil import (day_bounds_utc, from_db, local_today, now_utc, parse_local, to_db,
                         to_local_str)
@@ -192,6 +193,7 @@ def clock_start(data: ClockIn = Body(default_factory=ClockIn),
             audit.log(c, actor_id=user.id, target_user_id=user.id, entity="zeiteintrag",
                       entity_id=cur.lastrowid, action="nachgetragen", new=_audit_view(row),
                       reason="Arbeitsbeginn beim Einstempeln geändert")
+        merge_adjacent(c, cur.lastrowid, actor_id=user.id)
     with db.conn() as c:
         return Calculator(c, user.id).status()
 
@@ -215,6 +217,7 @@ def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
                                      "Ende unter „Meine Zeiten“ von Hand eintragen.")
         c.execute("UPDATE time_entries SET end_utc = ?, updated_at = ? WHERE id = ?",
                   (to_db(end), to_db(now), row["id"]))
+        merge_adjacent(c, row["id"], actor_id=user.id)
     with db.conn() as c:
         return Calculator(c, user.id).status()
 
@@ -284,6 +287,7 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
             elif now - start > timedelta(hours=MAX_ENTRY_HOURS):
                 raise HTTPException(400, "Für zurückliegende Tage bitte auch das Ende angeben.")
         _check_locked(c, start, end)
+        korrektur.check(c, user, start, end)
         _validate(c, uid, start, end, None)
         # Pause: wird ohne Uhrzeit als Pausendauer des Tages gespeichert (zur schon
         # eingetragenen Dauer addiert) und von der Arbeitszeit abgezogen.
@@ -305,6 +309,7 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
             _set_day_break(c, actor=user.id, uid=uid, day=day,
                            minutes=old_min + data.break_minutes, old_min=old_min,
                            reason=_reason(data.reason))
+        row = merge_adjacent(c, row["id"], actor_id=user.id)
     return entry_public(row)
 
 
@@ -353,6 +358,7 @@ def set_day_break(datum: date, data: DayBreakIn, user: CurrentUser = Depends(cur
                      (datum.strftime("%Y-%m"),)).fetchone():
             raise HTTPException(409, f"Der Monat {datum.strftime('%Y-%m')} ist abgeschlossen und "
                                      "kann nicht mehr geändert werden.")
+        korrektur.check(c, user, datum)
         _set_day_break(c, actor=user.id, uid=uid, day=datum, minutes=data.minutes,
                        old_min=_get_day_break(c, uid, datum), reason=_reason(data.reason))
     return {"date": datum.isoformat(), "minutes": data.minutes}
@@ -374,6 +380,7 @@ def update_entry(entry_id: int, data: EntryIn, user: CurrentUser = Depends(curre
         if end is None and old["end_utc"] is not None:
             raise HTTPException(400, "Bitte ein Ende angeben.")
         _check_locked(c, from_db(old["start_utc"]), from_db(old["end_utc"]), start, end)
+        korrektur.check(c, user, from_db(old["start_utc"]), start, end)
         _validate(c, old["user_id"], start, end, entry_id)
         c.execute("UPDATE time_entries SET start_utc = ?, end_utc = ?, note = ?, updated_at = ? "
                   "WHERE id = ?",
@@ -383,6 +390,7 @@ def update_entry(entry_id: int, data: EntryIn, user: CurrentUser = Depends(curre
             audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",
                       entity_id=entry_id, action="geaendert", old=_audit_view(old),
                       new=_audit_view(new), reason=_reason(data.reason))
+        new = merge_adjacent(c, entry_id, actor_id=user.id)
     return entry_public(new)
 
 
@@ -399,6 +407,7 @@ def delete_entry(entry_id: int, data: ReasonIn = Body(default_factory=ReasonIn),
         if not user.can_edit_times_of(old["user_id"]):
             raise HTTPException(403, "Sie können nur Ihre eigenen Zeiten korrigieren.")
         _check_locked(c, from_db(old["start_utc"]), from_db(old["end_utc"]))
+        korrektur.check(c, user, from_db(old["start_utc"]))
         c.execute("UPDATE time_entries SET deleted_at = ?, updated_at = ? WHERE id = ?",
                   (to_db(now), to_db(now), entry_id))
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="zeiteintrag",

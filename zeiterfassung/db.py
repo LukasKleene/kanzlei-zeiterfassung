@@ -299,6 +299,8 @@ DEFAULT_SETTINGS = {
     "pausen_automatisch_abziehen": "0",
     # Annahme: Resturlaub aus dem Vorjahr verfällt am 31.03. (MM-TT). Leer = verfällt nicht.
     "urlaub_verfall_stichtag": "03-31",
+    # Mitarbeitende korrigieren eigene Zeiten nur so viele Werktage rückwirkend (0 = unbegrenzt)
+    "korrektur_werktage": "3",
 }
 
 

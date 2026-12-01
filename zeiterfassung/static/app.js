@@ -315,7 +315,7 @@ async function viewClock() {
   else if (t.absence) dayInfo = `<span class="badge">${esc(t.absence.label)}</span>`;
 
   app.innerHTML = `
-    <h1>Guten ${new Date().getHours() < 11 ? "Morgen" : new Date().getHours() < 17 ? "Tag" : "Abend"}, ${esc(state.me.display_name.split(" ")[0])}</h1>
+    <h1>Guten ${new Date().getHours() < 11 ? "Morgen" : new Date().getHours() < 17 ? "Tag" : "Abend"} ${esc(state.me.display_name.split(" ")[0])}</h1>
     <div class="card clock">
       <div class="state"><span class="dot ${st.running ? "on" : ""}"></span>
         ${st.running ? `Sie arbeiten seit <b>${esc(timeOf(st.running_since))} Uhr</b>`
@@ -397,17 +397,34 @@ async function viewClock() {
 }
 
 /* Dialog: Zeit nachtragen / korrigieren / löschen */
+// Frühester Tag, den man selbst korrigieren darf (Partner/Verwaltung: unbegrenzt)
+function korrekturAb(userId) {
+  return userId === state.me.id ? state.me.korrektur_ab || null : null;
+}
+function korrekturHinweis(first, day) {
+  if (!first) return "";
+  const text = `Zeiten können nur bis zum ${fmtDate(first)} rückwirkend korrigiert werden
+    (${state.me.korrektur_werktage} Werktage, Wochenenden und Feiertage zählen nicht). Für ältere Tage bitte an die Verwaltung wenden.`;
+  return day && day < first ? `<div class="error">${text}</div>` : `<p class="muted small">${text}</p>`;
+}
+function checkKorrektur(first, ...days) {
+  if (first && days.some((d) => d && d < first))
+    throw new Error(`Zeiten können nur bis zum ${fmtDate(first)} rückwirkend korrigiert werden. Für ältere Tage bitte an die Verwaltung wenden.`);
+}
+
 function entryDialog({ entry, date, userId, onDone, dayBreak }) {
   const isNew = !entry;
   const running = entry && entry.running;
   const d = entry ? entry.start.slice(0, 10) : date;
   const forOther = userId !== state.me.id;
+  const first = korrekturAb(userId);
   openDialog({
     title: isNew ? "Arbeitszeit nachtragen" : running ? "Beginn korrigieren" : "Arbeitszeit korrigieren",
     body: `
       ${forOther ? `<div class="info">Sie bearbeiten die Zeiten einer anderen Person (als Verwaltung).</div>` : ""}
+      ${korrekturHinweis(first, d)}
       <div class="form-grid">
-        <label>Datum<input type="date" name="date" value="${esc(d)}" required></label>
+        <label>Datum<input type="date" name="date" value="${esc(d)}" ${first ? `min="${first}"` : ""} max="${todayIso()}" required></label>
         <label>Von<input type="time" name="from" value="${esc(entry ? timeOf(entry.start) : "")}" required></label>
         ${running ? `<label>Bis<input value="läuft noch" disabled></label>`
                   : `<label>Bis${isNew ? " (leer = läuft weiter)" : ""}<input type="time" name="to" value="${esc(entry ? timeOf(entry.end) : "")}" ${isNew ? "" : "required"}></label>`}
@@ -426,6 +443,7 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
     onSubmit: async (f) => {
       if (!f.date.value || !f.from.value) throw new Error("Bitte Datum und Beginn angeben.");
       if (!isNew && !running && !f.to.value) throw new Error("Bitte auch das Ende angeben.");
+      checkKorrektur(first, d, f.date.value);
       const start = `${f.date.value}T${f.from.value}`;
       let end = null;
       if (!running && f.to.value) {
@@ -501,10 +519,12 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
 /* Dialog: Pause ohne Uhrzeit für einen Tag */
 function pauseDialog({ date, userId, minutes, onDone }) {
   const forOther = userId !== state.me.id;
+  const first = korrekturAb(userId);
   openDialog({
     title: `Pause am ${fmtDate(date)}`,
     body: `
       ${forOther ? `<div class="info">Sie bearbeiten die Zeiten einer anderen Person (als Verwaltung).</div>` : ""}
+      ${korrekturHinweis(first, date)}
       <label>Pause (Minuten)<input type="number" name="minutes" min="0" max="600" step="5" value="${minutes || 0}" inputmode="numeric" required></label>
       <p class="muted small">Es muss keine Uhrzeit angegeben werden. Die Pause wird von der Arbeitszeit des Tages abgezogen
         und zählt für die gesetzliche Pause mit. Gestempelte Unterbrechungen zählen zusätzlich. 0 = keine Pause ohne Uhrzeit.</p>
@@ -513,6 +533,7 @@ function pauseDialog({ date, userId, minutes, onDone }) {
     onSubmit: async (f) => {
       const m = parseInt(f.minutes.value || "0", 10);
       if (Number.isNaN(m) || m < 0 || m > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      checkKorrektur(first, date);
       await api("PUT", `/api/days/${date}/pause`, { minutes: m, reason: f.reason.value.trim(),
         ...(forOther ? { user_id: userId } : {}) });
       toast(m ? "Pause gespeichert." : "Pause entfernt.");
@@ -609,7 +630,7 @@ async function viewMonth() {
 
 /* ------------------------------------------------------------- Protokoll */
 const ACTIONS = {
-  nachgetragen: "nachgetragen", geaendert: "geändert", geloescht: "gelöscht", angelegt: "angelegt",
+  nachgetragen: "nachgetragen", zusammengefuehrt: "zusammengeführt", geaendert: "geändert", geloescht: "gelöscht", angelegt: "angelegt",
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert",
@@ -632,7 +653,8 @@ const FIELD_LABELS = {
   art: "Art", von: "von", bis: "bis", halb_beginn: "erster Tag halb", halb_ende: "letzter Tag halb", status: "Status",
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
-  urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum",
+  urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum", korrektur_werktage: "Korrektur rückwirkend (Werktage)",
+  angrenzend: "angrenzender Abschnitt",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
@@ -1011,6 +1033,10 @@ async function viewAdminSettings() {
         Fehlende gesetzliche Pause automatisch von der Arbeitszeit abziehen</label>
       <p class="muted small">Aus: Es wird nur ein Hinweis angezeigt (Standard). Ein: Die fehlende Pause wird abgezogen,
         höchstens bis zur jeweiligen Schwelle von 6 bzw. 9 Stunden (§ 4 ArbZG).</p>
+      <label>Eigene Zeiten rückwirkend korrigierbar (Werktage, 0 = unbegrenzt)
+        <input type="number" name="korrektur" min="0" max="60" value="${esc(s.korrektur_werktage)}" style="max-width:10rem"></label>
+      <p class="muted small">Mitarbeitende können eigene Zeiten nur so viele Werktage zurück nachtragen, ändern oder löschen
+        (Wochenenden und Feiertage zählen nicht). Partner und Verwaltung sind nicht eingeschränkt.</p>
       <label>Resturlaub aus dem Vorjahr verfällt am (TT.MM., leer = verfällt nicht)
         <input name="verfall" value="${esc(s.urlaub_verfall_stichtag ? s.urlaub_verfall_stichtag.split("-").reverse().join(".") + "." : "")}" placeholder="31.03." style="max-width:10rem"></label>
       <p class="muted small">Nach der Rechtsprechung (BAG) verfällt Urlaub nur, wenn die Kanzlei rechtzeitig auf den drohenden Verfall
@@ -1031,7 +1057,7 @@ async function viewAdminSettings() {
       await api("PUT", "/api/admin/settings", { kanzlei_name: f.kanzlei_name.value.trim(), standard_arbeitsbeginn: f.beginn.value,
         rechner_minuten_start: parseInt(f.pcstart.value || "0", 10), rechner_minuten_ende: parseInt(f.pcend.value || "0", 10),
         pausen_automatisch_abziehen: f.auto.checked,
-        urlaub_verfall_stichtag: verfall });
+        urlaub_verfall_stichtag: verfall, korrektur_werktage: parseInt(f.korrektur.value || "0", 10) });
       state.kanzlei = f.kanzlei_name.value.trim();
       renderNav();
       toast("Gespeichert.");
