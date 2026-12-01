@@ -127,6 +127,16 @@ def _period(row) -> str:
     return txt + (" (halber Tag)" if s == e and (row["start_half"] or row["end_half"]) else "")
 
 
+def _cal_link(row) -> str:
+    """Kalender im Monat, in dem die Abwesenheit beginnt (sonst öffnet er den aktuellen Monat)."""
+    return f"#/urlaub/kalender?monat={str(row['start_date'])[:7]}"
+
+
+def _own_link(row) -> str:
+    """„Mein Urlaub“ im Jahr der Abwesenheit."""
+    return f"#/urlaub?jahr={str(row['start_date'])[:4]}"
+
+
 def _request(data: AbsenceIn, uid: int, exclude_id: int | None = None) -> Request:
     return Request(user_id=uid, type_code=data.type_code, start_date=data.start_date,
                    end_date=data.end_date, start_half=data.start_half, end_half=data.end_half,
@@ -222,12 +232,12 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
         elif data.type_code == "krank" and not for_other:
             notify(c, partner_ids(c, exclude=uid), kind="krankmeldung",
                    title=f"Krankmeldung: {target['display_name']} {_period(row)}",
-                   link="#/urlaub/kalender")
+                   link=_cal_link(row))
         if for_other:
             notify(c, [uid], kind="abwesenheit_eingetragen",
                    title=f"{user.display_name} hat für Sie eingetragen: {t['label']} {_period(row)}",
                    body=None if status != "beantragt" else "Der Antrag liegt den Partnern vor.",
-                   link="#/urlaub")
+                   link=_cal_link(row) if status == "genehmigt" else _own_link(row))
         out = _public(row, _People(c), user)
     return out
 
@@ -309,7 +319,7 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
                   reason=note)
         notify(c, [row["user_id"]], kind=f"antrag_{status}",
                title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
-               body=note, link="#/urlaub")
+               body=note, link=_cal_link(row) if data.approve else _own_link(row))
         out = _public(new, _People(c), user)
     return out
 
@@ -348,11 +358,11 @@ def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_
         if own:
             if row["status"] == "genehmigt" and row["needs_approval"] or row["status"] == "beantragt":
                 notify(c, partner_ids(c, exclude=user.id), kind="storniert", title=title,
-                       body=data.reason.strip(), link="#/urlaub/kalender")
+                       body=data.reason.strip(), link=_cal_link(row))
         else:
             notify(c, [row["user_id"]], kind="storniert",
                    title=f"{user.display_name} hat storniert: {row['type_label']} {_period(row)}",
-                   body=data.reason.strip(), link="#/urlaub")
+                   body=data.reason.strip(), link=_own_link(row))
     return {"ok": True}
 
 
