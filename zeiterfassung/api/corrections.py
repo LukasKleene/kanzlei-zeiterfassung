@@ -24,7 +24,7 @@ from ..db import Database
 from ..deps import CurrentUser, current_user, get_db
 from ..merge import merge_adjacent
 from ..notify import notify, partner_ids
-from ..timeutil import from_db, now_utc, parse_local, to_db, to_local_str
+from ..timeutil import day_bounds_utc, from_db, now_utc, parse_local, to_db, to_local_str
 from .times import (_audit_view, _check_locked, _get_day_break, _set_day_break, _validate,
                     MAX_ENTRY_HOURS)
 
@@ -120,8 +120,10 @@ def _times(start_s: str | None, end_s: str | None) -> tuple[datetime, datetime]:
     start, end = parse_local(start_s), parse_local(end_s)
     if end <= start:
         raise HTTPException(400, "Das Ende muss nach dem Beginn liegen.")
-    if end - start > timedelta(hours=MAX_ENTRY_HOURS):
-        raise HTTPException(400, f"Ein Abschnitt darf höchstens {MAX_ENTRY_HOURS} Stunden lang sein.")
+    if end - start > timedelta(hours=MAX_ENTRY_HOURS) or \
+            end > day_bounds_utc(start.astimezone(TZ).date())[1]:
+        raise HTTPException(400, "Ein Abschnitt darf nicht über Mitternacht gehen. Bitte für "
+                                 "jeden Tag einen eigenen Abschnitt eintragen.")
     return start, end
 
 

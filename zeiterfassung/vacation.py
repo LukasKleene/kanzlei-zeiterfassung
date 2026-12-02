@@ -16,6 +16,7 @@ Begriffe:
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 from dataclasses import dataclass
@@ -78,6 +79,15 @@ def fmt_ranges(dates: list[date]) -> str:
     return ", ".join(out)
 
 
+def hm_minutes(s: str) -> int:
+    """"08:30" -> 510"""
+    return int(s[:2]) * 60 + int(s[3:5])
+
+
+def fmt_hm(m: int) -> str:
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
 def round_up_half(x: float) -> float:
     return math.ceil(round(x * 2, 6)) / 2
 
@@ -102,6 +112,25 @@ class Person:
             return 0.0
         sp = c.specials.get(d.isoformat())
         return float(sp["target_factor"]) if sp is not None else 1.0
+
+    def fixed_time(self, d: date) -> dict | None:
+        """Feste Arbeitszeit am Tag d laut Sollzeit-Modell ({"von", "bis", "pause"}) oder None."""
+        sched = self.calc.schedule_for(d)
+        if sched is None or "fixed_times" not in sched.keys() or not sched["fixed_times"]:
+            return None
+        try:
+            ft = json.loads(sched["fixed_times"]).get(WEEKDAY_COLS[d.weekday()])
+        except ValueError:
+            return None
+        return ft or None
+
+    def window(self, d: date) -> tuple[int, int] | None:
+        """Feste Arbeitszeit am Tag d als Minuten seit Mitternacht (von, bis); None = keine
+        festen Zeiten (gilt dann als den ganzen Tag da)."""
+        ft = self.fixed_time(d)
+        if ft is None:
+            return None
+        return hm_minutes(ft["von"]), hm_minutes(ft["bis"])
 
     def days_of(self, a, *, exclude_sick: bool = False,
                 sick: list | None = None) -> dict[date, float]:

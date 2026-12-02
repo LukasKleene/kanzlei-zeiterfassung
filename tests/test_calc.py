@@ -50,9 +50,9 @@ def test_missing_break_hint_and_short_breaks(app, make_user):
     d = calc(app, uid).days(date(2026, 11, 30), date(2026, 11, 30))[0]
     assert d.worked == 420 and d.breaks == 20
     assert d.qualifying_breaks == 0 and d.missing_break == 30
-    assert d.deducted == 0                       # Standard: nur Hinweis
-    assert any("§ 4 ArbZG" in h for h in d.hints)
-    assert any("6 Stunden am Stück" in h for h in d.hints)
+    assert d.deducted == 0                       # Standard: nicht abziehen
+    # keine gesetzlichen Hinweistexte mehr (Wunsch der Kanzlei), nur die Berechnung
+    assert d.hints == []
 
 
 def test_stamped_break_counts_as_displayed_minutes(app, make_user):
@@ -111,7 +111,7 @@ def test_midnight_split_and_rest_period(app, make_user):
     add(db, uid, "2026-11-27T08:00", "2026-11-27T12:00")
     days = calc(app, uid).days(date(2026, 11, 26), date(2026, 11, 27))
     assert days[0].worked == 240 and days[1].worked == 60 + 240
-    assert any("Ruhezeit" in h for h in days[1].hints)
+    assert not any("Ruhezeit" in h for h in days[1].hints)
 
 
 def test_balance_with_booking_and_tracking_start(app, make_user, admin_api):

@@ -262,7 +262,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
     (nicht die Verwaltung ohne Partnerrolle).
 
-### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18)
+### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18 – ab 0.2.22 teils ersetzt, siehe 77–84)
 68. **Als vergessen gilt ein Abschnitt, der an einem früheren Tag begonnen hat und über 12 Stunden
     läuft.** Arbeit über Mitternacht, die noch keine 12 Stunden läuft, zählt nicht dazu.
 69. **Beim nächsten Öffnen der Stempeluhr erscheint ein Hinweis mit Vorschlag:** Ende = Beginn +
@@ -291,3 +291,37 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     es die Person in der Sicherung gibt. Der Vorgang steht im Änderungsprotokoll.
 76. **Neuinstallationen laufen auf Port 80** (Adresse ohne Portnummer, z. B. `http://zeiterfassung`).
     Bestehende Installationen behalten bei einer Aktualisierung ihren bisherigen Port.
+
+## Vergessenes Ausstempeln, keine gesetzlichen Hinweise, feste Arbeitszeiten (0.2.22)
+
+77. **Niemand arbeitet über Mitternacht.** Läuft ein Abschnitt noch von einem früheren Tag, wurde
+    das Ausstempeln vergessen – egal wie lange er läuft (ersetzt 68). Er zählt nicht weiter, weder
+    am Vortag noch heute; in den Listen steht „Ende fehlt“.
+78. **Der neue Tag beginnt frisch mit dem Einstempeln** (Stempeluhr oder Tray-Programm). Der alte
+    Abschnitt wird dabei mit „Ende fehlt“ abgeschlossen (technisch: Ende = Beginn, 0 Minuten;
+    protokolliert). Die Person muss danach nur noch das Ende des Vortags angeben; die Stempeluhr
+    fragt danach, solange es fehlt. „Pause“/„Feierabend“ für heute funktionieren normal (ersetzt 71).
+79. **Kein Abschnitt darf über Mitternacht gehen** – beim Nachtragen, Korrigieren und im
+    Korrekturantrag. Feierabend-Zuschlag fürs Herunterfahren endet spätestens um 24:00 Uhr.
+    Bereits gespeicherte Abschnitte über Mitternacht bleiben unverändert.
+80. **Gesetzliche Hinweise entfallen überall** (Pause nach § 4, 10 Stunden, 6 Stunden am Stück,
+    Ruhezeit, Sonn-/Feiertagsarbeit, Höchstarbeitszeit-Warnung auf der Stempeluhr, Abschnitt im
+    PDF). Ersetzt 45 und 72. **Die Berechnung bleibt:** Mindestpause (30/45 Min.), Abzug fehlender
+    Pause, wenn eingeschaltet (dann neutraler Hinweis „Pause automatisch abgezogen“), 10-Stunden-
+    Grenze beim Vorschlag für vergessenes Ausstempeln. Übrige Hinweise: „Ende fehlt“ und
+    „Eingetragene Pause länger als die erfasste Zeit“.
+81. **Feste Arbeitszeiten je Wochentag sind freiwillig** und gehören zum Sollzeit-Modell (mit
+    Gültigkeit ab Datum): von, bis, geplante Pause in Minuten. Die Stunden dieses Tages ergeben sich
+    daraus (bis − von − Pause). Ohne Verteilung der übrigen Tage wird der Rest der Wochenstunden
+    gleichmäßig auf die anderen Tage Mo–Fr verteilt.
+82. **Vertretungsprüfung mit festen Zeiten:** Hat die antragstellende Person an einem Tag feste
+    Zeiten, wird für genau diese Uhrzeiten geprüft, ob genug andere aus der Gruppe da sind
+    (deren feste Zeiten; wer keine festen Zeiten hat, gilt als den ganzen Tag da). Fehlt in einem
+    Zeitraum jemand, ist eine Vertretung nötig (Gruppen mit „nur wenn sonst zu wenige da“) bzw.
+    die Partner sehen einen Problempunkt mit Uhrzeit. Ohne feste Zeiten der antragstellenden Person
+    bleibt die tageweise Prüfung wie bisher.
+83. **Als Vertretung kommt bei festen Zeiten nur infrage, wer die fehlenden Uhrzeiten selbst
+    abdeckt** (z. B. Azubi Do 07:30–12:30 für die Lücke 08:00–12:00). Geplante Pausen werden bei der
+    Prüfung nicht berücksichtigt (Annahme: Pausen werden untereinander abgestimmt).
+84. **Vorschläge nutzen die festen Zeiten:** beim Nachtragen (Beginn, Ende, Pause) und beim
+    vergessenen Ausstempeln (Ende des Vortags).

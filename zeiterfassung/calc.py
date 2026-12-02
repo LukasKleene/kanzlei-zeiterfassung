@@ -1,4 +1,4 @@
-"""Berechnung von Tageswerten, ArbZG-Hinweisen und Überstundenkonto.
+"""Berechnung von Tageswerten, Pausen und Überstundenkonto.
 
 Begriffe:
   Soll       – Sollzeit des Tages laut gültigem Sollzeit-Modell (0 an Feiertagen)
@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+from .config import TZ
 from .db import get_setting
 from .holidays import holiday_name
 from .timeutil import day_bounds_utc, from_db, local_today, minutes_between, now_utc, to_local_str
@@ -22,16 +23,14 @@ from .timeutil import day_bounds_utc, from_db, local_today, minutes_between, now
 WEEKDAY_COLS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAY_NAMES = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
-# Arbeitszeitgesetz (ArbZG)
-MIN_BREAK_SEGMENT = 15        # § 4: Pausenabschnitte zählen erst ab 15 Minuten
-MAX_DAILY = 10 * 60           # § 3: höchstens 10 Stunden
-MAX_BLOCK = 6 * 60            # § 4: nicht länger als 6 Stunden ohne Pause
-MIN_REST = 11 * 60            # § 5: 11 Stunden Ruhezeit
-LONG_RUNNING = 12 * 60        # Hinweis "Ausstempeln vergessen?"
+# Berechnungsgrundlagen (ArbZG). Hinweistexte dazu zeigt das Programm bewusst nicht mehr an
+# (Wunsch der Kanzlei); gerechnet wird weiterhin damit.
+MIN_BREAK_SEGMENT = 15        # Pausenabschnitte zählen erst ab 15 Minuten
+MAX_DAILY = 10 * 60           # Obergrenze für den Vorschlag bei vergessenem Ausstempeln
 
 
 def required_break(worked: int) -> int:
-    """§ 4 ArbZG: mehr als 6 h -> 30 min, mehr als 9 h -> 45 min."""
+    """Mindestpause: mehr als 6 h -> 30 min, mehr als 9 h -> 45 min."""
     if worked > 9 * 60:
         return 45
     if worked > 6 * 60:
@@ -58,6 +57,9 @@ class Interval:
     end: datetime
     entry_id: int
     running: bool
+    # Ende fehlt: Abschnitt lief noch von einem früheren Tag (Ausstempeln vergessen) oder
+    # wurde beim Einstempeln am nächsten Tag ohne Ende abgeschlossen (Ende = Beginn).
+    missing_end: bool = False
 
 
 @dataclass
@@ -79,6 +81,7 @@ class DayResult:
     diff: int = 0
     counts: bool = True          # zählt fürs Überstundenkonto
     running: bool = False
+    missing_end: bool = False
     first_start: datetime | None = None
     last_end: datetime | None = None
     hints: list[str] = field(default_factory=list)
@@ -103,6 +106,7 @@ class DayResult:
             "diff": self.diff if self.counts else 0,
             "counts": self.counts,
             "running": self.running,
+            "missing_end": self.missing_end,
             "hints": self.hints,
             "entries": self.entries,
         }
@@ -159,14 +163,21 @@ class Calculator:
                ORDER BY start_utc""",
             (self.user_id, hi.isoformat(), (lo - timedelta(days=1)).isoformat()),
         ).fetchall()
+        today = self.now.astimezone(TZ).date()
         out = []
         for r in rows:
             s = from_db(r["start_utc"])
             e = from_db(r["end_utc"])
-            running = e is None
-            if running:
+            running, missing = e is None, False
+            if running and s.astimezone(TZ).date() < today:
+                # Niemand arbeitet über Mitternacht: läuft ein Abschnitt noch vom Vortag,
+                # wurde das Ausstempeln vergessen. Er zählt nicht weiter, das Ende fehlt.
+                e, running, missing = s, False, True
+            elif running:
                 e = max(self.now, s)
-            out.append(Interval(s, e, r["id"], running))
+            elif e <= s:
+                missing = True
+            out.append(Interval(s, e, r["id"], running, missing))
         return out
 
     def _absences(self, start: date, end: date) -> list[sqlite3.Row]:
@@ -194,16 +205,6 @@ class Calculator:
             results.append(self._day(d, intervals, absences, day_breaks.get(d.isoformat(), 0)))
             d += timedelta(days=1)
         return results
-
-    @staticmethod
-    def _rest_before(lo: datetime, hi: datetime, intervals: list[Interval]):
-        """Ende der letzten Arbeit, die vor diesem Tag begann, und erster Beginn an diesem Tag
-        (ungekürzt, damit Arbeit über Mitternacht richtig zählt)."""
-        prev_ends = [iv.end for iv in intervals if iv.start < lo]
-        starts = [iv.start for iv in intervals if lo <= iv.start < hi]
-        if not prev_ends or not starts:
-            return None
-        return minutes_between(max(prev_ends), min(starts))
 
     def _day(self, d: date, intervals, absences, break_duration: int = 0) -> DayResult:
         r = DayResult(date=d)
@@ -253,18 +254,22 @@ class Calculator:
         for iv in intervals:
             s, e = max(iv.start, lo), min(iv.end, hi)
             # laufender Abschnitt, der gerade erst begonnen hat, soll trotzdem sichtbar sein
-            if e > s or (iv.running and lo <= iv.start < hi):
+            if e > s or ((iv.running or iv.missing_end) and lo <= iv.start < hi):
                 parts.append((s, e, iv))
         parts.sort(key=lambda p: p[0])
         for s, e, iv in parts:
             r.entries.append({
                 "id": iv.entry_id,
                 "start": to_local_str(iv.start),
-                "end": None if iv.running else to_local_str(iv.end),
+                "end": None if (iv.running or iv.missing_end) else to_local_str(iv.end),
                 "running": iv.running,
+                "missing_end": iv.missing_end,
             })
             if iv.running:
                 r.running = True
+            if iv.missing_end:
+                r.missing_end = True
+        parts = [p for p in parts if not p[2].missing_end]
         # Überlappungen sicherheitshalber zusammenführen
         merged: list[list[datetime]] = []
         for s, e, _ in parts:
@@ -279,13 +284,13 @@ class Calculator:
         r.worked = gross - r.break_duration
         gaps = [_gap(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
         r.breaks = sum(gaps) + r.break_duration
-        # § 4 ArbZG: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
+        # Mindestpause: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
         # in Abschnitten von mindestens 15 Minuten genommen)
         r.qualifying_breaks = sum(g for g in gaps if g >= MIN_BREAK_SEGMENT) + r.break_duration
         if merged:
             r.first_start, r.last_end = merged[0][0], merged[-1][1]
 
-        # ArbZG
+        # Mindestpause (nur Berechnung, kein Hinweis)
         r.required_break = required_break(r.worked)
         r.missing_break = max(0, r.required_break - r.qualifying_breaks)
         if r.missing_break and self.auto_deduct:
@@ -293,45 +298,14 @@ class Calculator:
             r.deducted = max(0, min(r.missing_break, r.worked - threshold))
         r.net = r.worked - r.deducted
         r.diff = r.net + r.credited - r.target
-        self._hints(r, merged, self._rest_before(lo, hi, intervals))
+        if r.missing_end:
+            r.hints.append("Ende fehlt – Ausstempeln vergessen. Bitte das Ende nachtragen.")
+        if r.deducted:
+            r.hints.append(f"Pause automatisch abgezogen: {r.deducted} Min.")
         if break_duration > r.break_duration and not r.running:
             r.hints.append(f"Eingetragene Pause ({_fmt(break_duration)} h) ist länger als die "
                            f"erfasste Zeit des Tages.")
         return r
-
-    def _hints(self, r: DayResult, merged, rest: int | None) -> None:
-        if r.missing_break:
-            txt = (f"Gesetzliche Pause (§ 4 ArbZG): {r.required_break} Min. nötig, "
-                   f"erfasst {r.qualifying_breaks} Min.")
-            if r.deducted:
-                txt += f" – {r.deducted} Min. automatisch abgezogen."
-            r.hints.append(txt)
-        if r.worked > MAX_DAILY:
-            r.hints.append(f"Mehr als 10 Stunden gearbeitet ({_fmt(r.worked)} h, § 3 ArbZG).")
-        # Blöcke ohne ausreichende Pause (Lücken < 15 Min. zählen nicht als Pause).
-        # Bei einer Pause ohne Uhrzeit ist unbekannt, wann sie lag – dann kein Hinweis.
-        block_start = None
-        for i, (s, e) in enumerate([] if r.break_duration >= MIN_BREAK_SEGMENT else merged):
-            if block_start is None:
-                block_start = s
-            nxt = merged[i + 1][0] if i + 1 < len(merged) else None
-            if nxt is None or _gap(e, nxt) >= MIN_BREAK_SEGMENT:
-                if minutes_between(block_start, e) > MAX_BLOCK:
-                    r.hints.append("Mehr als 6 Stunden am Stück ohne Pause (§ 4 ArbZG).")
-                    break
-                block_start = None
-        if rest is not None:
-            if 0 < rest < MIN_REST:
-                r.hints.append(f"Ruhezeit seit letztem Arbeitsende nur {_fmt(rest)} h "
-                               f"(11 h nach § 5 ArbZG).")
-        if r.worked and (r.holiday or r.date.weekday() == 6):
-            r.hints.append("Arbeit an Sonn- oder Feiertag.")
-        for e in r.entries:
-            if e["running"]:
-                start = merged[0][0] if merged else None
-                if start and minutes_between(start, self.now) > LONG_RUNNING:
-                    r.hints.append("Die Zeiterfassung läuft seit über 12 Stunden – "
-                                   "Ausstempeln vergessen?")
 
     # ------------------------------------------------------- Überstundenkonto
     def balance(self, until: date, bookings_until: date | None = None) -> dict:
@@ -383,6 +357,8 @@ class Calculator:
             "SELECT id, start_utc FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
             "AND deleted_at IS NULL", (self.user_id,)
         ).fetchone()
+        if running and from_db(running["start_utc"]).astimezone(TZ).date() < today:
+            running = None   # vom Vortag: Ausstempeln vergessen, läuft heute nicht
         day = self.days(today, today)[0]
         # Tageswerte bis gestern, Buchungen (z. B. heute eingetragener Startsaldo) bis heute
         bal = self.balance(today - timedelta(days=1), bookings_until=today)

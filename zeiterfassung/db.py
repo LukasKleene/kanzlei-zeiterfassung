@@ -350,6 +350,14 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (user_id, year)
     );
     """,
+    # ------------------------------------------------------------------ 7
+    # Feste Arbeitszeiten je Wochentag (freiwillig), z. B. Do 08:00–16:00 mit 30 Min. Pause.
+    # JSON: {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}, ...}. Die Stunden des Tages
+    # (Spalte thu usw.) ergeben sich daraus. Genutzt für die Vertretungsprüfung (wer ist wann da)
+    # und als Vorschlag beim Nachtragen.
+    """
+    ALTER TABLE work_schedules ADD COLUMN fixed_times TEXT;
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -359,7 +367,7 @@ DEFAULT_SETTINGS = {
     # Zuschlag für Hochfahren/Herunterfahren des Rechners beim Stempeln (Minuten)
     "rechner_minuten_start": "1",
     "rechner_minuten_ende": "1",
-    # Annahme: fehlende gesetzliche Pause wird nur angezeigt, nicht automatisch abgezogen.
+    # Annahme: fehlende Mindestpause wird nicht automatisch abgezogen.
     "pausen_automatisch_abziehen": "0",
     # Annahme: Resturlaub aus dem Vorjahr verfällt am 31.03. (MM-TT). Leer = verfällt nicht.
     "urlaub_verfall_stichtag": "03-31",

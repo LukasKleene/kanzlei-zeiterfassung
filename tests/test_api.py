@@ -354,7 +354,7 @@ def test_day_break_duration_correction(app, make_user, admin_api):
 
     d = today_row()
     assert d["worked"] == 530 and d["missing_break"] == 30
-    assert any("6 Stunden am Stück" in h for h in d["hints"])
+    assert d["hints"] == []                     # keine gesetzlichen Hinweise mehr
 
     r = mia.put(f"/api/days/{day}/pause", {"minutes": 20, "reason": "Mittag"})
     assert r.status_code == 200, r.text

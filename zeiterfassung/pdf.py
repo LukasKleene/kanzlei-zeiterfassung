@@ -227,7 +227,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
             info.append(d["holiday"] or d["special"])
         if d["hints"]:
             hint_days.append(d)
-            info.append(f"ArbZG ({len(hint_days)})")
+            info.append(f"Hinweis ({len(hint_days)})")
         if info:
             pdf.text(cols["info"], y, fit(", ".join(info), 7, W - MARGIN - cols["info"]), 7,
                      gray=0.3)
@@ -264,10 +264,10 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                  f"{_hm(b['total'], signed=True)} h", 8.5, bold=True)
         y -= 14
 
-    # ArbZG-Hinweise kurz aufführen (höchstens so viele, wie auf die Seite passen)
+    # Hinweise (z. B. Ende fehlt) kurz aufführen (höchstens so viele, wie auf die Seite passen)
     if hint_days:
         y -= 4
-        pdf.text(cols["tag"], y, "Hinweise nach dem Arbeitszeitgesetz:", 7.5, bold=True)
+        pdf.text(cols["tag"], y, "Hinweise:", 7.5, bold=True)
         y -= 10
         for i, d in enumerate(hint_days, start=1):
             if y < MARGIN + 60:

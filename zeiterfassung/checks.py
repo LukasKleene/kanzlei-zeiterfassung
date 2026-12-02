@@ -21,7 +21,7 @@ from typing import Callable
 
 from .timeutil import local_today
 from .vacation import (ACTIVE_STATUS, Person, Request, absence_fraction, fmt_d, fmt_days,
-                       fmt_ranges, iter_dates, user_groups)
+                       fmt_hm, fmt_ranges, iter_dates, user_groups)
 
 RuleFn = Callable[["Context", sqlite3.Row, dict], list[dict]]
 RULE_TYPES: dict[str, dict] = {}
@@ -189,9 +189,48 @@ def check_entitlement(ctx: Context) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------- feste Arbeitszeiten
+Window = tuple[int, int]
+
+
+def coverage_gaps(span: Window, windows: list[Window | None], need: int) -> list[Window]:
+    """Zeiträume innerhalb von span (Minuten seit Mitternacht), in denen weniger als `need`
+    der Personen da sind. windows: Arbeitszeit je anwesender Person; None = keine festen
+    Zeiten (gilt als den ganzen Tag da). Geplante Pausen werden nicht berücksichtigt
+    (Annahme: Pausen werden untereinander abgestimmt)."""
+    a, b = span
+    points = sorted({a, b} | {x for w in windows if w for x in w if a < x < b})
+    gaps: list[list[int]] = []
+    for s, e in zip(points, points[1:]):
+        n = sum(1 for w in windows if w is None or (w[0] <= s and e <= w[1]))
+        if n < need:
+            if gaps and gaps[-1][1] == s:
+                gaps[-1][1] = e
+            else:
+                gaps.append([s, e])
+    return [(s, e) for s, e in gaps]
+
+
+def fmt_gaps(gaps: list[Window]) -> str:
+    return ", ".join(f"{fmt_hm(s)}–{fmt_hm(e)}" for s, e in gaps) + " Uhr"
+
+
+def fmt_day_gaps(day_gaps: dict[date, list[Window]]) -> str:
+    """{10.12.: [(480, 720)]} -> '10.12. 08:00–12:00 Uhr'"""
+    return "; ".join(f"{d.strftime('%d.%m.')} {fmt_gaps(g)}"
+                     for d, g in sorted(day_gaps.items()) if g)
+
+
 # ------------------------------------------------- Stellen / Vertretungsgruppen
 def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
                  audience: str = FOR_PARTNERS) -> list[dict]:
+    """Überschneidungen mit Abwesenheiten anderer aus denselben Gruppen.
+
+    Hat die antragstellende Person an einem Tag feste Arbeitszeiten und die Gruppe eine
+    Mindestbesetzung, wird uhrzeitgenau geprüft: Wer ist in diesem Zeitraum da (feste Zeiten
+    der anderen; ohne feste Zeiten gilt jemand als den ganzen Tag da)? Dann zählen auch
+    Lücken, die ohne Abwesenheiten anderer entstehen (z. B. Kollegin arbeitet donnerstags
+    erst ab 12 Uhr)."""
     conn, req = ctx.conn, ctx.req
     show_status = audience != FOR_SELF
     out = []
@@ -202,6 +241,8 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
         others = {m["id"]: m["display_name"] for m in members if m["id"] != req.user_id}
         if not others:
             continue
+        limit, min_present = g["max_absent"], g["min_present"]
+        timed = min_present is not None and any(ctx.person.window(d) for d in ctx.days)
         absences = conn.execute(
             f"""SELECT a.*, t.label FROM absences a JOIN absence_types t ON t.code = a.type_code
                 WHERE a.user_id IN ({",".join("?" * len(others))})
@@ -209,37 +250,50 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
                   AND a.start_date <= ? AND a.end_date >= ?""",
             (*others, *statuses, req.end_date.isoformat(),
              req.start_date.isoformat())).fetchall()
-        if not absences:
+        if not absences and not timed:
             continue
-        limit, min_present = g["max_absent"], g["min_present"]
         helpers = set(support_members(conn, g["id"], exclude={req.user_id, *others}))
         own_row = conn.execute("SELECT * FROM absences WHERE id = ?",
                                (req.exclude_id,)).fetchone() if req.exclude_id else None
+        people = {u: Person(conn, u) for u in others} if timed else {}
         conflict_days: list[date] = []
         overlap_days: list[date] = []
+        day_gaps: dict[date, list[Window]] = {}
         involved: dict[int, sqlite3.Row] = {}
         for d in ctx.days:
             absent = {}
             for a in absences:
                 if a["start_date"] <= d.isoformat() <= a["end_date"] and absence_fraction(a, d):
                     absent[a["user_id"]] = a
-            if not absent:
+            own_win = ctx.person.window(d) if timed else None
+            if not absent and own_win is None:
                 continue
-            overlap_days.append(d)
+            if absent:
+                overlap_days.append(d)
             for a in absent.values():
                 involved.setdefault(a["id"], a)
             n_absent = len(absent) + 1
-            too_many = limit is not None and n_absent > limit
+            too_many = bool(absent) and limit is not None and n_absent > limit
             # Übergreifende Gruppen (z. B. Auszubildende) zählen nur als bestätigte Vertretung
             # an diesem Tag – für diesen Antrag oder eine der überschneidenden Abwesenheiten.
             subs = [confirmed_substitute(a, d) for a in (own_row, *absent.values())]
-            subs = [u for u in subs if u in helpers]
-            too_few = min_present is not None and (
-                len(others) + 1 - n_absent + _present_count(conn, sorted(set(subs)), d, statuses)
-            ) < min_present
-            if (limit is None and min_present is None) or too_many or too_few:
+            subs = sorted({u for u in subs if u in helpers})
+            if own_win is not None:
+                present = [p.window(d) for u, p in people.items()
+                           if u not in absent and p.workday_fraction(d)]
+                present += [Person(conn, u).window(d)
+                            for u in _present_ids(conn, subs, d, statuses)]
+                gaps = coverage_gaps(own_win, present, min_present)
+                too_few = bool(gaps)
+                if gaps:
+                    day_gaps[d] = gaps
+            else:
+                too_few = min_present is not None and (
+                    len(others) + 1 - n_absent + len(_present_ids(conn, subs, d, statuses))
+                ) < min_present
+            if (absent and limit is None and min_present is None) or too_many or too_few:
                 conflict_days.append(d)
-        if not overlap_days:
+        if not overlap_days and not conflict_days:
             continue
         who = "; ".join(
             f"{others[a['user_id']]} ({public_label(a['type_code'], a['label'])}, "
@@ -252,11 +306,18 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
         if min_present is not None:
             rahmen.append(f"mindestens {min_present} anwesend")
         rahmen_txt = f" ({', '.join(rahmen)})" if rahmen else ""
-        if conflict_days:
+        times = fmt_day_gaps({d: day_gaps[d] for d in conflict_days if d in day_gaps})
+        times_txt = f" Zu wenige da: {times}." if times else ""
+        if conflict_days and who:
             p = _problem(
                 "vertretung",
                 f"„{g['name']}“{rahmen_txt}: Überschneidung mit {who} an "
-                f"{len(conflict_days)} Arbeitstag(en): {fmt_ranges(conflict_days)}.")
+                f"{len(conflict_days)} Arbeitstag(en): {fmt_ranges(conflict_days)}.{times_txt}")
+        elif conflict_days:
+            p = _problem(
+                "vertretung",
+                f"„{g['name']}“{rahmen_txt}: Während der festen Arbeitszeiten wären zu wenige "
+                f"da an {fmt_ranges(conflict_days)}.{times_txt}")
         else:
             p = _problem(
                 "vertretung",
@@ -331,18 +392,17 @@ def confirmed_substitute(row, d: date) -> int | None:
     return row["sub_user_id"]
 
 
-def _present_count(conn: sqlite3.Connection, uids: list[int], d: date,
-                   statuses: tuple[str, ...]) -> int:
-    """Wie viele dieser Personen arbeiten am Tag d und sind nicht abwesend?"""
+def _present_ids(conn: sqlite3.Connection, uids: list[int], d: date,
+                 statuses: tuple[str, ...]) -> list[int]:
+    """Wer von diesen Personen arbeitet am Tag d und ist nicht abwesend?"""
     if not uids:
-        return 0
+        return []
     absent = {r["user_id"] for r in conn.execute(
         f"""SELECT * FROM absences WHERE user_id IN ({",".join("?" * len(uids))})
               AND status IN ({",".join("?" * len(statuses))})
               AND start_date <= ? AND end_date >= ?""",
         (*uids, *statuses, d.isoformat(), d.isoformat())) if absence_fraction(r, d)}
-    return sum(1 for u in uids if u not in absent and Person(conn, u).workday_fraction(d))
-
+    return [u for u in uids if u not in absent and Person(conn, u).workday_fraction(d)]
 
 
 def _absent_ids(conn: sqlite3.Connection, user_ids: list[int], d: date,
@@ -371,25 +431,38 @@ SUB_NONE, SUB_ALWAYS, SUB_SHORT = 0, 1, 2
 SUB_MODES = {"keine": SUB_NONE, "immer": SUB_ALWAYS, "knapp": SUB_SHORT}
 
 
-def _short_days(ctx: Context, g: sqlite3.Row) -> list[date]:
+def _short_days(ctx: Context, g: sqlite3.Row) -> dict[date, list[Window]]:
     """Tage, an denen ohne die antragstellende Person zu wenige aus der Gruppe da wären:
     weniger als „mindestens anwesend“ bzw. – ohne diese Grenze – niemand. Gezählt werden nur
     Gruppenmitglieder – übergreifende Gruppen (z. B. Auszubildende) arbeiten auch anderswo und
     müssen deshalb als Vertretung erst zusagen. „Da“ heißt: arbeitet laut Sollzeit und ist nicht
-    abwesend (auch kein offener Antrag, kein halber Tag)."""
+    abwesend (auch kein offener Antrag, kein halber Tag).
+
+    Hat die antragstellende Person an dem Tag feste Arbeitszeiten, wird uhrzeitgenau geprüft:
+    Ergebnis sind dann je Tag die Zeiträume, in denen zu wenige da wären (feste Zeiten der
+    anderen; ohne feste Zeiten gilt jemand als den ganzen Tag da). Leere Liste = ganzer Tag."""
     conn, req = ctx.conn, ctx.req
     others = [r["user_id"] for r in conn.execute(
         """SELECT m.user_id FROM org_group_members m JOIN users u ON u.id = m.user_id
            WHERE m.group_id = ? AND u.active = 1 AND u.id != ?""", (g["id"], req.user_id))]
     need = max(g["min_present"] or 0, 1)
     people = {u: Person(conn, u) for u in others}
-    out = []
+    out: dict[date, list[Window]] = {}
     for d in sorted(ctx.days):
         absent = _absent_ids(conn, others, d, req.exclude_id)
-        present = sum(1 for u, p in people.items() if u not in absent and p.workday_fraction(d))
-        if present < need:
-            out.append(d)
+        present = [p for u, p in people.items() if u not in absent and p.workday_fraction(d)]
+        own_win = ctx.person.window(d)
+        if own_win is not None:
+            gaps = coverage_gaps(own_win, [p.window(d) for p in present], need)
+            if gaps:
+                out[d] = gaps
+        elif len(present) < need:
+            out[d] = []
     return out
+
+
+def _covers(win: Window | None, gaps: list[Window]) -> bool:
+    return win is None or all(win[0] <= s and e <= win[1] for s, e in gaps)
 
 
 def substitution_need(ctx: Context) -> dict | None:
@@ -406,10 +479,19 @@ def substitution_need(ctx: Context) -> dict | None:
     if not ctx.days:
         return None
     need_days: set[date] = set()
+    gaps: dict[date, list[Window]] = {}
     groups = []
     for g in user_groups(conn, req.user_id):
         mode = g["needs_substitute"]
-        hit = sorted(ctx.days) if mode == SUB_ALWAYS else _short_days(ctx, g) if mode == SUB_SHORT else []
+        if mode == SUB_ALWAYS:
+            hit = sorted(ctx.days)
+        elif mode == SUB_SHORT:
+            short = _short_days(ctx, g)
+            hit = sorted(short)
+            for d, gl in short.items():
+                gaps[d] = sorted(set(gaps.get(d, [])) | set(gl))
+        else:
+            hit = []
         if hit:
             groups.append(g)
             need_days.update(hit)
@@ -426,10 +508,20 @@ def substitution_need(ctx: Context) -> dict | None:
                 JOIN users u ON u.id = m.user_id
                 WHERE m.group_id IN ({",".join("?" * len(gids))}) AND u.active = 1 AND u.id != ?
                 ORDER BY u.display_name""", (*gids, req.user_id)):
-        if not available_on(conn, u["id"], days, req.exclude_id):
-            candidates.append({"id": u["id"], "name": u["display_name"]})
+        if available_on(conn, u["id"], days, req.exclude_id):
+            continue
+        # Bei festen Zeiten: Wer vertritt, muss zu den fehlenden Zeiten selbst arbeiten.
+        if gaps:
+            p = Person(conn, u["id"])
+            if not all(_covers(p.window(d), gl) for d, gl in gaps.items() if gl):
+                continue
+        candidates.append({"id": u["id"], "name": u["display_name"]})
+    times = fmt_day_gaps({d: g for d, g in gaps.items() if d in need_days})
     return {"group": ", ".join(g["name"] for g in groups), "days": [d.isoformat() for d in days],
-            "days_text": fmt_ranges(days), "candidates": candidates}
+            "days_text": fmt_ranges(days) + (f" ({times})" if times else ""),
+            "times": {d.isoformat(): [[fmt_hm(a), fmt_hm(b)] for a, b in g]
+                      for d, g in gaps.items() if g and d in need_days},
+            "candidates": candidates}
 
 
 def check_own_substitutions(ctx: Context) -> list[dict]:

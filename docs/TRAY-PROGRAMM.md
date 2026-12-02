@@ -38,10 +38,9 @@ Automatisch:
   starten“ oder „Zeit weiterlaufen lassen“. Wer „Trotzdem herunterfahren“ wählt, wird am nächsten
   Morgen erinnert.
 - **Ausstempeln vergessen**: Am nächsten Morgen schlägt das Programm als Ende den Zeitpunkt vor,
-  an dem der Rechner zuletzt benutzt wurde (gesperrt oder heruntergefahren), dazu die Pause und
-  den Beginn für heute. Alles lässt sich ändern, dann „Übernehmen“. Die Änderung wird
+  an dem der Rechner zuletzt benutzt wurde (gesperrt oder heruntergefahren), dazu die Pause und –
+  falls heute noch nicht eingestempelt wurde – den Beginn für heute. Alles lässt sich ändern, dann „Übernehmen“. Die Änderung wird
   protokolliert.
-- **Höchstarbeitszeit**: Sprechblase kurz vor und bei Erreichen von 10 Stunden.
 - **Neue Fassungen** holt sich das Programm selbst vom Server (beim Start und alle 4 Stunden).
 
 Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an.

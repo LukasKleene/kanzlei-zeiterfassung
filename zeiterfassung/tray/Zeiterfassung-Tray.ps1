@@ -10,8 +10,7 @@
      änderbarer Startzeit. Ohne Änderung rechnet der Server die Minute fürs Hochfahren dazu.
    - Beim Herunterfahren mit laufender Zeit: Hinweis mit "Feierabend buchen und herunterfahren".
    - Wurde das Ausstempeln vergessen: Vorschlag für das Ende (Zeitpunkt, an dem der Rechner
-     zuletzt benutzt wurde) und für den Beginn heute.
-   - Sprechblase kurz vor und bei Erreichen der Höchstarbeitszeit.
+     zuletzt benutzt wurde) und – falls heute noch nicht gestempelt – für den Beginn heute.
    - Aktualisiert sich selbst vom Zeiterfassungs-Server.
 
   Benötigt nur Windows PowerShell 5.1 (in Windows 10/11 enthalten), keine Installation, keine
@@ -405,6 +404,8 @@ function Show-ForgottenDialog($v) {
     $chk = New-Object System.Windows.Forms.CheckBox -Property @{ Location = '15,180'; Width = 160; Text = 'Heute einstempeln ab'; Checked = $true }
     $start = New-TimePicker 175 178 (Get-Date)
     $chk.Add_CheckedChanged({ $start.Enabled = $chk.Checked })
+    # Heute schon eingestempelt (Ende vom Vortag fehlt nur noch): kein Beginn für heute nötig
+    if ((Has-Prop $v 'noch_offen') -and -not $v.noch_offen) { $chk.Checked = $false; $chk.Visible = $false; $start.Visible = $false }
     $note = ''
     if ((Has-Prop $v 'ausserhalb_frist') -and $v.ausserhalb_frist) {
         $note = 'Der Tag liegt außerhalb der Korrekturfrist. Die Partner erhalten einen Hinweis.'
@@ -551,7 +552,7 @@ function Refresh-Status {
     Show-Hints
 }
 
-# Sprechblasen, die der Server liefert (z. B. Höchstarbeitszeit) – je Text einmal am Tag
+# Sprechblasen, die der Server liefert (derzeit keine; ältere Server) – je Text einmal am Tag
 function Show-Hints {
     $st = $script:Status
     if (-not (Has-Prop $st 'hoechstarbeitszeit')) { return }

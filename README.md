@@ -21,9 +21,10 @@ Inhalte aus dem Internet zur Laufzeit.
   technisch weder geändert noch gelöscht werden.
 - **Sollzeiten** je Person als Wochenarbeitszeit (Abrechnung je Woche), mit Gültigkeit ab einem Datum.
 - **Feiertage NRW** automatisch, zusätzlich kanzleiweite Sondertage (z. B. Heiligabend halber Tag).
-- **Arbeitszeitgesetz**: Hinweise bei fehlender Pause (§ 4), mehr als 6 Stunden am Stück,
-  mehr als 10 Stunden am Tag (§ 3), weniger als 11 Stunden Ruhezeit (§ 5), Sonn-/Feiertagsarbeit.
-  Wahlweise automatischer Abzug fehlender Pausen.
+- **Feste Arbeitszeiten** je Wochentag (freiwillig, z. B. Do 8–16 Uhr mit 30 Min. Pause); die
+  Vertretungsprüfung beim Urlaub achtet dann darauf, wer zu welcher Uhrzeit da ist.
+- **Mindestpausen** werden berechnet (wahlweise automatischer Abzug fehlender Pausen); gesetzliche
+  Hinweistexte zeigt das Programm auf Wunsch der Kanzlei nicht an.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
 - **Partner-Übersicht**: wer arbeitet gerade, Tages- und Monatswerte, Überstundenstand, Hinweise.
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und
