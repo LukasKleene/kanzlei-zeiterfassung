@@ -325,3 +325,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Prüfung nicht berücksichtigt (Annahme: Pausen werden untereinander abgestimmt).
 84. **Vorschläge nutzen die festen Zeiten:** beim Nachtragen (Beginn, Ende, Pause) und beim
     vergessenen Ausstempeln (Ende des Vortags).
+
+## Sollzeit-Modelle bearbeiten (0.2.24)
+
+85. **Sollzeit-Modelle lassen sich direkt bearbeiten** (Verwaltung › Person › Sollzeit-Modelle ›
+    „bearbeiten“): gültig ab, Wochenstunden, Verteilung, feste Zeiten, Urlaubstage, Notiz.
+86. **Eine Änderung gilt für alle Tage ab „gültig ab“ bis zum nächsten Modell – auch rückwirkend.**
+    Überstundenkonto und Urlaubsanspruch werden neu berechnet. Das ist für Korrekturen gedacht
+    (z. B. Tippfehler). Arbeitet jemand erst ab einem späteren Tag anders, legt man weiterhin ein
+    neues Modell ab diesem Datum an; der Dialog weist bei vergangenem „gültig ab“ darauf hin.
+87. **Abgeschlossene Monate bleiben geschützt:** Würde das Bearbeiten oder Entfernen eines Modells
+    die Sollzeit eines abgeschlossenen Monats ändern, wird es abgelehnt. Jede Änderung steht mit
+    altem und neuem Stand im Änderungsprotokoll.

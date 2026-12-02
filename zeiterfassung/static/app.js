@@ -1353,7 +1353,8 @@ async function viewAdminPerson(id) {
           })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>` : ""}</td>
           <td class="num">${s.vacation_days_per_year ?? "–"}</td>
           <td class="hide-sm muted small">${esc(s.note || "")}</td>
-          <td><button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
+          <td style="white-space:nowrap"><button class="link" data-editsched="${s.id}">bearbeiten</button>
+            <button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
         : `<div class="hint">Noch keine Sollzeit hinterlegt – es wird kein Soll berechnet.</div>`}
     </div>
     <div class="card">
@@ -1392,20 +1393,34 @@ async function viewAdminPerson(id) {
       setTimeout(() => showPassword(u.display_name, r.initial_password), 0);
     },
   });
-  $("#addsched").onclick = () => openDialog({
-    title: "Neues Sollzeit-Modell",
-    body: `<label>gültig ab<input type="date" name="valid_from" value="${todayIso()}" required></label>
-      ${weekInputs(schedules[0] || {})}
-      <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="${esc(schedules[0]?.vacation_days_per_year ?? "")}"></label>
-      <label>Notiz<input name="note" placeholder="z. B. Teilzeit ab Oktober"></label>`,
-    onSubmit: async (f) => {
-      await api("POST", `/api/admin/users/${id}/schedules`, {
-        valid_from: f.valid_from.value, ...readWeek(f), note: f.note.value || null,
-        vacation_days_per_year: f.vacation.value ? parseFloat(String(f.vacation.value).replace(",", ".")) : null,
-      });
-      reload();
-    },
-  });
+  // Neues Modell (edit = null, vorbelegt mit dem aktuellen) oder bestehendes Modell bearbeiten
+  const schedDialog = (edit) => {
+    const base = edit || schedules[0] || {};
+    const past = edit && edit.valid_from < todayIso();
+    openDialog({
+      title: edit ? `Sollzeit-Modell ab ${fmtDate(edit.valid_from)} bearbeiten` : "Neues Sollzeit-Modell",
+      body: `${past ? `<div class="info">Die Änderung gilt für alle Tage ab „gültig ab“ bis zum nächsten Modell – auch rückwirkend.
+          Überstundenkonto und Urlaubsanspruch werden neu berechnet. Arbeitet die Person erst ab einem späteren Tag anders,
+          bitte stattdessen „+ Neues Modell ab Datum“ verwenden.</div>` : ""}
+        <label>gültig ab<input type="date" name="valid_from" value="${esc(edit ? edit.valid_from : todayIso())}" required></label>
+        ${weekInputs(base)}
+        <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="${esc(base.vacation_days_per_year ?? "")}"></label>
+        <label>Notiz<input name="note" value="${esc(edit ? edit.note || "" : "")}" placeholder="z. B. Teilzeit ab Oktober"></label>
+        ${edit ? `<p class="muted small">Die Änderung wird mit altem und neuem Stand protokolliert.</p>` : ""}`,
+      onSubmit: async (f) => {
+        const body = {
+          valid_from: f.valid_from.value, ...readWeek(f), note: f.note.value || null,
+          vacation_days_per_year: f.vacation.value ? parseFloat(String(f.vacation.value).replace(",", ".")) : null,
+        };
+        if (edit) await api("PUT", `/api/admin/schedules/${edit.id}`, body);
+        else await api("POST", `/api/admin/users/${id}/schedules`, body);
+        toast("Gespeichert.");
+        reload();
+      },
+    });
+  };
+  $("#addsched").onclick = () => schedDialog(null);
+  $$("[data-editsched]").forEach((b) => b.onclick = () => schedDialog(schedules.find((s) => s.id === +b.dataset.editsched)));
   $$("[data-delsched]").forEach((b) => b.onclick = () => openDialog({
     title: "Sollzeit-Modell entfernen?", body: "<p>Die Sollzeit früherer Tage wird dann nach dem vorherigen Modell berechnet.</p>",
     submitLabel: "Entfernen", danger: true,

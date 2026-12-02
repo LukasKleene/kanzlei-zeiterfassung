@@ -348,6 +348,52 @@ def add_schedule(user_id: int, data: ScheduleIn, user: CurrentUser = Depends(adm
     return {"id": sid}
 
 
+def _locked_months(c, user_id: int, start: str, exclude_id: int) -> list[str]:
+    """Abgeschlossene Monate, deren Sollzeit sich ändern würde: ab `start` bis zum nächsten
+    Sollzeit-Modell der Person (ohne das bearbeitete)."""
+    nxt = c.execute("SELECT MIN(valid_from) FROM work_schedules WHERE user_id = ? "
+                    "AND valid_from > ? AND id != ?", (user_id, start, exclude_id)).fetchone()[0]
+    return [r["month"] for r in c.execute(
+        "SELECT month FROM period_locks WHERE month >= ? ORDER BY month", (start[:7],))
+        if nxt is None or r["month"] + "-01" < nxt]
+
+
+@router.put("/schedules/{schedule_id}")
+def update_schedule(schedule_id: int, data: ScheduleIn, user: CurrentUser = Depends(admin),
+                    db: Database = Depends(get_db)):
+    """Sollzeit-Modell ändern (z. B. Tippfehler, andere Stunden, feste Zeiten).
+
+    Die Änderung gilt für alle Tage ab „gültig ab“ bis zum nächsten Modell – auch für
+    vergangene Tage; Überstundenkonto und Urlaubsanspruch werden neu berechnet. Wer erst ab
+    einem späteren Datum anders arbeitet, legt stattdessen ein neues Modell an. Betrifft die
+    Änderung einen abgeschlossenen Monat, wird sie abgelehnt. Protokolliert wird immer."""
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM work_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Nicht gefunden.")
+        uid = old["user_id"]
+        new_from = data.valid_from.isoformat()
+        if c.execute("SELECT 1 FROM work_schedules WHERE user_id = ? AND valid_from = ? "
+                     "AND id != ?", (uid, new_from, schedule_id)).fetchone():
+            raise HTTPException(409, "Für dieses Datum gibt es schon ein Sollzeit-Modell.")
+        locked = _locked_months(c, uid, min(old["valid_from"], new_from), schedule_id)
+        if locked:
+            raise HTTPException(409, "Die Änderung würde abgeschlossene Monate betreffen "
+                                     f"({', '.join(locked)}). Bitte stattdessen ein neues Modell "
+                                     "ab einem späteren Datum anlegen.")
+        c.execute(
+            f"""UPDATE work_schedules SET valid_from = ?, {", ".join(f"{d} = ?" for d in DAYS)},
+                    vacation_days_per_year = ?, note = ?, fixed_times = ? WHERE id = ?""",
+            (new_from, *[getattr(data, d) for d in DAYS], data.vacation_days_per_year,
+             data.note, json.dumps({k: v.model_dump() for k, v in data.fixed_times.items()})
+             if data.fixed_times else None, schedule_id))
+        new = c.execute("SELECT * FROM work_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=uid, entity="sollzeit",
+                  entity_id=schedule_id, action="geaendert", old=schedule_dict(old),
+                  new=schedule_dict(new))
+    return schedule_dict(new)
+
+
 @router.delete("/schedules/{schedule_id}")
 def delete_schedule(schedule_id: int, user: CurrentUser = Depends(admin),
                     db: Database = Depends(get_db)):
@@ -355,6 +401,10 @@ def delete_schedule(schedule_id: int, user: CurrentUser = Depends(admin),
         old = c.execute("SELECT * FROM work_schedules WHERE id = ?", (schedule_id,)).fetchone()
         if old is None:
             raise HTTPException(404, "Nicht gefunden.")
+        locked = _locked_months(c, old["user_id"], old["valid_from"], schedule_id)
+        if locked:
+            raise HTTPException(409, "Das Modell gilt für abgeschlossene Monate "
+                                     f"({', '.join(locked)}) und kann nicht entfernt werden.")
         c.execute("DELETE FROM work_schedules WHERE id = ?", (schedule_id,))
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="sollzeit",
                   entity_id=schedule_id, action="geloescht", old=dict(old))
