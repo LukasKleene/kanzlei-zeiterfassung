@@ -8,7 +8,7 @@ Inhalte aus dem Internet zur Laufzeit.
 |---|---|---|
 | Server | Datenbank, Regeln, Web-Oberfläche | `zeiterfassung/` |
 | Web-Oberfläche | Stempeluhr, Monatsübersicht, Urlaub, Protokoll, Verwaltung – im Browser auf den Kanzlei-PCs | `zeiterfassung/static/` |
-| Tray-Programm | Uhr-Symbol in der Windows-Taskleiste: Arbeit beginnen / Pause / Feierabend | `tray-client/` |
+| Tray-Programm | Uhr-Symbol in der Windows-Taskleiste: Arbeit beginnen / Pause / Feierabend, wird vom Server verteilt und aktualisiert | `zeiterfassung/tray/` |
 
 ## Stand: Etappe 1
 
@@ -64,7 +64,7 @@ Vorbereitet für Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL
 - [docs/INSTALLATION.md](docs/INSTALLATION.md) – Installationsanleitung für den IT-Betreuer (Windows-Server; Installation, Update, sprechende Adresse, HTTPS, Datensicherung, Fehlersuche)
 - [docs/ERSTE-SCHRITTE.md](docs/ERSTE-SCHRITTE.md) – Einrichtung und Bedienung für die Kanzlei
 - [docs/ANNAHMEN.md](docs/ANNAHMEN.md) – getroffene Annahmen, bitte prüfen
-- [tray-client/LIESMICH.md](tray-client/LIESMICH.md) – Tray-Programm verteilen
+- [docs/TRAY-PROGRAMM.md](docs/TRAY-PROGRAMM.md) – Uhr-Symbol in der Taskleiste: Bedienung und Verteilung auf die PCs
 
 ## Für Entwickler
 

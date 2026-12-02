@@ -232,9 +232,10 @@ wieder die bisherigen Passwörter (die neue Datei `ERSTES-ADMIN-PASSWORT.txt` is
 
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
-Siehe [tray-client/LIESMICH.md](../tray-client/LIESMICH.md). Kurz: Ordner `tray-client` auf ein
-Netzlaufwerk legen, daneben eine Datei `server.txt` mit der Adresse (`http://zeiterfassung`)
-anlegen, jede Person führt einmal `installieren.cmd` aus (keine Administratorrechte nötig).
+Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im
+Browser abrufen und entpacken (die Serveradresse ist schon eingetragen), jede Person führt einmal
+`installieren.cmd` aus (keine Administratorrechte nötig) – oder die IT einmal je PC
+`installieren-alle-benutzer.cmd`. Aktualisierungen holt sich das Programm selbst vom Server.
 
 ## 8. Notfall: Admin-Passwort vergessen
 

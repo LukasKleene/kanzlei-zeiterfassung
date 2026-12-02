@@ -1,0 +1,42 @@
+Kanzlei-Zeiterfassung - Uhr-Symbol fuer die Taskleiste
+=======================================================
+
+Das kleine Programm zeigt unten rechts in der Taskleiste ein Uhr-Symbol.
+Damit stempeln Sie ein und aus, ohne den Browser zu oeffnen.
+
+  Gruen  = Arbeitszeit laeuft
+  Ocker  = Pause oder Feierabend
+  Grau   = heute noch nicht begonnen (mit rotem Punkt: keine Verbindung zum Server)
+
+Rechtsklick auf das Symbol: Arbeit beginnen, Arbeit beginnen ab ... (andere Uhrzeit),
+Pause, Feierabend, Zeiterfassung oeffnen, Mit Windows starten, Abmelden, Beenden.
+Doppelklick: oeffnet die Zeiterfassung im Browser.
+
+
+INSTALLIEREN - eine Person an ihrem PC (ohne Administratorrechte)
+-----------------------------------------------------------------
+1. Diesen Ordner entpacken (z. B. auf den Desktop oder ein Netzlaufwerk).
+2. Doppelklick auf  installieren.cmd
+3. Beim ersten Start mit dem eigenen Benutzernamen und Passwort der Zeiterfassung anmelden.
+   Das Programm bleibt danach ein Jahr angemeldet.
+
+
+INSTALLIEREN - fuer alle Personen eines PCs (IT, mit Administratorrechten)
+-------------------------------------------------------------------------
+Rechtsklick auf  installieren-alle-benutzer.cmd  > "Als Administrator ausfuehren".
+Fuer Softwareverteilung/Anmeldeskripte:  installieren-alle-benutzer.cmd /still
+
+
+AKTUALISIEREN
+-------------
+Nicht noetig. Das Programm holt sich neue Fassungen selbst vom Zeiterfassungs-Server.
+
+
+ENTFERNEN
+---------
+deinstallieren.cmd  (liegt nach der Installation auch im Programmordner).
+
+
+Die Datei server.txt enthaelt die Adresse des Zeiterfassungs-Servers. Fehlt sie,
+fragt das Programm beim ersten Start danach.
+Ausfuehrliche Anleitung: docs/TRAY-PROGRAMM.md im Programmpaket der Zeiterfassung.
