@@ -14,7 +14,11 @@ def test_version_matches_served_script(app):
     assert script.status_code == 200
     assert hashlib.sha256(script.content).hexdigest() == v["sha256"]
     # PowerShell 5.1 braucht UTF-8 mit BOM, damit Umlaute stimmen
-    assert script.content.startswith(b"\xef\xbb\xbf")
+    assert script.content.startswith(b"\xef\xbb\xbf<#")
+    # genau eine BOM: eine doppelte macht den Kommentarblock oben für PowerShell unlesbar
+    assert script.content.count(b"\xef\xbb\xbf") == 1
+    # alle Klammern des Kommentarblocks vorhanden
+    assert script.content.count(b"<#") == script.content.count(b"#>")
 
 
 def test_only_listed_files(app):

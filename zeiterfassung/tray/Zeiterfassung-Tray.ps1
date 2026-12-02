@@ -1,4 +1,4 @@
-﻿﻿<#
+﻿<#
   Kanzlei-Zeiterfassung – Tray-Programm (Uhr-Symbol im Infobereich der Taskleiste)
 
   Rechtsklick: Arbeit beginnen (auch mit geänderter Startzeit), Pause, Feierabend,
