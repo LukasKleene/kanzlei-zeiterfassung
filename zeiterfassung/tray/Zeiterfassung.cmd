@@ -9,4 +9,5 @@ set "HIER=%HIER:~0,-1%"
 set "SKRIPT=%HIER%\Zeiterfassung-Tray.ps1"
 rem Vom Server aktualisierte Fassung hat Vorrang (liegt im Benutzerprofil)
 if exist "%LOCALAPPDATA%\Kanzlei-Zeiterfassung\Zeiterfassung-Tray.ps1" set "SKRIPT=%LOCALAPPDATA%\Kanzlei-Zeiterfassung\Zeiterfassung-Tray.ps1"
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%SKRIPT%" -Programmordner "%HIER%"
+rem /D: Arbeitsordner = Programmordner, damit der Download-Ordner geloescht werden kann
+start "" /D "%HIER%" powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%SKRIPT%" -Programmordner "%HIER%"
