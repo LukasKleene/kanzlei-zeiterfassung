@@ -8,7 +8,8 @@ werden; Sekunden aus der Stempeluhr spielen keine Rolle.
 Nicht zusammengeführt wird,
 - wenn einer der Abschnitte in einem abgeschlossenen Monat liegt,
 - über Mitternacht hinweg (jeder Tag behält seine eigenen Abschnitte),
-- wenn der neue Abschnitt länger als 24 Stunden würde.
+- wenn der neue Abschnitt länger als 24 Stunden würde,
+- bei Abschnitten, deren Ende fehlt (Ausstempeln vergessen, Ende = Beginn).
 
 Die Pausendauer ohne Uhrzeit (day_breaks) hängt am Tag, nicht am Abschnitt, und bleibt
 unverändert. Jede Zusammenführung steht im Änderungsprotokoll.
@@ -70,7 +71,8 @@ def _neighbour(c: sqlite3.Connection, row, before: bool):
         t = _minute(from_db(row["start_utc"]))
         cands = c.execute(
             """SELECT * FROM time_entries WHERE user_id = ? AND deleted_at IS NULL AND id != ?
-               AND end_utc IS NOT NULL AND end_utc >= ? AND end_utc < ? ORDER BY start_utc""",
+               AND end_utc IS NOT NULL AND end_utc != start_utc
+               AND end_utc >= ? AND end_utc < ? ORDER BY start_utc""",
             (row["user_id"], row["id"], to_db(t), to_db(t + timedelta(minutes=1)))).fetchall()
     else:
         if row["end_utc"] is None:
@@ -78,6 +80,7 @@ def _neighbour(c: sqlite3.Connection, row, before: bool):
         t = _minute(from_db(row["end_utc"]))
         cands = c.execute(
             """SELECT * FROM time_entries WHERE user_id = ? AND deleted_at IS NULL AND id != ?
+               AND (end_utc IS NULL OR end_utc != start_utc)
                AND start_utc >= ? AND start_utc < ? ORDER BY start_utc""",
             (row["user_id"], row["id"], to_db(t), to_db(t + timedelta(minutes=1)))).fetchall()
     return cands[0] if cands else None
@@ -110,6 +113,8 @@ def merge_adjacent(c: sqlite3.Connection, entry_id: int, *, actor_id: int | None
     """Führt den Abschnitt mit allen minutengleich anschließenden Abschnitten zusammen und
     gibt den verbleibenden Abschnitt zurück."""
     row = c.execute("SELECT * FROM time_entries WHERE id = ?", (entry_id,)).fetchone()
+    if row["end_utc"] is not None and row["end_utc"] == row["start_utc"]:
+        return row                      # Ende fehlt noch
     while True:
         prev = _neighbour(c, row, before=True)
         if prev is not None and _can_merge(c, prev, row):

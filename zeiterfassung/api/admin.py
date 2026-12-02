@@ -4,6 +4,7 @@ Sondertage werden von den Partnern unter „Urlaub“ gepflegt (api/special_days
 
 from __future__ import annotations
 
+import json
 import unicodedata
 from datetime import date
 
@@ -19,6 +20,37 @@ from ..timeutil import local_today, now_utc, to_db
 router = APIRouter(prefix="/api/admin", tags=["Verwaltung"])
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+HM = r"^([01]\d|2[0-3]):[0-5]\d$"
+DAY_LABELS = dict(zip(DAYS, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]))
+
+
+def _hm(s: str) -> int:
+    return int(s[:2]) * 60 + int(s[3:])
+
+
+def _fmt(m: int) -> str:
+    return f"{m // 60}:{m % 60:02d}"
+
+
+class FixedTime(BaseModel):
+    """Feste Arbeitszeit an einem Wochentag, z. B. 08:00–16:00 mit 30 Min. Pause."""
+    von: str = Field(..., pattern=HM)
+    bis: str = Field(..., pattern=HM)
+    pause: int = Field(0, ge=0, le=240)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if _hm(self.bis) <= _hm(self.von):
+            raise ValueError("Bei festen Zeiten muss „bis“ nach „von“ liegen.")
+        if self.pause >= _hm(self.bis) - _hm(self.von):
+            raise ValueError("Die Pause ist länger als die feste Arbeitszeit.")
+        return self
+
+    @property
+    def minutes(self) -> int:
+        return _hm(self.bis) - _hm(self.von) - self.pause
 
 
 class ScheduleIn(BaseModel):
@@ -37,21 +69,45 @@ class ScheduleIn(BaseModel):
     # das Wochensoll rechnerisch auf Mo–Fr verteilt – nur damit Feiertage, Urlaub und Krankheit
     # das Wochensoll anteilig mindern (je Tag 1/5).
     weekly_minutes: int | None = Field(None, ge=0, le=60 * 60)
+    # Freiwillig: feste Zeiten je Wochentag ("mon" … "sun"). Die Stunden dieser Tage ergeben
+    # sich daraus (bis − von − Pause). Fehlt die Verteilung der übrigen Tage, wird der Rest der
+    # Wochenstunden gleichmäßig auf die anderen Tage Mo–Fr verteilt.
+    fixed_times: dict[str, FixedTime] | None = None
 
     @model_validator(mode="after")
     def _distribute(self):
+        fixed = {k: v for k, v in (self.fixed_times or {}).items()}
+        unknown = [k for k in fixed if k not in DAYS]
+        if unknown:
+            raise ValueError(f"Unbekannter Wochentag: {', '.join(unknown)}")
+        self.fixed_times = fixed or None
+        given = sum(getattr(self, d) for d in DAYS)
+        for d, ft in fixed.items():
+            cur = getattr(self, d)
+            if cur and cur != ft.minutes:
+                raise ValueError(f"{DAY_LABELS[d]}: Die festen Zeiten ergeben {_fmt(ft.minutes)} "
+                                 f"Std., eingetragen sind {_fmt(cur)} Std.")
+            setattr(self, d, ft.minutes)
         if self.weekly_minutes is None:
             return self
         days = sum(getattr(self, d) for d in DAYS)
-        if days:                               # freiwillige Verteilung angegeben
+        if given:                              # freiwillige Verteilung angegeben
             if days != self.weekly_minutes:
                 raise ValueError("Die Stunden der einzelnen Tage ergeben nicht die "
                                  "Wochenarbeitszeit.")
             return self
-        base, rest = divmod(self.weekly_minutes, 5)
-        for d in DAYS:
-            setattr(self, d, 0)
-        for i, d in enumerate(DAYS[:5]):      # Restminuten auf die ersten Tage
+        rest_days = [d for d in DAYS[:5] if d not in fixed]
+        remaining = self.weekly_minutes - days
+        if remaining < 0:
+            raise ValueError(f"Die festen Zeiten ergeben {_fmt(days)} Std. – mehr als die "
+                             f"Wochenarbeitszeit ({_fmt(self.weekly_minutes)} Std.).")
+        if remaining and not rest_days:
+            raise ValueError(f"Die festen Zeiten ergeben {_fmt(days)} Std., die Woche hat aber "
+                             f"{_fmt(self.weekly_minutes)} Std. Bitte angleichen.")
+        if not rest_days:
+            return self
+        base, rest = divmod(remaining, len(rest_days))
+        for i, d in enumerate(rest_days):     # Restminuten auf die ersten Tage
             setattr(self, d, base + (1 if i < rest else 0))
         return self
 
@@ -141,10 +197,12 @@ def _insert_schedule(c, user_id: int, s: ScheduleIn, actor: CurrentUser) -> int:
         raise HTTPException(409, "Für dieses Datum gibt es schon ein Sollzeit-Modell.")
     cur = c.execute(
         f"""INSERT INTO work_schedules (user_id, valid_from, {", ".join(DAYS)},
-                vacation_days_per_year, note, created_at, created_by)
-            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?)""",
+                vacation_days_per_year, note, created_at, created_by, fixed_times)
+            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?, ?)""",
         (user_id, s.valid_from.isoformat(), *[getattr(s, d) for d in DAYS],
-         s.vacation_days_per_year, s.note, to_db(now_utc()), actor.id),
+         s.vacation_days_per_year, s.note, to_db(now_utc()), actor.id,
+         json.dumps({k: v.model_dump() for k, v in s.fixed_times.items()})
+         if s.fixed_times else None),
     )
     audit.log(c, actor_id=actor.id, target_user_id=user_id, entity="sollzeit",
               entity_id=cur.lastrowid, action="angelegt", new=s.model_dump(mode="json"))
@@ -271,7 +329,13 @@ def list_schedules(user_id: int, user: CurrentUser = Depends(admin),
     with db.conn() as c:
         rows = c.execute("SELECT * FROM work_schedules WHERE user_id = ? ORDER BY valid_from DESC",
                          (user_id,)).fetchall()
-    return [dict(r) for r in rows]
+    return [schedule_dict(r) for r in rows]
+
+
+def schedule_dict(row) -> dict:
+    d = dict(row)
+    d["fixed_times"] = json.loads(d["fixed_times"]) if d.get("fixed_times") else None
+    return d
 
 
 @router.post("/users/{user_id}/schedules")

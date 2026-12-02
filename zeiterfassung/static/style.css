@@ -189,6 +189,7 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--brand-2) 7%, transp
 .hint, .info, .error, .success { border-radius: 8px; padding: .55rem .8rem; margin: .5rem 0; font-size: .92rem;
   border-left: 4px solid currentColor; }
 .hint { background: var(--warn-bg); color: var(--warn); }
+.warn-text { color: var(--warn); font-weight: 600; }
 .hint.inline { display: block; padding: .2rem .45rem; margin: .2rem 0 0; font-size: .8rem; border-left-width: 3px; }
 .error { background: var(--bad-bg); color: var(--bad); }
 .success { background: var(--ok-bg); color: var(--ok); }
@@ -298,3 +299,7 @@ details.days summary { cursor: pointer; margin: .25rem 0 .5rem; }
 /* Startseite: Listenkarten brauchen mehr Breite als Kennzahlen */
 .grid.overview { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
 .list li > a > .badge, .list li > a > .pres-mini { flex-shrink: 0; }
+.fixed-times { width: auto; }
+.fixed-times th, .fixed-times td { padding: .15rem .35rem .15rem 0; border: 0; }
+.fixed-times input[type=time] { width: 7.2rem; }
+.fixed-times input[type=number] { width: 5.5rem; }

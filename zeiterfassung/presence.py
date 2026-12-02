@@ -22,7 +22,7 @@ from datetime import date, datetime
 
 from .calc import Calculator
 from .checks import support_members
-from .timeutil import from_db, local_today, now_utc, to_local_str
+from .timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
 
 KRANK = {"krank", "kind_krank"}
 
@@ -36,9 +36,12 @@ def person_status(c, user_id: int, day: date, now: datetime) -> dict | None:
     calc = Calculator(c, user_id, now=now)
     if not calc._employed(day):
         return None
+    # Nur heute begonnene Abschnitte: läuft einer noch vom Vortag, wurde das Ausstempeln
+    # vergessen (niemand arbeitet über Mitternacht).
     running = c.execute(
         "SELECT start_utc FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
-        "AND deleted_at IS NULL", (user_id,)).fetchone()
+        "AND deleted_at IS NULL AND start_utc >= ?",
+        (user_id, to_db(day_bounds_utc(local_today())[0]))).fetchone()
     d = calc.days(day, day)[0]
     out = {"id": user_id, "display_name": calc.user["display_name"],
            "role": calc.user["role"], "detail": None}

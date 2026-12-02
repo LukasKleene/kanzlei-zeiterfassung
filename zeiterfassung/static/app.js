@@ -51,6 +51,11 @@ function fmtDateTime(iso) {
   return `${fmtDate(iso)} ${iso.slice(11, 16)}`;
 }
 function timeOf(iso) { return iso ? iso.slice(11, 16) : ""; }
+/** Ende eines Abschnitts als HTML: Uhrzeit, „läuft“ oder „Ende fehlt“ (Ausstempeln vergessen). */
+function entryEnd(e) {
+  if (e.missing_end) return `<span class="warn-text">Ende fehlt</span>`;
+  return e.running ? "läuft" : esc(timeOf(e.end));
+}
 function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -306,7 +311,7 @@ async function viewClock() {
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const paint = () => {
     if (!$("#worked")) return stopTimer();   // Ansicht inzwischen gewechselt
-    const extra = st.running && !st.vergessen ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
+    const extra = st.running ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
     const worked = t.net + extra;
     const weekWorked = st.week.worked + extra;
     $("#worked").textContent = fmtMin(worked);
@@ -317,7 +322,6 @@ async function viewClock() {
       : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
       : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
     $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
-    paintMaxHint(st, worked);
   };
   let dayInfo = "";
   if (t.holiday) dayInfo = `<span class="badge">${esc(t.holiday)}</span>`;
@@ -361,7 +365,7 @@ async function viewClock() {
       <div class="row"><h2 style="margin:0">Heute erfasst</h2><span class="spacer"></span>
         <button data-act="add">+ Zeit nachtragen</button></div>
       ${t.entries.length ? `<table><tbody>${t.entries.map((e) => `
-        <tr><td class="entry-chip">${esc(timeOf(e.start))} – ${e.running ? "läuft" : esc(timeOf(e.end))}</td>
+        <tr><td class="entry-chip">${e.start.slice(0, 10) !== t.date ? esc(fmtDate(e.start.slice(0, 10)).slice(0, 6)) + " " : ""}${esc(timeOf(e.start))} – ${entryEnd(e)}</td>
             <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
@@ -398,7 +402,6 @@ async function viewClock() {
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
-    if (st.vergessen) return forgottenDialog(st.vergessen);
     b.disabled = true;
     try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
@@ -536,7 +539,7 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
   const forOther = userId !== state.me.id;
   const first = korrekturAb(userId);
   openDialog({
-    title: isNew ? "Arbeitszeit nachtragen" : running ? "Beginn korrigieren" : "Arbeitszeit korrigieren",
+    title: isNew ? "Arbeitszeit nachtragen" : running ? "Beginn korrigieren" : entry.missing_end ? "Ende nachtragen" : "Arbeitszeit korrigieren",
     submitLabel: isAntrag(first, d) ? "Antrag stellen" : "Speichern",
     body: `
       ${forOther ? `<div class="info">Sie bearbeiten die Zeiten einer anderen Person (als Verwaltung).</div>` : ""}
@@ -556,7 +559,6 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
       <label>Begründung (freiwillig, beim Korrekturantrag Pflicht)
         <input name="reason" maxlength="500" placeholder="z. B. Vor Rechnerstart Post bearbeitet"></label>
       <p class="muted small">Die Änderung wird mit altem und neuem Wert protokolliert und ist für die Partner sichtbar.</p>
-      <p class="muted small">Liegt „Bis“ vor „Von“, wird das Ende am Folgetag angenommen.</p>
       ${!isNew ? `<p><button type="button" class="link danger" data-del>Diesen Abschnitt löschen …</button></p>` : ""}`,
     onSubmit: async (f) => {
       if (!f.date.value || !f.from.value) throw new Error("Bitte Datum und Beginn angeben.");
@@ -564,8 +566,8 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
       const start = `${f.date.value}T${f.from.value}`;
       let end = null;
       if (!running && f.to.value) {
-        const endDate = f.to.value <= f.from.value ? addDays(f.date.value, 1) : f.date.value;
-        end = `${endDate}T${f.to.value}`;
+        if (f.to.value <= f.from.value) throw new Error("„Bis“ muss nach „Von“ liegen. Ein Abschnitt kann nicht über Mitternacht gehen.");
+        end = `${f.date.value}T${f.to.value}`;
       }
       const body = { start, end, reason: f.reason.value.trim(), note: entry ? entry.note : null };
       if (isAntrag(first, isNew ? f.date.value : d, f.date.value)) {
@@ -673,7 +675,7 @@ function pauseDialog({ date, userId, minutes, onDone }) {
       ${korrekturHinweis(first, date)}
       <label>Pause (Minuten)<input type="number" name="minutes" min="0" max="600" step="5" value="${minutes || 0}" inputmode="numeric" required></label>
       <p class="muted small">Es muss keine Uhrzeit angegeben werden. Die Pause wird von der Arbeitszeit des Tages abgezogen
-        und zählt für die gesetzliche Pause mit. Gestempelte Unterbrechungen zählen zusätzlich. 0 = keine Pause ohne Uhrzeit.</p>
+        und zählt für die Mindestpause mit. Gestempelte Unterbrechungen zählen zusätzlich. 0 = keine Pause ohne Uhrzeit.</p>
       <label>Begründung ${isAntrag(first, date) ? "(Pflicht für den Antrag)" : "(freiwillig)"}<input name="reason" maxlength="500"></label>
       <p class="muted small">Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
     submitLabel: isAntrag(first, date) ? "Antrag stellen" : "Speichern",
@@ -695,7 +697,7 @@ function pauseDialog({ date, userId, minutes, onDone }) {
 }
 
 
-/* ------------------------------------------- Ausstempeln vergessen / 10 Stunden */
+/* ------------------------------------------------- Ausstempeln vergessen */
 function clockBanner(id, html) {
   let el = $("#" + id);
   if (!html) { if (el) el.remove(); return null; }
@@ -710,49 +712,40 @@ function clockBanner(id, html) {
   return el;
 }
 
-/** Hinweis bei Annäherung an die Höchstarbeitszeit (10 h, § 3 ArbZG), live mitgezählt. */
-function paintMaxHint(st, worked) {
-  const h = st.hoechstarbeitszeit;
-  if (!h || st.vergessen || !st.running) return clockBanner("maxHint", null);
-  let txt = null;
-  if (worked >= h.grenze) txt = "Sie haben heute 10 Stunden gearbeitet – das ist die gesetzliche Höchstarbeitszeit (§ 3 ArbZG). Bitte jetzt Feierabend machen.";
-  else if (worked >= h.warnung_ab) txt = `Noch ${h.grenze - worked} Minuten bis zur Höchstarbeitszeit von 10 Stunden (§ 3 ArbZG).`;
-  clockBanner("maxHint", txt ? `⚠ ${esc(txt)}` : null);
-}
-
-/** Läuft die Erfassung noch von einem früheren Tag: Hinweis und Vorschlag zum Nachtragen. */
+/** Fehlt bei einem früheren Tag das Ende (Ausstempeln vergessen): Hinweis und Abfrage des Endes. */
 function showForgotten(st) {
   const v = st.vergessen;
   if (!v) return clockBanner("forgotHint", null);
-  const el = clockBanner("forgotHint", `⚠ Am ${esc(WD[new Date(v.datum + "T12:00").getDay()])}, ${esc(fmtDate(v.datum))} wurde
-    vermutlich vergessen auszustempeln (läuft seit ${esc(timeOf(v.beginn))} Uhr).
-    <button class="link" data-forgot>Jetzt Ende nachtragen</button>`);
-  $("[data-forgot]", el).onclick = () => forgottenDialog(v);
+  const el = clockBanner("forgotHint", `⚠ Am ${esc(WD[new Date(v.datum + "T12:00").getDay()])}, ${esc(fmtDate(v.datum))}
+    wurde vergessen auszustempeln (Beginn ${esc(timeOf(v.beginn))} Uhr) – bitte noch das Ende angeben.
+    <button class="link" data-forgot>Ende nachtragen</button>`);
+  $("[data-forgot]", el).onclick = () => forgottenDialog(v, st.running);
   if (showForgotten.shown !== v.entry_id) {   // je Abschnitt nur einmal von selbst öffnen
     showForgotten.shown = v.entry_id;
-    forgottenDialog(v);
+    forgottenDialog(v, st.running);
   }
 }
 
-function forgottenDialog(v) {
+function forgottenDialog(v, runningToday) {
   const _n = new Date();
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
   const dayLabel = `${WD[new Date(v.datum + "T12:00").getDay()]}, ${fmtDate(v.datum)}`;
   openDialog({
-    title: "Ausstempeln vergessen?",
+    title: "Ausstempeln vergessen",
     submitLabel: "Speichern",
     cancelLabel: "Später",
     body: `
-      <p>Die Zeiterfassung läuft noch seit <b>${esc(dayLabel)}, ${esc(timeOf(v.beginn))} Uhr</b>.
-        Bitte das tatsächliche Ende für diesen Tag prüfen. Vorgeschlagen ist das Ende nach Ihrer Sollzeit${v.bereits_erfasst ? ` (an dem Tag schon erfasst: ${fmtMin(v.bereits_erfasst)} h)` : ""}.</p>
+      <p>Am <b>${esc(dayLabel)}</b> wurde um ${esc(timeOf(v.beginn))} Uhr eingestempelt, aber nicht ausgestempelt.
+        Wann haben Sie an dem Tag aufgehört? Vorgeschlagen ist das Ende nach Ihrer Sollzeit${v.bereits_erfasst ? ` (an dem Tag schon erfasst: ${fmtMin(v.bereits_erfasst)} h)` : ""}.</p>
       ${v.ausserhalb_frist ? `<div class="info">Der Tag liegt außerhalb der Korrekturfrist. Das Nachtragen ist trotzdem möglich,
         die Partner erhalten aber einen Hinweis.</div>` : ""}
       <div class="form-grid">
         <label>Ende am ${esc(fmtDate(v.datum))}<input type="time" name="ende" value="${esc(timeOf(v.ende_vorschlag))}" required></label>
         <label>Pause an dem Tag (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="${v.pause_vorschlag}" inputmode="numeric"></label>
       </div>
-      <label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
-        <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>
+      ${runningToday ? `<p class="muted small">Heute läuft die Erfassung bereits – daran ändert sich nichts.</p>`
+        : `<label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
+        <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>`}
       <label>Begründung (freiwillig)<input name="reason" maxlength="500" placeholder="z. B. Feierabend-Stempeln vergessen"></label>
       <p class="muted small">Die Pause wird zur Pause des Tages addiert und von der Arbeitszeit abgezogen.
         Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
@@ -760,10 +753,11 @@ function forgottenDialog(v) {
       if (!f.ende.value) throw new Error("Bitte das Ende angeben.");
       const pause = parseInt(f.pause.value || "0", 10);
       if (Number.isNaN(pause) || pause < 0 || pause > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      const heute = !runningToday && f.heute && f.heute.checked && f.beginn.value ? f.beginn.value : null;
       const body = { entry_id: v.entry_id, ende: f.ende.value, pause, begruendung: f.reason.value.trim() || null,
-                     beginn_heute: f.heute.checked && f.beginn.value ? f.beginn.value : null };
+                     beginn_heute: heute };
       await api("POST", "/api/clock/vergessen", body);
-      toast(body.beginn_heute ? `Ende nachgetragen. Arbeitszeit läuft seit ${body.beginn_heute} Uhr.` : "Ende nachgetragen.");
+      toast(heute ? `Ende nachgetragen. Arbeitszeit läuft seit ${heute} Uhr.` : "Ende nachgetragen.");
       viewClock();
     },
   });
@@ -802,8 +796,8 @@ async function viewMonth() {
       <td style="white-space:nowrap"><b>${d.weekday}</b> ${esc(fmtDate(d.date).slice(0, 6))}
         ${label ? `<div><span class="badge">${esc(label)}</span></div>` : ""}</td>
       <td><div class="entries">${d.entries.map((e) => canEdit
-          ? `<button class="link entry-chip" data-entry='${esc(JSON.stringify(e))}'>${esc(timeOf(e.start))}–${e.running ? "läuft" : esc(timeOf(e.end))}</button>`
-          : `<span class="entry-chip">${esc(timeOf(e.start))}–${e.running ? "läuft" : esc(timeOf(e.end))}</span>`).join("")}
+          ? `<button class="link entry-chip" data-entry='${esc(JSON.stringify(e))}'>${esc(timeOf(e.start))}–${entryEnd(e)}</button>`
+          : `<span class="entry-chip">${esc(timeOf(e.start))}–${entryEnd(e)}</span>`).join("")}
         ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>
           <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
@@ -884,7 +878,7 @@ const FIELD_LABELS = {
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
   urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum", korrektur_werktage: "Korrektur rückwirkend (Werktage)",
-  angrenzend: "angrenzender Abschnitt",
+  angrenzend: "angrenzender Abschnitt", fixed_times: "feste Zeiten",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
@@ -892,6 +886,10 @@ function isoDateLike(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.
 function fmtVal(v, k) {
   if (MINUTE_FIELDS.has(k) && typeof v === "number") return fmtMin(v);
   if (k === "role") return v === "partner" ? "Partner" : "Mitarbeitende";
+  if (k === "fixed_times") {
+    const ft = typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v;
+    return ft ? fixedText(ft) : "–";
+  }
   if (v === null || v === undefined || v === "") return "–";
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return fmtDateTime(v);
   if (typeof v === "boolean") return v ? "ja" : "nein";
@@ -981,7 +979,7 @@ async function viewPartner() {
             <td class="num">${fmtMin(u.week_worked)}${u.week_target ? ` <span class="muted small">/ ${fmtMin(u.week_target)}</span>` : ""}</td>
             <td class="num hide-sm">${fmtMin(u.today_worked)}</td>
             <td class="num ${signClass(u.balance)}">${fmtSigned(u.balance)}</td>
-            <td class="hide-sm">${u.open_hints ? `<span class="badge warn">${u.open_hints} ArbZG-Hinweis${u.open_hints > 1 ? "e" : ""}</span>` : ""}</td>
+            <td class="hide-sm">${u.open_hints ? `<span class="badge warn">${u.open_hints} Hinweis${u.open_hints > 1 ? "e" : ""}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table>
       <p class="muted small">Überstundenkonto: Stand Ende letzter Woche. Klick auf eine Zeile öffnet die Monatsansicht.</p>
@@ -1154,10 +1152,26 @@ function evenSplit(weekly) {
 }
 function hoursText(m) { return m ? fmtMin(m).replace(/:00$/, "") : ""; }
 /** Eingabe der Sollzeit: Wochenstunden Pflicht, Verteilung auf Tage freiwillig. */
+function hmMin(s) { return +s.slice(0, 2) * 60 + +s.slice(3, 5); }
+function fixedMinutes(ft) { return hmMin(ft.bis) - hmMin(ft.von) - (ft.pause || 0); }
+/** Feste Zeiten als Text, z. B. „Do 08:00–16:00 (30 Min. Pause)“. */
+function fixedText(fixed) {
+  if (!fixed) return "";
+  return DAYKEYS.map((k, i) => fixed[k] ? `${DAYNAMES[i]} ${fixed[k].von}–${fixed[k].bis}${fixed[k].pause ? ` (${fixed[k].pause} Min. Pause)` : ""}` : "")
+    .filter(Boolean).join(" · ");
+}
 function weekInputs(values = {}) {
+  const fixed = values.fixed_times || {};
   const days = DAYKEYS.map((k) => values[k] || 0);
   const weekly = days.reduce((a, v) => a + v, 0);
-  const custom = weekly > 0 && evenSplit(weekly).some((v, i) => v !== days[i]);
+  // Mit festen Zeiten ergeben sich deren Tage von selbst – „verteilt“ ist nur, was davon abweicht
+  const restKeys = DAYKEYS.slice(0, 5).filter((k) => !fixed[k]);
+  const restSum = weekly - DAYKEYS.filter((k) => fixed[k]).reduce((a, k) => a + (values[k] || 0), 0);
+  const restSplit = restKeys.map((k, i) => Math.floor(restSum / restKeys.length) + (i < restSum % restKeys.length ? 1 : 0));
+  const custom = weekly > 0 && (Object.keys(fixed).length
+    ? DAYKEYS.some((k) => !fixed[k] && (values[k] || 0) !== (restKeys.includes(k) ? restSplit[restKeys.indexOf(k)] : 0))
+    : evenSplit(weekly).some((v, i) => v !== days[i]));
+  const hasFixed = Object.keys(fixed).length > 0;
   return `<label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
       value="${esc(hoursText(weekly))}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
     <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>
@@ -1165,24 +1179,50 @@ function weekInputs(values = {}) {
       <p class="muted small">Nur nötig, wenn jemand regelmäßig an bestimmten Tagen nicht arbeitet (z. B. nur Mo–Mi).
         Dann mindern Feiertage und Urlaub nur an diesen Tagen das Wochensoll. Leer lassen = gleichmäßig Mo–Fr.</p>
       <div class="form-grid days-grid">${DAYKEYS.map((k, i) => `<label>${DAYNAMES[i]}<input name="d_${k}" inputmode="decimal"
-        value="${custom ? esc(hoursText(days[i])) : ""}" placeholder="–"></label>`).join("")}</div>
+        value="${custom && !fixed[k] ? esc(hoursText(days[i])) : ""}" placeholder="${fixed[k] ? "fest" : "–"}"></label>`).join("")}</div>
+    </details>
+    <details class="days" ${hasFixed ? "open" : ""}><summary>Feste Arbeitszeiten (freiwillig)</summary>
+      <p class="muted small">Nur für Tage, an denen die Person immer zu bestimmten Zeiten arbeitet, z. B. donnerstags 8 bis 16 Uhr
+        mit 30 Minuten Pause. Die Stunden dieses Tages ergeben sich daraus. Die Vertretungsprüfung beim Urlaub achtet dann darauf,
+        wer zu diesen Uhrzeiten da ist. Leer lassen = keine festen Zeiten.</p>
+      <table class="fixed-times"><thead><tr><th></th><th>von</th><th>bis</th><th>Pause (Min.)</th></tr></thead><tbody>
+      ${DAYKEYS.map((k, i) => `<tr><th scope="row">${DAYNAMES[i]}</th>
+        <td><input type="time" name="fv_${k}" value="${esc(fixed[k]?.von || "")}" aria-label="${DAYNAMES[i]} von"></td>
+        <td><input type="time" name="fb_${k}" value="${esc(fixed[k]?.bis || "")}" aria-label="${DAYNAMES[i]} bis"></td>
+        <td><input type="number" name="fp_${k}" min="0" max="240" step="5" inputmode="numeric" value="${fixed[k] ? fixed[k].pause || 0 : ""}" placeholder="0" aria-label="${DAYNAMES[i]} Pause"></td></tr>`).join("")}
+      </tbody></table>
     </details>`;
+}
+function readFixed(f) {
+  const fixed = {};
+  DAYKEYS.forEach((k, i) => {
+    const von = f["fv_" + k].value, bis = f["fb_" + k].value;
+    if (!von && !bis) return;
+    if (!von || !bis) throw new Error(`${DAYNAMES[i]}: Bitte bei festen Zeiten „von“ und „bis“ angeben.`);
+    if (bis <= von) throw new Error(`${DAYNAMES[i]}: „bis“ muss nach „von“ liegen.`);
+    const pause = parseInt(f["fp_" + k].value || "0", 10);
+    if (Number.isNaN(pause) || pause < 0 || pause > 240) throw new Error(`${DAYNAMES[i]}: Bitte die Pause in Minuten angeben (0 bis 240).`);
+    fixed[k] = { von, bis, pause };
+    if (fixedMinutes(fixed[k]) <= 0) throw new Error(`${DAYNAMES[i]}: Die Pause ist länger als die feste Arbeitszeit.`);
+  });
+  return Object.keys(fixed).length ? fixed : null;
 }
 function readWeek(f) {
   let weekly = f.weekly.value.trim() ? parseHours(f.weekly.value) : null;
   if (weekly !== null && weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
+  const fixed = readFixed(f);
   const filled = DAYKEYS.some((k) => f["d_" + k].value.trim());
   if (!filled) {
     if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
-    return { weekly_minutes: weekly };
+    return { weekly_minutes: weekly, fixed_times: fixed };
   }
-  const out = {};
+  const out = { fixed_times: fixed };
   for (const k of DAYKEYS) {
-    const v = f["d_" + k].value.trim() ? parseHours(f["d_" + k].value) : 0;
+    const v = fixed && fixed[k] ? fixedMinutes(fixed[k]) : f["d_" + k].value.trim() ? parseHours(f["d_" + k].value) : 0;
     if (v < 0) throw new Error("Bitte die Stunden je Tag prüfen.");
     out[k] = v;
   }
-  const sum = DAYKEYS.reduce((a, k) => a + out[k], 0);
+  const sum = DAYKEYS.reduce((a, k) => a + out[k], 0);   // feste Tage eingerechnet
   if (weekly === null) weekly = sum;
   if (sum !== weekly) throw new Error(`Die Tage ergeben ${fmtMin(sum)} Std., die Woche hat aber ${fmtMin(weekly)} Std. Bitte angleichen oder die Tage leer lassen.`);
   return { ...out, weekly_minutes: weekly };
@@ -1308,9 +1348,9 @@ async function viewAdminPerson(id) {
         <tbody>${schedules.map((s) => `<tr><td>${esc(fmtDate(s.valid_from))}</td>
           <td class="num"><b>${fmtMin(DAYKEYS.reduce((a, k) => a + s[k], 0))}</b>${(() => {
             const d = DAYKEYS.map((k) => s[k]), w = d.reduce((a, v) => a + v, 0);
-            return w && evenSplit(w).some((v, i) => v !== d[i])
+            return w && (s.fixed_times || evenSplit(w).some((v, i) => v !== d[i]))
               ? `<div class="muted small">${DAYKEYS.map((k, i) => d[i] ? `${DAYNAMES[i]} ${hoursText(d[i])}` : "").filter(Boolean).join(" · ")}</div>` : "";
-          })()}</td>
+          })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>` : ""}</td>
           <td class="num">${s.vacation_days_per_year ?? "–"}</td>
           <td class="hide-sm muted small">${esc(s.note || "")}</td>
           <td><button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
@@ -1401,9 +1441,9 @@ async function viewAdminSettings() {
       </div>
       <p class="muted small">Wird nur beim Stempeln mit der aktuellen Uhrzeit dazugerechnet, nicht bei Pausen und nicht bei von Hand eingetragenen Zeiten.</p>
       <label class="check"><input type="checkbox" name="auto" ${s.pausen_automatisch_abziehen ? "checked" : ""}>
-        Fehlende gesetzliche Pause automatisch von der Arbeitszeit abziehen</label>
-      <p class="muted small">Aus: Es wird nur ein Hinweis angezeigt (Standard). Ein: Die fehlende Pause wird abgezogen,
-        höchstens bis zur jeweiligen Schwelle von 6 bzw. 9 Stunden (§ 4 ArbZG).</p>
+        Fehlende Mindestpause automatisch von der Arbeitszeit abziehen</label>
+      <p class="muted small">Mindestpause: 30 Min. ab 6 Stunden, 45 Min. ab 9 Stunden Arbeit. Aus: Es wird nichts abgezogen (Standard).
+        Ein: Die fehlende Pause wird abgezogen, höchstens bis zur jeweiligen Schwelle von 6 bzw. 9 Stunden.</p>
       <label>Eigene Zeiten rückwirkend korrigierbar (Werktage, 0 = unbegrenzt)
         <input type="number" name="korrektur" min="0" max="60" value="${esc(s.korrektur_werktage)}" style="max-width:10rem"></label>
       <p class="muted small">Mitarbeitende können eigene Zeiten nur so viele Werktage zurück nachtragen, ändern oder löschen

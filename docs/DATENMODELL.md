@@ -9,7 +9,7 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 |---|---|
 | `users` | Personen: Rolle (Mitarbeitende/Partner), Verwaltungsrecht, Ein-/Austritt, Personalnummer (für Lohn/DATEV), E-Mail (für spätere Benachrichtigung), Beginn Überstundenkonto |
 | `sessions` | Anmeldungen (Browser und Tray-Programm); gespeichert wird nur ein Hash des Schlüssels |
-| `work_schedules` | Sollzeit-Modelle: Minuten je Wochentag, gültig ab Datum, Urlaubstage/Jahr |
+| `work_schedules` | Sollzeit-Modelle: Minuten je Wochentag, gültig ab Datum, Urlaubstage/Jahr, feste Zeiten je Wochentag (JSON `fixed_times`, freiwillig) |
 | `time_entries` | Arbeitsabschnitte (Beginn/Ende in UTC); gelöschte Einträge bleiben markiert erhalten |
 | `day_breaks` | Pause ohne Uhrzeit je Person und Tag (Minuten), wird von der Arbeitszeit abgezogen (Migration 3) |
 | `audit_log` | Änderungsprotokoll: wer, wann, für wen, was, alter/neuer Wert, Begründung. Per Datenbank-Trigger unveränderlich |

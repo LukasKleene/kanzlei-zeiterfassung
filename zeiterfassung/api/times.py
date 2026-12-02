@@ -17,13 +17,14 @@ from ..holidays import nrw_holidays
 from ..merge import merge_adjacent
 from ..notify import notify, partner_ids
 from ..pdf import month_report_pdf
+from ..vacation import Person
 from ..timeutil import (day_bounds_utc, from_db, local_today, now_utc, parse_local, to_db,
                         to_local_str)
 from ..config import TZ
 
 router = APIRouter(prefix="/api", tags=["Zeiterfassung"])
 
-MAX_ENTRY_HOURS = 24
+MAX_ENTRY_HOURS = 24          # Altlast; maßgeblich ist: kein Abschnitt über Mitternacht
 FUTURE_TOLERANCE = timedelta(minutes=2)
 
 
@@ -71,11 +72,13 @@ def _reason(text: str | None) -> str | None:
 
 
 def entry_public(row) -> dict:
+    missing = row["end_utc"] is not None and row["end_utc"] == row["start_utc"]
     return {
         "id": row["id"], "user_id": row["user_id"],
         "start": to_local_str(from_db(row["start_utc"])),
-        "end": to_local_str(from_db(row["end_utc"])),
+        "end": None if missing else to_local_str(from_db(row["end_utc"])),
         "running": row["end_utc"] is None,
+        "missing_end": missing,
         "source": row["source"], "note": row["note"],
     }
 
@@ -105,9 +108,12 @@ def _validate(c: sqlite3.Connection, user_id: int, start: datetime, end: datetim
     if end is not None:
         if end <= start:
             raise HTTPException(400, "Das Ende muss nach dem Beginn liegen.")
-        if end - start > timedelta(hours=MAX_ENTRY_HOURS):
-            raise HTTPException(400, f"Ein Abschnitt darf höchstens {MAX_ENTRY_HOURS} Stunden "
-                                     "lang sein.")
+        # Niemand arbeitet über Mitternacht: Ein Abschnitt endet spätestens um 24:00 Uhr
+        # seines Tages (über Mitternacht = zwei Abschnitte).
+        _, day_end = day_bounds_utc(start.astimezone(TZ).date())
+        if end > day_end:
+            raise HTTPException(400, "Ein Abschnitt darf nicht über Mitternacht gehen. Bitte "
+                                     "für jeden Tag einen eigenen Abschnitt eintragen.")
     # Keine Überschneidung mit anderen Abschnitten derselben Person.
     # Verglichen wird minutengenau, so wie die Zeiten angezeigt und eingegeben werden:
     # Ein per Stempeluhr beendeter Abschnitt endet z. B. um 17:00:37 (angezeigt 17:00).
@@ -150,11 +156,8 @@ def clock_status(user: CurrentUser = Depends(current_user), db: Database = Depen
 
 
 def _status(c: sqlite3.Connection, uid: int) -> dict:
-    # Bei vergessenem Ausstempeln zählt der laufende Abschnitt nicht weiter (sonst stünden
-    # heute und in der Woche viele Stunden zu viel, bis das Ende nachgetragen ist).
-    row = vergessen.forgotten_entry(c, uid)
-    calc = Calculator(c, uid, now=from_db(row["start_utc"]) if row is not None else None)
-    return vergessen.status_extras(c, uid, calc.status())
+    # Ein Abschnitt vom Vortag zählt nicht weiter (Ausstempeln vergessen, siehe vergessen.py).
+    return vergessen.status_extras(c, uid, Calculator(c, uid).status())
 
 
 @router.post("/clock/start")
@@ -168,6 +171,9 @@ def clock_start(data: ClockIn = Body(default_factory=ClockIn),
 
 def _start(c: sqlite3.Connection, user: CurrentUser, source: str, start_hm: str | None) -> None:
     now = now_utc()
+    # Läuft noch ein Abschnitt vom Vortag (Ausstempeln vergessen), beginnt der neue Tag
+    # trotzdem frisch; beim alten Abschnitt fehlt dann nur noch das Ende.
+    vergessen.close_open_from_earlier_day(c, user.id, user.id, now)
     if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
                  "AND deleted_at IS NULL", (user.id,)).fetchone():
         raise HTTPException(409, "Die Zeiterfassung läuft bereits.")
@@ -222,17 +228,18 @@ def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
                         "AND deleted_at IS NULL", (user.id,)).fetchone()
         if row is None:
             raise HTTPException(409, "Die Zeiterfassung läuft gerade nicht.")
-        if vergessen.forgotten_entry(c, user.id, now) is not None:
-            day = from_db(row["start_utc"]).astimezone(TZ).strftime("%d.%m.%Y")
-            raise HTTPException(409, f"Die Zeiterfassung läuft noch vom {day}. Bitte die "
-                                     "Zeiterfassung im Browser öffnen und das Ende für diesen "
-                                     "Tag nachtragen.")
-        end = max(now, from_db(row["start_utc"]))
+        start = from_db(row["start_utc"])
+        start_day = start.astimezone(TZ).date()
+        if start_day < now.astimezone(TZ).date():
+            raise HTTPException(409, f"Die Zeiterfassung läuft noch vom "
+                                     f"{start_day.strftime('%d.%m.%Y')} (Ausstempeln vergessen). "
+                                     "Bitte die Zeiterfassung im Browser öffnen und das Ende "
+                                     "für diesen Tag nachtragen.")
+        # mindestens eine Sekunde: Ende = Beginn bedeutet „Ende fehlt“ (siehe vergessen.py)
+        end = max(now, start + timedelta(seconds=1))
         if data.feierabend:
             end += timedelta(minutes=_pc_minutes(c, "rechner_minuten_ende"))
-        if end - from_db(row["start_utc"]) > timedelta(hours=MAX_ENTRY_HOURS):
-            raise HTTPException(409, "Der laufende Abschnitt ist länger als 24 Stunden. Bitte das "
-                                     "Ende unter „Meine Zeiten“ von Hand eintragen.")
+        end = min(end, day_bounds_utc(start_day)[1])      # nie über Mitternacht
         c.execute("UPDATE time_entries SET end_utc = ?, updated_at = ? WHERE id = ?",
                   (to_db(end), to_db(now), row["id"]))
         merge_adjacent(c, row["id"], actor_id=user.id)
@@ -252,8 +259,8 @@ class Forgotten(BaseModel):
 @router.post("/clock/vergessen")
 def clock_forgotten(data: Forgotten, user: CurrentUser = Depends(current_user),
                     db: Database = Depends(get_db)):
-    """Ausstempeln vergessen: Ende (und ggf. Pause) für den früheren Tag nachtragen und auf
-    Wunsch gleich für heute einstempeln.
+    """Ausstempeln vergessen: Ende (und ggf. Pause) für den früheren Tag nachtragen und – falls
+    heute noch nicht eingestempelt ist – auf Wunsch gleich für heute einstempeln.
 
     Annahme: Das gilt nicht als Korrektur alter Zeiten, sondern ergänzt einen fehlenden Wert.
     Es ist daher auch außerhalb der Korrekturfrist möglich (sonst könnte die Person nicht
@@ -297,7 +304,9 @@ def clock_forgotten(data: Forgotten, user: CurrentUser = Depends(current_user),
                    body=f"Ausstempeln vergessen, Ende {data.ende} Uhr außerhalb der "
                         "Korrekturfrist nachgetragen. Details im Änderungsprotokoll.",
                    link="#/protokoll")
-        if data.beginn_heute:
+        running = c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
+                            "AND deleted_at IS NULL", (user.id,)).fetchone()
+        if data.beginn_heute and not running:
             _start(c, user, data.source, data.beginn_heute)
     with db.conn() as c:
         return _status(c, user.id)
@@ -329,7 +338,8 @@ def list_entries(von: date = Query(...), bis: date = Query(...), user_id: int | 
 def entry_suggestion(datum: date = Query(...), user_id: int | None = None,
                      user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     """Vorbelegung für das Nachtragen: üblicher Arbeitsbeginn der Kanzlei und
-    Ende = Beginn + Sollzeit des Tages + gesetzliche Pause."""
+    Ende = Beginn + Sollzeit des Tages + Mindestpause. Bei festen Arbeitszeiten der Person
+    an diesem Wochentag werden diese vorgeschlagen."""
     uid = user_id or user.id
     if not user.can_view(uid):
         raise HTTPException(403, "Keine Berechtigung.")
@@ -339,6 +349,11 @@ def entry_suggestion(datum: date = Query(...), user_id: int | None = None,
             target = Calculator(c, uid).days(datum, datum)[0].target
         except ValueError:
             raise HTTPException(404, "Unbekannte Person.")
+        fixed = Person(c, uid).fixed_time(datum)
+    if fixed and target:
+        return {"start": f"{datum.isoformat()}T{fixed['von']}",
+                "end": f"{datum.isoformat()}T{fixed['bis']}",
+                "target": target, "pause": fixed.get("pause", 0), "feste_zeiten": True}
     start = datetime.combine(datum, time.fromisoformat(begin))
     end = start + timedelta(minutes=target + required_break(target)) if target else None
     return {"start": start.isoformat(timespec="minutes"),
@@ -369,7 +384,7 @@ def create_entry(data: EntryIn, user: CurrentUser = Depends(current_user),
                     raise HTTPException(409, "Die Zeiterfassung läuft bereits seit "
                                         f"{to_local_str(from_db(running['start_utc']))[11:]} Uhr.")
                 end = from_db(running["start_utc"])
-            elif now - start > timedelta(hours=MAX_ENTRY_HOURS):
+            elif start.astimezone(TZ).date() < now.astimezone(TZ).date():
                 raise HTTPException(400, "Für zurückliegende Tage bitte auch das Ende angeben.")
         _check_locked(c, start, end)
         korrektur.check(c, user, start, end)

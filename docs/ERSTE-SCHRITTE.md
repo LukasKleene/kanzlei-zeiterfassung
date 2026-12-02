@@ -5,7 +5,7 @@
 1. Im Browser die Serveradresse öffnen (z. B. `http://zeiterfassung`) und mit `admin`
    und dem Erst-Passwort anmelden. Das Programm verlangt sofort ein eigenes Passwort.
 2. **Verwaltung › Einstellungen**: Name der Kanzlei eintragen. Entscheiden, ob fehlende
-   gesetzliche Pausen nur angezeigt (Standard) oder automatisch abgezogen werden.
+   Mindestpausen automatisch abgezogen werden (Standard: nein).
 3. **Verwaltung › Personen › + Person anlegen** für jede Mitarbeiterin, jeden Mitarbeiter und
    jeden Partner:
    - Rolle „Partner“ für die vier Partner (sehen Übersicht und Protokoll aller Personen).
