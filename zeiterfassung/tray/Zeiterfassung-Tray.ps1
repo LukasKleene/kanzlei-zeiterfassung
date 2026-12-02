@@ -57,6 +57,8 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\KanzleiZeiterfassungTray', [ref]$createdNew)
 if (-not $createdNew) { Write-Log 'Läuft bereits – zweiter Start beendet.'; exit }
+# Arbeitsordner neutral setzen: sonst bleibt z. B. der entpackte Download-Ordner belegt
+try { Set-Location -LiteralPath $env:LOCALAPPDATA; [Environment]::CurrentDirectory = $env:LOCALAPPDATA } catch { }
 
 $AppName   = 'Kanzlei-Zeiterfassung'
 $LocalDir  = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'   # Programm (Aktualisierungen)
