@@ -17,6 +17,7 @@ if not exist "%ZIEL%" mkdir "%ZIEL%"
 copy /Y "%~dp0Zeiterfassung-Tray.ps1" "%ZIEL%\" >nul
 copy /Y "%~dp0Zeiterfassung.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0deinstallieren.cmd" "%ZIEL%\" >nul
+copy /Y "%~dp0Fehlersuche.cmd" "%ZIEL%\" >nul
 if exist "%~dp0server.txt" copy /Y "%~dp0server.txt" "%ZIEL%\" >nul
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$w=New-Object -ComObject WScript.Shell;" ^

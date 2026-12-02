@@ -1,4 +1,4 @@
-﻿﻿<#
+﻿<#
   Kanzlei-Zeiterfassung – Tray-Programm (Uhr-Symbol im Infobereich der Taskleiste)
 
   Rechtsklick: Arbeit beginnen (auch mit geänderter Startzeit), Pause, Feierabend,
@@ -22,6 +22,33 @@
 param([string]$Programmordner = $PSScriptRoot)
 
 $ErrorActionPreference = 'Stop'
+
+# ---- Protokoll für die Fehlersuche: %APPDATA%\Kanzlei-Zeiterfassung\protokoll.txt
+$DataDir = Join-Path $env:APPDATA 'Kanzlei-Zeiterfassung'        # Einstellungen, Anmeldung
+$LogFile = Join-Path $DataDir 'protokoll.txt'
+try { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null } catch { }
+function Write-Log([string]$text) {
+    try {
+        if ((Test-Path $LogFile) -and (Get-Item $LogFile).Length -gt 200KB) {
+            Move-Item -Force $LogFile "$LogFile.alt"
+        }
+        Add-Content -Path $LogFile -Encoding UTF8 -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $text)
+    } catch { }
+}
+# Unerwarteter Fehler beim Start: sichtbar melden statt still zu verschwinden
+trap {
+    $m = $_.Exception.Message
+    Write-Log ("FEHLER: $m | " + $_.InvocationInfo.PositionMessage)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [void][System.Windows.Forms.MessageBox]::Show(
+            "Das Uhr-Symbol der Zeiterfassung konnte nicht starten:`n`n$m`n`nDetails stehen in:`n$LogFile",
+            'Kanzlei-Zeiterfassung', 'OK', 'Error')
+    } catch { }
+    exit 1
+}
+Write-Log "Start aus $PSCommandPath (PowerShell $($PSVersionTable.PSVersion), Sprachmodus $($ExecutionContext.SessionState.LanguageMode))"
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
@@ -30,10 +57,9 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 # ---- Nur eine Instanz je Benutzer
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\KanzleiZeiterfassungTray', [ref]$createdNew)
-if (-not $createdNew) { exit }
+if (-not $createdNew) { Write-Log 'Läuft bereits – zweiter Start beendet.'; exit }
 
 $AppName   = 'Kanzlei-Zeiterfassung'
-$DataDir   = Join-Path $env:APPDATA 'Kanzlei-Zeiterfassung'        # Einstellungen, Anmeldung
 $LocalDir  = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'   # Programm (Aktualisierungen)
 $TokenFile = Join-Path $DataDir 'anmeldung.dat'
 $ServerFileUser = Join-Path $DataDir 'server.txt'
@@ -57,7 +83,9 @@ $script:HintsShown = @{}
 # ------------------------------------------------- Windows-Nachrichten
 # Kleines Hilfsfenster (unsichtbar), das Herunterfahren, Sperren/Entsperren und Ruhezustand
 # meldet. Läuft im selben Thread wie das Symbol, daher ohne Umwege nutzbar.
+$script:HasMessages = $true
 if (-not ('KzNachrichten' -as [type])) {
+  try {
     Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -110,6 +138,11 @@ public class KzNachrichten : NativeWindow {
     }
 }
 '@
+  } catch {
+    # z. B. Virenscanner blockiert das Übersetzen: dann ohne Hinweis beim Herunterfahren weiter
+    $script:HasMessages = $false
+    Write-Log "Hinweis: Windows-Meldungen nicht verfügbar ($($_.Exception.Message))"
+  }
 }
 
 # ------------------------------------------------------------------ Hilfen
@@ -222,7 +255,7 @@ function Update-Self {
         }
         Move-Item -Force $tmp (Join-Path $LocalDir 'Zeiterfassung-Tray.ps1')
         return $true
-    } catch { return $false }
+    } catch { Write-Log "Aktualisierung nicht möglich: $($_.Exception.Message)"; return $false }
 }
 
 # ------------------------------------------------------------- Dialoge
@@ -507,6 +540,7 @@ function Refresh-Status {
         $script:Status = Invoke-Api 'GET' '/api/clock/status'
     } catch {
         $script:Status = $null
+        Write-Log "Status nicht abrufbar: $($_.Exception.Message)"
         if ($_.Exception.Data['code'] -eq 401) {
             $script:Token = $null
             Remove-Item $TokenFile -ErrorAction SilentlyContinue
@@ -619,10 +653,12 @@ $miAsk.Add_Click({
 })
 
 # --------------------------------------------------------- Herunterfahren
-$msgWin = New-Object KzNachrichten
+$msgWin = $null
+if ($script:HasMessages) { try { $msgWin = New-Object KzNachrichten } catch { Write-Log "Hinweis: $($_.Exception.Message)" } }
 $ShutdownReason = 'Die Arbeitszeit läuft noch. Bitte zuerst Feierabend buchen.'
 
 function Release-Shutdown {
+    if (-not $msgWin) { return }
     $msgWin.Blockieren = $false
     try { [void][KzNachrichten]::ShutdownBlockReasonDestroy($msgWin.Handle) } catch { }
 }
@@ -659,34 +695,36 @@ $shutdownTimer = New-Object System.Windows.Forms.Timer
 $shutdownTimer.Interval = 200
 $shutdownTimer.Add_Tick({ $shutdownTimer.Stop(); Show-ShutdownDialog })
 
-$msgWin.add_Herunterfahren({
-    Save-Activity
-    $ask = -not (Test-Path $NoShutdownAskFile)
-    if ($ask -and $script:Status -and $script:Status.running -and -not $script:DialogOpen) {
-        # Herunterfahren aufhalten, Windows zeigt den Grund an; danach unser Dialog
-        $msgWin.Blockieren = $true
-        try { [void][KzNachrichten]::ShutdownBlockReasonCreate($msgWin.Handle, $ShutdownReason) } catch { }
-        $shutdownTimer.Start()
-    } elseif (-not $script:DialogOpen) {
-        $msgWin.Blockieren = $false
+if ($msgWin) {
+    $msgWin.add_Herunterfahren({
+        Save-Activity
+        $ask = -not (Test-Path $NoShutdownAskFile)
+        if ($ask -and $script:Status -and $script:Status.running -and -not $script:DialogOpen) {
+            # Herunterfahren aufhalten, Windows zeigt den Grund an; danach unser Dialog
+            $msgWin.Blockieren = $true
+            try { [void][KzNachrichten]::ShutdownBlockReasonCreate($msgWin.Handle, $ShutdownReason) } catch { }
+            $shutdownTimer.Start()
+        } elseif (-not $script:DialogOpen) {
+            $msgWin.Blockieren = $false
+        }
+    })
+    $msgWin.add_Beendet({ Save-Activity })
+    $msgWin.add_Gesperrt({ Save-Activity; $script:Locked = $true })
+    $msgWin.add_Ruhezustand({ Save-Activity; $script:Suspended = $true })
+    $onWake = {
+        $script:Locked = $false
+        $script:ForgottenAsked = $null
+        Save-Activity
+        Refresh-Status
+        Check-Day
     }
-})
-$msgWin.add_Beendet({ Save-Activity })
-$msgWin.add_Gesperrt({ Save-Activity; $script:Locked = $true })
-$msgWin.add_Ruhezustand({ Save-Activity; $script:Suspended = $true })
-$onWake = {
-    $script:Locked = $false
-    $script:ForgottenAsked = $null
-    Save-Activity
-    Refresh-Status
-    Check-Day
+    $msgWin.add_Entsperrt($onWake)
+    $msgWin.add_Aufgewacht({
+        $script:Suspended = $false
+        Refresh-Status
+        Check-Day      # nur wenn nicht gesperrt; sonst beim Entsperren
+    })
 }
-$msgWin.add_Entsperrt($onWake)
-$msgWin.add_Aufgewacht({
-    $script:Suspended = $false
-    Refresh-Status
-    Check-Day      # nur wenn nicht gesperrt; sonst beim Entsperren
-})
 
 # --------------------------------------------------------------- Aktionen
 $miStart.Add_Click({
@@ -729,8 +767,9 @@ $miExit.Add_Click({
 
 # ------------------------------------------------------------------ Start
 $script:Server = Get-ServerUrl
-if (-not $script:Server) { $tray.Visible = $false; exit }
-if (Update-Self) { Restart-Self; exit }
+Write-Log "Server: $($script:Server)"
+if (-not $script:Server) { Write-Log 'Keine Serveradresse – beendet.'; $tray.Visible = $false; exit }
+if (Update-Self) { Write-Log 'Neue Fassung geladen – Neustart.'; Restart-Self; exit }
 $script:Token = Load-Token
 Update-OptionChecks
 if (-not $script:Token) { [void](Show-Login) }
@@ -749,6 +788,7 @@ $timer.Add_Tick({
     }
 })
 $timer.Start()
+Write-Log 'Uhr-Symbol läuft.'
 
 [System.Windows.Forms.Application]::Run()
 $timer.Stop()

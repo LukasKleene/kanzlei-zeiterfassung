@@ -32,6 +32,12 @@ AKTUALISIEREN
 Nicht noetig. Das Programm holt sich neue Fassungen selbst vom Zeiterfassungs-Server.
 
 
+KEIN UHR-SYMBOL?
+----------------
+Fehlersuche.cmd im Programmordner starten und ein Bildschirmfoto an die Entwicklung schicken.
+Protokoll: %APPDATA%\Kanzlei-Zeiterfassung\protokoll.txt
+
+
 ENTFERNEN
 ---------
 deinstallieren.cmd  (liegt nach der Installation auch im Programmordner).

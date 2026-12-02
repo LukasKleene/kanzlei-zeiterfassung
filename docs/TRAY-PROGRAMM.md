@@ -85,6 +85,15 @@ automatisch (Vergleich per Prüfsumme, Download vom eigenen Server, kein Interne
 `deinstallieren.cmd` (liegt auch im Programmordner). Als Administrator ausgeführt, entfernt es
 zusätzlich die Installation für alle Benutzer.
 
+### Wenn kein Uhr-Symbol erscheint
+
+1. Im Programmordner (`%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, bei Installation für alle
+   `C:\Program Files\Kanzlei-Zeiterfassung`) **`Fehlersuche.cmd`** doppelklicken. Das startet das
+   Programm mit sichtbarem Fenster und zeigt Fehlermeldungen, die Ausführungsrichtlinien von
+   PowerShell und die letzten Zeilen des Protokolls.
+2. Das Protokoll liegt in `%APPDATA%\Kanzlei-Zeiterfassung\protokoll.txt`.
+3. Bei einem Fehler beim Start zeigt das Programm jetzt ein Meldungsfenster mit dem Grund.
+
 ### Hinweise für die IT
 
 - Gestartet wird `powershell.exe -ExecutionPolicy Bypass -File …Zeiterfassung-Tray.ps1`. Falls
