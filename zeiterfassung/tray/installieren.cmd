@@ -27,6 +27,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
 del "%APPDATA%\Kanzlei-Zeiterfassung\kein-autostart.txt" 2>nul
 echo Die Zeiterfassung wurde installiert und startet ab jetzt automatisch mit Windows.
 echo Das Uhr-Symbol erscheint unten rechts in der Taskleiste (ggf. unter dem Pfeil ^^).
+cd /d "%ZIEL%"
 call "%ZIEL%\Zeiterfassung.cmd"
 if /I not "%~1"=="/still" timeout /t 5 >nul
 exit /b 0
