@@ -30,7 +30,7 @@ def test_package_contains_server_address(app):
     z = zipfile.ZipFile(io.BytesIO(r.content))
     names = set(z.namelist())
     for n in ("Zeiterfassung-Tray.ps1", "Zeiterfassung.cmd", "installieren.cmd",
-              "installieren-alle-benutzer.cmd", "deinstallieren.cmd", "LIESMICH.txt", "server.txt"):
+              "installieren-alle-benutzer.cmd", "deinstallieren.cmd", "Fehlersuche.cmd", "LIESMICH.txt", "server.txt"):
         assert f"Zeiterfassung-Tray/{n}" in names
     assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://zeiterfassung"
     cmd = z.read("Zeiterfassung-Tray/installieren.cmd")
