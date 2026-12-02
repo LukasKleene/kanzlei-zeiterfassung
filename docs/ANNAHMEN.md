@@ -46,9 +46,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     für sie kein Plus/Minus.
 
 ## Tray-Programm
-18. **Erster einfacher Wurf** in Windows PowerShell (keine Installation, keine Admin-Rechte).
-    Fragt einmal täglich beim Start „Arbeitszeit jetzt beginnen?“. Beim Herunterfahren wird
-    **nicht** automatisch ausgestempelt.
+18. In Windows PowerShell 5.1 (keine Installation, keine Admin-Rechte), wird vom Server verteilt
+    und aktualisiert sich selbst. Fragt einmal täglich beim Start bzw. ersten Entsperren
+    „Arbeitszeit jetzt beginnen?“ (nicht an Feiertagen und bei eingetragener Abwesenheit). Beim
+    Herunterfahren mit laufender Zeit hält es Windows an und fragt nach „Feierabend“; es wird
+    **nicht** ungefragt ausgestempelt. Vergessenes Ausstempeln: Als Ende wird der Zeitpunkt
+    vorgeschlagen, an dem der Rechner zuletzt entsperrt benutzt wurde.
 19. Das Tray-Programm konnte in der Entwicklungsumgebung nicht unter Windows ausprobiert
     werden – bitte beim ersten Test besonders darauf achten.
 
@@ -259,7 +262,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     melden“ kann bis zum Stichtag noch in „Hinweisen“ geändert werden. Nur Partner entscheiden
     (nicht die Verwaltung ohne Partnerrolle).
 
-### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18 – ab 0.2.20 teils ersetzt, siehe 77–84)
+### Ausstempeln vergessen, Höchstarbeitszeit (Wunsch Alexander, Version 0.2.18 – ab 0.2.22 teils ersetzt, siehe 77–84)
 68. **Als vergessen gilt ein Abschnitt, der an einem früheren Tag begonnen hat und über 12 Stunden
     läuft.** Arbeit über Mitternacht, die noch keine 12 Stunden läuft, zählt nicht dazu.
 69. **Beim nächsten Öffnen der Stempeluhr erscheint ein Hinweis mit Vorschlag:** Ende = Beginn +
@@ -289,7 +292,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 76. **Neuinstallationen laufen auf Port 80** (Adresse ohne Portnummer, z. B. `http://zeiterfassung`).
     Bestehende Installationen behalten bei einer Aktualisierung ihren bisherigen Port.
 
-## Vergessenes Ausstempeln, keine gesetzlichen Hinweise, feste Arbeitszeiten (0.2.20)
+## Vergessenes Ausstempeln, keine gesetzlichen Hinweise, feste Arbeitszeiten (0.2.22)
 
 77. **Niemand arbeitet über Mitternacht.** Läuft ein Abschnitt noch von einem früheren Tag, wurde
     das Ausstempeln vergessen – egal wie lange er läuft (ersetzt 68). Er zählt nicht weiter, weder

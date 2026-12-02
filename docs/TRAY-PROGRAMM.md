@@ -1,0 +1,113 @@
+# Uhr-Symbol in der Taskleiste (Tray-Programm)
+
+Kleines Windows-Programm im Infobereich der Taskleiste (unten rechts, ggf. unter dem Pfeil ˄).
+Damit stempelt man ein und aus, ohne den Browser zu öffnen. Es spricht nur mit dem
+Zeiterfassungs-Server im Kanzleinetz – kein Internet, keine Administratorrechte, keine
+zusätzliche Software (nur die in Windows 10/11 enthaltene Windows PowerShell 5.1).
+
+## Bedienung (für alle)
+
+| Symbol | Bedeutung |
+|---|---|
+| Grün mit gelben Zeigern | Arbeitszeit läuft |
+| Ocker | Pause oder Feierabend (heute wurde schon gearbeitet) |
+| Grau | heute noch nicht begonnen |
+| Grau mit rotem Punkt | keine Verbindung zum Server |
+
+Mit der Maus über dem Symbol: Stand heute und Überstundenkonto.
+
+**Rechtsklick** auf das Symbol:
+
+- **Arbeit beginnen** / **Weiterarbeiten** – sofort. Beim ersten Einstempeln des Tages rechnet
+  der Server wie im Browser die Minute fürs Hochfahren dazu.
+- **Arbeit beginnen ab …** – mit anderer Uhrzeit, z. B. wenn man schon vor dem Rechnerstart
+  gearbeitet hat. Dann wird keine Minute dazugerechnet; die Änderung steht im Protokoll.
+- **Pause**, **Feierabend** – bei Feierabend kommt die Minute fürs Herunterfahren dazu.
+- **Zeiterfassung öffnen** – Browser mit allen Funktionen (auch Doppelklick auf das Symbol).
+- **Mit Windows starten** – Häkchen entfernen, wenn das Symbol nicht automatisch starten soll.
+- **Beim Herunterfahren an Feierabend erinnern** – siehe unten.
+- **Abmelden** / **Anmelden …**, **Beenden**.
+
+Automatisch:
+
+- **Morgens** (beim ersten Start oder Entsperren des Tages) fragt das Programm „Arbeitszeit
+  jetzt beginnen?“. Die Uhrzeit lässt sich vorher ändern. An Feiertagen und bei eingetragenem
+  Urlaub/Krankheit wird nicht gefragt.
+- **Herunterfahren mit laufender Zeit**: Windows hält kurz an und meldet „Die Arbeitszeit läuft
+  noch“. Im Fenster des Programms wählt man „Feierabend + herunterfahren“, „Feierabend + neu
+  starten“ oder „Zeit weiterlaufen lassen“. Wer „Trotzdem herunterfahren“ wählt, wird am nächsten
+  Morgen erinnert.
+- **Ausstempeln vergessen**: Am nächsten Morgen schlägt das Programm als Ende den Zeitpunkt vor,
+  an dem der Rechner zuletzt benutzt wurde (gesperrt oder heruntergefahren), dazu die Pause und –
+  falls heute noch nicht eingestempelt wurde – den Beginn für heute. Alles lässt sich ändern, dann „Übernehmen“. Die Änderung wird
+  protokolliert.
+- **Neue Fassungen** holt sich das Programm selbst vom Server (beim Start und alle 4 Stunden).
+
+Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an.
+Danach bleibt das Programm ein Jahr angemeldet (verschlüsselt im Windows-Benutzerprofil).
+Wer noch das vorläufige Passwort hat, legt zuerst im Browser ein eigenes fest.
+
+## Verteilen auf die Arbeitsplätze (für die IT)
+
+### 1. Paket holen
+
+Im Browser an einem Kanzlei-PC aufrufen (Adresse des Servers anpassen):
+
+    http://zeiterfassung/api/tray/paket.zip
+
+Das ZIP enthält das Programm und eine Datei `server.txt`, in der die Serveradresse schon steht
+(genau die Adresse, unter der das Paket abgerufen wurde). Entpacken, z. B. auf ein Netzlaufwerk
+oder einen USB-Stick.
+
+### 2. Installieren – eine der beiden Arten
+
+**a) Jede Person selbst (ohne Administratorrechte):** Doppelklick auf `installieren.cmd`.
+Das kopiert das Programm nach `%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, legt Verknüpfungen im
+Autostart und im Startmenü an und startet es. Dauert wenige Sekunden.
+
+**b) Einmal je PC für alle Personen (mit Administratorrechten):** Rechtsklick auf
+`installieren-alle-benutzer.cmd` › „Als Administrator ausführen“. Das kopiert nach
+`C:\Program Files\Kanzlei-Zeiterfassung` und legt die Verknüpfungen für alle Benutzer an. Ab der
+nächsten Anmeldung erscheint das Symbol bei jeder Person. Für Softwareverteilung oder ein
+Startskript per Gruppenrichtlinie: `installieren-alle-benutzer.cmd /still` (ohne Rückfragen).
+
+Bei ~25 PCs ist (a) meist am einfachsten: Link auf den entpackten Ordner per E-Mail oder Zettel,
+jede Person klickt einmal. Erneutes Ausführen schadet nicht.
+
+### 3. Aktualisieren
+
+Nicht nötig. Nach einem Update des Servers holt sich jedes Tray-Programm die neue Fassung
+automatisch (Vergleich per Prüfsumme, Download vom eigenen Server, kein Internet).
+
+### 4. Entfernen
+
+`deinstallieren.cmd` (liegt auch im Programmordner). Als Administrator ausgeführt, entfernt es
+zusätzlich die Installation für alle Benutzer.
+
+### Wenn kein Uhr-Symbol erscheint
+
+1. Im Programmordner (`%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, bei Installation für alle
+   `C:\Program Files\Kanzlei-Zeiterfassung`) **`Fehlersuche.cmd`** doppelklicken. Das startet das
+   Programm mit sichtbarem Fenster und zeigt Fehlermeldungen, die Ausführungsrichtlinien von
+   PowerShell und die letzten Zeilen des Protokolls.
+2. Das Protokoll liegt in `%APPDATA%\Kanzlei-Zeiterfassung\protokoll.txt`.
+3. Bei einem Fehler beim Start zeigt das Programm jetzt ein Meldungsfenster mit dem Grund.
+
+### Hinweise für die IT
+
+- Gestartet wird `powershell.exe -ExecutionPolicy Bypass -File …Zeiterfassung-Tray.ps1`. Falls
+  ein Virenscanner oder AppLocker PowerShell-Skripte blockiert, den Ordner
+  `%LOCALAPPDATA%\Kanzlei-Zeiterfassung` bzw. `C:\Program Files\Kanzlei-Zeiterfassung` freigeben.
+- Beim Start wird ein kleiner Programmteil für die Windows-Meldungen (Herunterfahren, Sperren)
+  mit dem in Windows enthaltenen .NET-Compiler übersetzt.
+- Dateien im Benutzerprofil: `%APPDATA%\Kanzlei-Zeiterfassung` (Anmeldung verschlüsselt,
+  Einstellungen, Zeitpunkt der letzten Benutzung), `%LOCALAPPDATA%\Kanzlei-Zeiterfassung`
+  (Programm und Aktualisierungen).
+- Ändert sich die Serveradresse: `server.txt` im Programmordner anpassen und
+  `%APPDATA%\Kanzlei-Zeiterfassung\server.txt` löschen (falls vorhanden).
+- Abrufbare Dateien: `/api/tray/version`, `/api/tray/datei/<Name>`, `/api/tray/paket.zip`.
+  Sie enthalten nur das Programm, keine Daten, und brauchen daher keine Anmeldung.
+
+> Das Programm wurde während der Entwicklung nicht unter Windows ausprobiert (die
+> Entwicklungsumgebung hat kein Windows). Bitte zuerst an einem PC testen und Rückmeldungen an
+> die Entwicklung geben, vor allem zum Hinweis beim Herunterfahren.
