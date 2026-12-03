@@ -365,6 +365,14 @@ MIGRATIONS: list[str] = [
     ALTER TABLE users ADD COLUMN deleted_at TEXT;
     ALTER TABLE users ADD COLUMN deleted_by INTEGER REFERENCES users(id);
     """,
+    # ------------------------------------------------------------------ 9
+    # Urlaub-Start (Sammeleingabe bei Einführung): Buchungen dieser Seite tragen eine Herkunft,
+    # damit erneutes Speichern sie ersetzt statt doppelt zu buchen.
+    #   'uebernahme_anspruch'  – Angleich des Jahresanspruchs im Einführungsjahr
+    #   'uebernahme_abgleich'  – Abweichung zum bisherigen Stand „noch offen“
+    """
+    ALTER TABLE vacation_adjustments ADD COLUMN origin TEXT;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

@@ -382,3 +382,31 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Prüfung des eigenen Antrags. „Vertretung bei jedem Antrag“ allein zählt nicht als Untergrenze;
     wer dort vertreten soll, wird ohnehin gefragt. Partner und Verwaltung sehen weiter alles, und
     die Prüfung für Partner nennt Überschneidungen unabhängig von Untergrenzen.
+
+## Urlaub-Start (0.2.27)
+
+93. **Urlaubsstände bei Einführung für alle auf einer Seite** (Wunsch vom 03.12.2026, Urlaub ›
+    Urlaub-Start, auch aus Verwaltung verlinkt; nur Partner und Verwaltung): Je Person werden
+    Urlaubstage pro Jahr, Übertrag aus dem Vorjahr, im Einführungsjahr vor dem Programmstart
+    genommene Tage und – zur Kontrolle – „noch offen“ laut bisheriger Liste eingetragen. Das
+    Programm prüft Übertrag + Anspruch − genommen = noch offen und zeigt Abweichungen sofort an.
+94. **Urlaubstage pro Jahr gelten weiter:** Der Wert wird in das heute gültige Sollzeit-Modell
+    geschrieben (und in alle Modelle seit dem 01.01. des Jahres). Er gilt damit automatisch auch
+    ab dem 01.01. des Folgejahres, ein neues Modell ist nicht nötig. Künftige Modelle mit eigenem,
+    abweichendem Wert bleiben unverändert. Jede Änderung steht als Sollzeit-Änderung im Protokoll.
+95. **Anspruch im Einführungsjahr:** Beginnt das Sollzeit-Modell erst im Laufe des Jahres (etwa
+    am Programmstart 01.12.), würde das Programm für dieses Jahr nur die Monate ab dem Modell
+    zählen. Die Lücke wird mit einer Korrektur „Jahresanspruch angeglichen“ geschlossen. Wer erst
+    im Laufe des Jahres eingetreten ist, bekommt den Anspruch anteilig (je voller Monat 1/12).
+96. **Abweichung bei „noch offen“:** Beim Speichern wird gefragt, ob die Abweichung als Korrektur
+    gebucht wird (Vorschlag: ja – dann entspricht das Konto der bisherigen Liste). Ohne Korrektur
+    rechnet das Programm mit dem rechnerischen Wert.
+97. **Erneutes Speichern ersetzt** Übertrag, vor Start genommene Tage und die beiden Korrekturen
+    dieser Seite (auch einen vorher je Person eingetragenen Resturlaub bei Einführung); andere
+    Korrekturen und Zusatzurlaub bleiben und werden in der Prüfung mitgerechnet. Protokolliert
+    wird je Person ein Eintrag „übernommen (Urlaub-Start)“ mit altem und neuem Stand.
+98. **Übertrag und Verfall:** Der eingetragene Übertrag verhält sich wie Resturlaub. Er verfällt
+    am Stichtag (31.03.) nur, wenn ein Partner die Person unter Urlaub › Resturlaub darauf
+    hingewiesen hat. Für das Einführungsjahr ist der Stichtag in der Regel schon vorbei und ohne
+    Hinweis bleibt der Übertrag stehen; was davon damals tatsächlich verfallen ist, steckt im
+    Stand „noch offen“ der bisherigen Liste. Ab 2027 läuft die normale Resturlaub-Logik.
