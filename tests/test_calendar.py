@@ -15,7 +15,8 @@ def test_approved_vacation_shows_in_calendar(make_user):
                                         "vacation_days_per_year": 30})
     bert, bert_id = make_user("bert")
     paula, _ = make_user("paula", role="partner")
-    paula.post("/api/org-groups", {"name": "Sekretariat", "member_ids": [anna_id, bert_id]})
+    paula.post("/api/org-groups", {"name": "Sekretariat", "min_present": 1,
+                                   "member_ids": [anna_id, bert_id]})
 
     # Urlaub über den Jahreswechsel
     a = req(anna, "2026-12-28", "2027-01-08").json()

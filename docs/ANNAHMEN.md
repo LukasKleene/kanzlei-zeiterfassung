@@ -127,8 +127,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ### Datenschutz
 40. **Wer was sieht** (wird auf dem Server geprüft, nicht nur in der Oberfläche ausgeblendet):
     Partner und Verwaltung sehen alles. Mitarbeitende sehen nur ihre eigenen Zeiten, ihren eigenen
-    Urlaub und ihre eigenen Anträge. Gehören sie einer Gruppe an (dort gilt eine
-    Urlaubsbeschränkung, z. B. „einer muss immer da sein“), sehen sie im Kalender zusätzlich die
+    Urlaub und ihre eigenen Anträge. Gehören sie einer Gruppe mit Untergrenze an (siehe 92),
+    sehen sie im Kalender zusätzlich die
     **genehmigten** Abwesenheiten der anderen Gruppenmitglieder – als „Urlaub“ oder „abwesend“
     (Krankheit und andere Gründe ohne Art). Offene oder abgelehnte Anträge anderer, Kommentare und
     Begründungen sehen sie nie. Auch die automatische Prüfung des eigenen Antrags nennt ihnen nur
@@ -370,3 +370,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     dem gewählten Datum. Vorher wird automatisch eine Sicherung („vor ‚Testdaten löschen‘“)
     angelegt. Das ist die einzige Stelle, an der das Protokoll geleert wird; danach steht dort ein
     Eintrag, wer wann gelöscht hat und welche Sicherung vorher entstand.
+
+## Fremder Urlaub nur bei Untergrenze (0.2.26)
+
+92. **Fremden Urlaub sieht nur, wer ihn für die eigene Planung braucht** (Wunsch vom
+    03.12.2026): Mitarbeitende sehen die genehmigten Abwesenheiten anderer nur aus Gruppen, in
+    denen sie selbst Mitglied sind und die eine Untergrenze haben – „mindestens anwesend“ (ab 1),
+    „höchstens gleichzeitig abwesend“ oder Vertretung „nur wenn sonst zu wenige da“ (dann muss
+    mindestens eine Person da sein). Ohne solche Gruppe sehen sie von anderen gar nichts, auch
+    keine Krankheit als „abwesend“. Das gilt für Kalender, Kalender-PDF und die automatische
+    Prüfung des eigenen Antrags. „Vertretung bei jedem Antrag“ allein zählt nicht als Untergrenze;
+    wer dort vertreten soll, wird ohnehin gefragt. Partner und Verwaltung sehen weiter alles, und
+    die Prüfung für Partner nennt Überschneidungen unabhängig von Untergrenzen.

@@ -20,7 +20,7 @@ from ..notify import notify, partner_ids
 from ..pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, absence_fraction, fmt_d, fmt_days, \
-    fmt_ranges, iter_dates, user_groups
+    fmt_ranges, iter_dates, user_groups, STAFFING_LIMIT_SQL
 
 router = APIRouter(prefix="/api", tags=["Urlaub"])
 
@@ -781,8 +781,9 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     """Abwesenheitskalender eines Monats.
 
     Partner/Verwaltung sehen alle Personen mit Art und offenen Anträgen. Mitarbeitende sehen
-    sich selbst und die Personen ihrer Stellen/Vertretungsgruppen – bei anderen nur
-    „Urlaub“ oder „abwesend“ und nur Genehmigtes (Annahme, Datenschutz).
+    sich selbst und die Personen ihrer Gruppen mit Untergrenze (Mindestbesetzung, Höchstzahl
+    Abwesender oder Vertretung „nur wenn sonst zu wenige da“) – bei anderen nur „Urlaub“ oder
+    „abwesend“ und nur Genehmigtes. Gruppen ohne Untergrenze: niemand sonst (Datenschutz).
     """
     first, last = month_range(monat)
     boss = user.sees_all
@@ -795,7 +796,9 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                 """SELECT DISTINCT u.id, u.display_name FROM users u
                    WHERE u.active = 1 AND (u.id = ? OR u.id IN (
                      SELECT m2.user_id FROM org_group_members m1
-                     JOIN org_group_members m2 ON m2.group_id = m1.group_id WHERE m1.user_id = ?))
+                     JOIN org_groups g ON g.id = m1.group_id
+                     JOIN org_group_members m2 ON m2.group_id = m1.group_id
+                     WHERE m1.user_id = ? AND """ + STAFFING_LIMIT_SQL + """))
                    ORDER BY u.display_name""", (user.id, user.id)).fetchall()
         ids = [u["id"] for u in users]
         rows = []
