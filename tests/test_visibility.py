@@ -93,3 +93,52 @@ def test_partner_entry_shows_employee_only_own_view(make_user):
     assert "Anna" in str(vertretung(r["problems"]))                    # Partner: voll
     own = bert.get("/api/absences").json()
     assert vertretung(own[0]["problems"]) == []                        # Bert: nichts von Anna
+
+
+def test_colleagues_hidden_without_staffing_limit(make_user):
+    """Fremder Urlaub (und „abwesend“) nur, wenn die eigene Gruppe eine Untergrenze hat."""
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    carl, carl_id = make_user("carl")
+    paula, _ = make_user("paula", role="partner")
+    g = paula.post("/api/org-groups", {"name": "Team A",
+                                       "member_ids": [anna_id, bert_id]}).json()
+    a = req(anna, "2027-03-08", "2027-03-09").json()
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    req(anna, "2027-03-01", "2027-03-02", type_code="krank")
+
+    def names(api):
+        return [u["display_name"] for u in api.get("/api/vacation/calendar?monat=2027-03")
+                .json()["users"]]
+
+    # ohne Untergrenze: Bert sieht nur sich – im Kalender, im PDF und bei der Prüfung
+    assert names(bert) == ["Bert"]
+    pdf = bert.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(Anna) Tj" not in pdf and b"(Bert) Tj" in pdf
+    body = {"type_code": "urlaub", "start_date": "2027-03-08", "end_date": "2027-03-09"}
+    assert "Anna" not in str(bert.post("/api/absences/check", body).json())
+    # Partner sehen weiterhin alles, auch die Überschneidung
+    assert "Anna" in names(paula)
+    mine = bert.post("/api/absences", body).json()
+    pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
+    assert "Anna" in vertretung(pend[mine["id"]]["problems"])[0]["text"]
+    assert "Anna" not in str(bert.get("/api/absences").json())
+    bert.post(f"/api/absences/{mine['id']}/cancel", {"reason": "neu planen"})
+
+    # jede Art von Untergrenze macht den Urlaub der Gruppe sichtbar
+    for extra in ({"min_present": 1}, {"max_absent": 1}, {"substitute_mode": "knapp"}):
+        paula.put(f"/api/org-groups/{g['id']}", {"name": "Team A",
+                                                 "member_ids": [anna_id, bert_id], **extra})
+        assert names(bert) == ["Anna", "Bert"], extra
+        assert "Anna" in str(bert.post("/api/absences/check", body).json()), extra
+    # „mindestens 0 anwesend“ bzw. Vertretung bei jedem Antrag ist keine Untergrenze
+    for extra in ({"min_present": 0}, {"substitute_mode": "immer"}):
+        paula.put(f"/api/org-groups/{g['id']}", {"name": "Team A",
+                                                 "member_ids": [anna_id, bert_id], **extra})
+        assert names(bert) == ["Bert"], extra
+
+    # Wer in einer zweiten Gruppe mit Untergrenze ist, sieht nur deren Mitglieder
+    paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1,
+                                   "member_ids": [bert_id, carl_id]})
+    assert names(bert) == ["Bert", "Carl"]
+    assert names(anna) == ["Anna"]

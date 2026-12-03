@@ -2269,7 +2269,7 @@ async function viewVacCalendar() {
       }).join("")}</tr>`).join("")}</tbody></table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
     <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
-      : "Sie sehen sich selbst und die Personen Ihrer Gruppen. Bei anderen wird kein Grund angezeigt."}</p></div>`;
+      : "Sie sehen sich selbst und – nur in Gruppen mit Mindestbesetzung – die anderen Gruppenmitglieder. Bei ihnen wird kein Grund angezeigt."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
   // Entscheidungen aus einem anderen Fenster (z. B. Partner genehmigt) ohne Neuladen übernehmen

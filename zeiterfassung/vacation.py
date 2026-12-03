@@ -307,6 +307,19 @@ class Person:
         return acc
 
 
+# Gruppen mit Untergrenze: „mindestens anwesend“, „höchstens gleichzeitig abwesend“ oder
+# Vertretungspflicht „nur wenn sonst zu wenige da“ (dann muss mindestens eine Person da sein).
+# Nur in solchen Gruppen sehen Mitarbeitende den genehmigten Urlaub der anderen – sonst
+# betrifft er sie nicht und bleibt verborgen (Alexanders Wunsch, 03.12.2026).
+# SQL-Bedingung für eine Tabelle mit Alias g; die 2 entspricht checks.SUB_SHORT.
+STAFFING_LIMIT_SQL = "(g.min_present > 0 OR g.max_absent IS NOT NULL OR g.needs_substitute = 2)"
+
+
+def has_staffing_limit(g) -> bool:
+    return bool((g["min_present"] or 0) > 0 or g["max_absent"] is not None
+                or g["needs_substitute"] == 2)
+
+
 def user_groups(conn: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:
     return conn.execute(
         """SELECT g.* FROM org_groups g JOIN org_group_members m ON m.group_id = g.id

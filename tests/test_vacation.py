@@ -331,7 +331,8 @@ def test_calendar_visibility(make_user):
     bert, bert_id = make_user("bert")
     otto, _ = make_user("otto")
     paula, _ = make_user("paula", role="partner")
-    paula.post("/api/org-groups", {"name": "Team A", "member_ids": [anna_id, bert_id]})
+    paula.post("/api/org-groups", {"name": "Team A", "min_present": 1,
+                                   "member_ids": [anna_id, bert_id]})
     req(anna, "2027-03-01", "2027-03-02", type_code="krank")
     req(anna, "2027-03-08", "2027-03-09")                              # beantragt
     cal = bert.get("/api/vacation/calendar?monat=2027-03").json()
@@ -361,7 +362,8 @@ def test_vacation_pdfs_follow_screen_permissions(make_user):
     bert, bert_id = make_user("bert")
     otto, _ = make_user("otto")
     paula, _ = make_user("paula", role="partner")
-    paula.post("/api/org-groups", {"name": "Team A", "member_ids": [anna_id, bert_id]})
+    paula.post("/api/org-groups", {"name": "Team A", "max_absent": 1,
+                                   "member_ids": [anna_id, bert_id]})
     req(anna, "2027-03-01", "2027-03-02", type_code="krank")
     req(anna, "2027-03-08", "2027-03-09")                              # beantragt
 

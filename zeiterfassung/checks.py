@@ -21,7 +21,7 @@ from typing import Callable
 
 from .timeutil import local_today
 from .vacation import (ACTIVE_STATUS, Person, Request, absence_fraction, fmt_d, fmt_days,
-                       fmt_hm, fmt_ranges, iter_dates, user_groups)
+                       fmt_hm, fmt_ranges, has_staffing_limit, iter_dates, user_groups)
 
 RuleFn = Callable[["Context", sqlite3.Row, dict], list[dict]]
 RULE_TYPES: dict[str, dict] = {}
@@ -133,7 +133,7 @@ def run_checks(conn: sqlite3.Connection, req: Request) -> dict:
         if ctx.type["needs_approval"]:
             # Zwei Fassungen: Partner sehen alle Überschneidungen (auch offene Anträge der
             # Kollegen), die antragstellende Person nur genehmigte Abwesenheiten ihrer
-            # Gruppenkollegen – ohne Status und ohne Art (außer „Urlaub“).
+            # Gruppenkollegen (nur in Gruppen mit Untergrenze) – ohne Status und ohne Art (außer „Urlaub“).
             problems += check_groups(ctx, ACTIVE_STATUS, audience=FOR_PARTNERS)
             problems += check_groups(ctx, ("genehmigt",), audience=FOR_SELF)
         problems += check_configured_rules(ctx)
@@ -235,6 +235,9 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
     show_status = audience != FOR_SELF
     out = []
     for g in user_groups(conn, req.user_id):
+        # Ohne Untergrenze erfährt die antragstellende Person nichts über andere.
+        if audience == FOR_SELF and not has_staffing_limit(g):
+            continue
         members = conn.execute(
             """SELECT u.id, u.display_name FROM org_group_members m JOIN users u ON u.id = m.user_id
                WHERE m.group_id = ? AND u.active = 1""", (g["id"],)).fetchall()
