@@ -45,7 +45,8 @@ class RuleIn(BaseModel):
 def people(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
     with db.conn() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, display_name, role, active FROM users ORDER BY active DESC, display_name")]
+            "SELECT id, display_name, role, active FROM users WHERE deleted_at IS NULL "
+            "ORDER BY active DESC, display_name")]
 
 
 def _group(c, gid: int) -> dict:

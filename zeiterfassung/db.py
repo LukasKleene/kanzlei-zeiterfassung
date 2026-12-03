@@ -358,6 +358,22 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE work_schedules ADD COLUMN fixed_times TEXT;
     """,
+    # ------------------------------------------------------------------ 8
+    # Personen löschen: Die Person verschwindet aus allen Listen und kann sich nicht mehr
+    # anmelden. Zeiten, Urlaub und Protokoll bleiben wegen der Aufbewahrungspflichten erhalten.
+    """
+    ALTER TABLE users ADD COLUMN deleted_at TEXT;
+    ALTER TABLE users ADD COLUMN deleted_by INTEGER REFERENCES users(id);
+    """,
+]
+
+# Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
+# hebt ihn innerhalb einer Transaktion kurz auf und setzt ihn sofort wieder.
+AUDIT_TRIGGERS = [
+    """CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'Das Protokoll ist unveränderlich'); END""",
+    """CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'Das Protokoll ist unveränderlich'); END""",
 ]
 
 DEFAULT_SETTINGS = {

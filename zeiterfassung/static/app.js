@@ -856,18 +856,25 @@ const ACTIONS = {
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
-  wiederhergestellt: "wiederhergestellt",
+  wiederhergestellt: "wiederhergestellt", startsaldo_gesetzt: "übernommen (Stichtag/Startsaldo)",
+  testdaten_geloescht: "Testdaten gelöscht",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
   gruppe: "Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
-  datensicherung: "Datensicherung",
+  datensicherung: "Datensicherung", ueberstundenkonto: "Überstundenkonto", datenbestand: "Datenbestand",
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
   email: "E-Mail", personnel_number: "Personalnummer", role: "Rolle", is_admin: "Verwaltung",
-  active: "aktiv", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab",
+  active: "aktiv", deleted_at: "gelöscht am", gruppen: "Gruppen", ab: "rechnet ab", startsaldo_minuten: "Startsaldo (Min.)",
+  offene_antraege_zurueckgenommen: "offene Anträge zurückgenommen", ueberstundenkonto_ab: "Überstundenkonto ab",
+  sicherung: "Sicherung vorher", benachrichtigungen: "Benachrichtigungen", korrekturantraege: "Korrekturanträge",
+  abwesenheiten: "Abwesenheiten", pausen_ohne_uhrzeit: "Pausen (ohne Uhrzeit)", zeiteintraege: "Zeiteinträge",
+  resturlaub_hinweise: "Resturlaub-Hinweise", exporte: "Exporte", monatsabschluesse: "Monatsabschlüsse",
+  ueberstunden_buchungen: "Überstunden-Buchungen", urlaubskorrekturen: "Urlaubskorrekturen",
+  protokolleintraege: "Protokolleinträge", entfernte_personen: "endgültig entfernte Personen", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab",
   must_change_password: "Erstanmeldung offen", valid_from: "gültig ab", mon: "Mo", tue: "Di", wed: "Mi",
   thu: "Do", fri: "Fr", sat: "Sa", sun: "So", vacation_days_per_year: "Urlaubstage/Jahr", note: "Notiz",
   pause_min: "Pause (Min.)", date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
@@ -1228,7 +1235,8 @@ function readWeek(f) {
   return { ...out, weekly_minutes: weekly };
 }
 function adminTabs(active) {
-  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
+  const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/startsalden", "Überstunden-Start", "startsalden"],
+    ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
     ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
@@ -1246,22 +1254,50 @@ async function viewAdmin(parts) {
   if (parts[0] === "person") return viewAdminPerson(+parts[1]);
   if (parts[0] === "einstellungen") return viewAdminSettings();
   if (parts[0] === "sicherung") return viewAdminBackups();
+  if (parts[0] === "startsalden") return viewAdminStartsalden();
   if (parts[0] === "sondertage") { location.hash = "#/urlaub/sondertage"; return; }  // alter Link
-  const users = await api("GET", "/api/admin/users");
-  app.innerHTML = `
-    <h1>Verwaltung</h1>${adminTabs("personen")}
-    <div class="row" style="margin-bottom:.8rem"><span class="spacer"></span><button class="primary" id="new">+ Person anlegen</button></div>
-    <div class="card table-wrap"><table>
-      <thead><tr><th>Name</th><th>Benutzername</th><th>Rolle</th><th class="num">Std./Woche</th><th>Erfassung ab</th><th></th></tr></thead>
-      <tbody>${users.map((u) => `<tr class="clickable ${u.active ? "" : "off"}" data-id="${u.id}">
-        <td><b>${esc(u.display_name)}</b>${u.active ? "" : ` <span class="badge">inaktiv</span>`}</td>
+  const all = await api("GET", "/api/admin/users");
+  const users = all.filter((u) => !u.deleted_at), deleted = all.filter((u) => u.deleted_at);
+  // Blöcke: Partner zuerst, dann je Gruppe (Team) alphabetisch, dann Personen ohne Gruppe.
+  // Wer in mehreren Gruppen ist, steht in jeder davon.
+  const blocks = [["Partner", users.filter((u) => u.role === "partner"), null]];
+  const groupNames = [...new Set(users.filter((u) => u.role !== "partner").flatMap((u) => u.groups.map((g) => g.name)))]
+    .sort((a, b) => a.localeCompare(b, "de"));
+  for (const g of groupNames) blocks.push([g, users.filter((u) => u.role !== "partner" && u.groups.some((x) => x.name === g)), g]);
+  blocks.push(["Ohne Gruppe", users.filter((u) => u.role !== "partner" && !u.groups.length), null]);
+  const row = (u, group) => {
+    const others = u.groups.map((g) => g.name).filter((n) => n !== group);
+    return `<tr class="clickable ${u.active ? "" : "off"}" data-id="${u.id}">
+        <td><b>${esc(u.display_name)}</b>${u.active ? "" : ` <span class="badge">inaktiv</span>`}
+          ${others.length ? `<div class="muted small">${group ? "auch " : ""}${esc(others.join(", "))}</div>` : ""}</td>
         <td>${esc(u.username)}</td>
         <td>${u.role === "partner" ? "Partner" : "Mitarbeitende"}${u.is_admin ? ` <span class="badge">Verwaltung</span>` : ""}</td>
         <td class="num">${u.weekly_minutes !== null ? fmtMin(u.weekly_minutes) : `<span class="badge warn">fehlt</span>`}</td>
         <td>${esc(fmtDate(u.tracking_start))}</td>
-        <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`).join("")}</tbody>
-    </table></div>`;
+        <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`;
+  };
+  const head = `<thead><tr><th>Name</th><th>Benutzername</th><th>Rolle</th><th class="num">Std./Woche</th><th>Überstunden ab</th><th></th></tr></thead>`;
+  app.innerHTML = `
+    <h1>Verwaltung</h1>${adminTabs("personen")}
+    <div class="row" style="margin-bottom:.8rem"><span class="spacer"></span><button class="primary" id="new">+ Person anlegen</button></div>
+    ${blocks.filter(([, list]) => list.length).map(([title, list, group]) => `<div class="card">
+      <h2>${esc(title)} <span class="muted small">(${list.filter((u) => u.active).length})</span></h2>
+      <div class="table-wrap"><table>${head}<tbody>${list.map((u) => row(u, group)).join("")}</tbody></table></div></div>`).join("")}
+    ${deleted.length ? `<details class="card"><summary><b>Gelöschte Personen</b> <span class="muted small">(${deleted.length})</span></summary>
+      <p class="muted small">Gelöschte Personen erscheinen nirgends mehr und können sich nicht anmelden. Ihre Zeiten und
+        Abwesenheiten bleiben wegen der Aufbewahrungspflichten gespeichert.</p>
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Benutzername</th><th>gelöscht am</th><th></th></tr></thead>
+      <tbody>${deleted.map((u) => `<tr class="off"><td><b>${esc(u.display_name)}</b></td><td>${esc(u.username)}</td>
+        <td>${esc(fmtDate(u.deleted_at.slice(0, 10)))}</td>
+        <td><button class="link" data-restore="${u.id}">wiederherstellen</button></td></tr>`).join("")}</tbody></table></div></details>` : ""}`;
   $$("[data-id]").forEach((tr) => tr.onclick = () => { location.hash = `#/verwaltung/person/${tr.dataset.id}`; });
+  $$("[data-restore]").forEach((b) => b.onclick = () => openDialog({
+    title: "Person wiederherstellen?",
+    body: `<p>Die Person erscheint wieder in der Verwaltung, bleibt aber <b>inaktiv</b>. Zum Anmelden bitte in den Stammdaten
+      „aktiv“ ankreuzen und die Gruppe(n) neu zuordnen.</p>`,
+    submitLabel: "Wiederherstellen",
+    onSubmit: async () => { await api("POST", `/api/admin/users/${b.dataset.restore}/restore`); state.users = null; viewAdmin([]); },
+  }));
   $("#new").onclick = async () => {
     const groups = await api("GET", "/api/org-groups");
     const dlg = openDialog({
@@ -1314,6 +1350,8 @@ async function viewAdminPerson(id) {
     api("GET", `/api/admin/users/${id}/bookings`)]);
   const u = users.find((x) => x.id === id);
   if (!u) throw new Error("Person nicht gefunden.");
+  if (u.deleted_at) { app.innerHTML = `<p><a href="#/verwaltung">← Personen</a></p><div class="info">${esc(u.display_name)} ist gelöscht.
+    Wiederherstellen unter Verwaltung › Personen › Gelöschte Personen.</div>`; return; }
   const KINDS = { startsaldo: "Startsaldo", auszahlung: "Auszahlung", verfall: "Verfall", korrektur: "Korrektur" };
   app.innerHTML = `
     <p><a href="#/verwaltung">← Personen</a></p>
@@ -1338,7 +1376,8 @@ async function viewAdminPerson(id) {
         <div class="row"><button class="primary">Speichern</button><span class="spacer"></span>
           <button type="button" id="reset">Passwort zurücksetzen …</button>
           <a class="btn" href="#/zeiten?user=${u.id}">Zeiten ansehen</a>
-          <a class="btn" href="#/urlaub/person/${u.id}">Urlaubskonto</a></div>
+          <a class="btn" href="#/urlaub/person/${u.id}">Urlaubskonto</a>
+          ${u.id !== state.me.id ? `<button type="button" class="danger" id="delperson">Person löschen …</button>` : ""}</div>
       </form>
     </div>
     <div class="card">
@@ -1358,8 +1397,11 @@ async function viewAdminPerson(id) {
         : `<div class="hint">Noch keine Sollzeit hinterlegt – es wird kein Soll berechnet.</div>`}
     </div>
     <div class="card">
-      <div class="row"><h2 style="margin:0">Buchungen Überstundenkonto</h2><span class="spacer"></span><button id="addbook">+ Buchung</button></div>
-      <p class="muted small">Für den Startsaldo bei Einführung, Auszahlungen oder Verfall. Die täglichen Plus-/Minusstunden werden automatisch gerechnet.</p>
+      <div class="row"><h2 style="margin:0">Überstundenkonto</h2><span class="spacer"></span>
+        <button id="startsaldo">Bestehendes Konto übernehmen …</button><button id="addbook">+ Buchung</button></div>
+      <p class="muted small">Das Programm rechnet ab <b>${esc(fmtDate(u.tracking_start))}</b>${u.startsaldo ? `, Startsaldo
+        <b class="${signClass(u.startsaldo)}">${fmtSigned(u.startsaldo)}</b> Std.` : "."} Die täglichen Plus-/Minusstunden werden
+        automatisch gerechnet; Auszahlungen, Verfall oder Korrekturen hier als Buchung eintragen.</p>
       ${bookings.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th class="num">Stunden</th><th>Begründung</th></tr></thead>
         <tbody>${bookings.map((b) => `<tr><td>${esc(fmtDate(b.date))}</td><td>${esc(KINDS[b.kind])}</td>
           <td class="num ${signClass(b.minutes)}">${fmtSigned(b.minutes)}</td><td>${esc(b.reason)}</td></tr>`).join("")}</tbody></table>`
@@ -1426,11 +1468,46 @@ async function viewAdminPerson(id) {
     submitLabel: "Entfernen", danger: true,
     onSubmit: async () => { await api("DELETE", `/api/admin/schedules/${b.dataset.delsched}`); reload(); },
   }));
+  $("#startsaldo").onclick = () => openDialog({
+    title: "Bestehendes Überstundenkonto übernehmen",
+    body: `<p>Ab dem Stichtag rechnet das Programm die Plus- und Minusstunden selbst. Der bisherige Stand
+        (z. B. aus Ihrer Liste) wird als Startsaldo übernommen; Tage vor dem Stichtag zählen nicht.</p>
+      <div class="form-grid">
+        <label>Stichtag (rechnet ab diesem Tag)<input type="date" name="stichtag" value="${esc(u.tracking_start)}" required></label>
+        <label>Stand vor dem Stichtag (Std., minus = Minusstunden)<input name="hours" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="z. B. 12:30 oder -4"></label>
+      </div>
+      <label>Begründung (optional)<input name="reason" placeholder="z. B. Übernahme aus Excel-Liste, Stand 30.11."></label>
+      ${u.startsaldo != null ? `<p class="muted small">Ersetzt den bisherigen Startsaldo. Alter und neuer Stand werden protokolliert.</p>` : ""}`,
+    onSubmit: async (f) => {
+      const minutes = f.hours.value.trim() ? parseHours(f.hours.value) : 0;
+      if (Number.isNaN(minutes)) throw new Error("Bitte die Stunden als Zahl angeben, z. B. 12:30 oder -4.");
+      await api("PUT", `/api/admin/users/${id}/startsaldo`, { stichtag: f.stichtag.value, minutes, reason: f.reason.value.trim() || null });
+      toast("Überstundenkonto übernommen.");
+      reload();
+    },
+  });
+  const del = $("#delperson");
+  if (del) del.onclick = () => openDialog({
+    title: `${u.display_name} löschen?`,
+    body: `<p>${esc(u.display_name)} verschwindet aus allen Listen, Gruppen und Auswertungen und kann sich nicht mehr anmelden
+        (auch nicht im Tray-Programm). Offene Anträge werden zurückgenommen.</p>
+      <p>Erfasste Zeiten, Abwesenheiten und das Änderungsprotokoll bleiben gespeichert – Arbeitszeit- und Lohnunterlagen
+        müssen aufbewahrt werden. Eine versehentliche Löschung lässt sich unter „Gelöschte Personen“ rückgängig machen.</p>
+      <p class="muted small">Für ausgeschiedene Personen genügt meist ein Austrittsdatum und „aktiv“ ausschalten.</p>
+      <label>Zur Bestätigung <b>LÖSCHEN</b> eintippen<input name="confirm" autocomplete="off" required></label>`,
+    submitLabel: "Löschen", danger: true,
+    onSubmit: async (f) => {
+      await api("POST", `/api/admin/users/${id}/delete`, { confirm: f.confirm.value });
+      state.users = null;
+      toast(`${u.display_name} wurde gelöscht.`);
+      location.hash = "#/verwaltung";
+    },
+  });
   $("#addbook").onclick = () => openDialog({
     title: "Buchung auf das Überstundenkonto",
     body: `<div class="form-grid">
         <label>Datum<input type="date" name="date" value="${todayIso()}" required></label>
-        <label>Art<select name="kind">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+        <label>Art<select name="kind">${Object.entries(KINDS).filter(([k]) => k !== "startsaldo").map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
         <label>Stunden (minus = Abzug)<input name="hours" required placeholder="z. B. 12:30 oder -8"></label>
       </div>
       <label>Begründung<input name="reason" required minlength="3"></label>`,
@@ -1495,6 +1572,50 @@ function fmtSize(b) {
   if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
   return `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
 }
+async function viewAdminStartsalden() {
+  const users = (await api("GET", "/api/admin/users")).filter((u) => !u.deleted_at && u.active);
+  app.innerHTML = `
+    <h1>Verwaltung</h1>${adminTabs("startsalden")}
+    <div class="card">
+      <h2>Bestehende Überstundenkonten übernehmen</h2>
+      <p>Je Person: ab welchem Tag das Programm rechnet (Stichtag) und wie hoch das Überstundenkonto davor war, z. B. aus
+        Ihrer bisherigen Liste. Tage vor dem Stichtag zählen nicht. Minusstunden mit Minus eintragen (z. B. -4 oder -2:30).</p>
+      <form id="bulk">
+        <div class="row" style="margin-bottom:.6rem"><label style="margin:0">Stichtag für alle<input type="date" id="all" style="max-width:12rem"></label>
+          <button type="button" id="applyall">für alle übernehmen</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Stichtag (rechnet ab)</th><th>Stand davor (Std.)</th></tr></thead>
+          <tbody>${users.map((u) => `<tr data-u="${u.id}"><td><b>${esc(u.display_name)}</b></td>
+            <td><input type="date" name="d" value="${esc(u.tracking_start)}" required></td>
+            <td><input name="h" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="0:00" style="max-width:8rem"></td></tr>`).join("")}</tbody></table></div>
+        <label>Begründung (für das Änderungsprotokoll, optional)<input name="reason" placeholder="z. B. Übernahme aus Excel-Liste, Stand 30.11."></label>
+        <div class="error" hidden></div>
+        <button class="primary">Speichern</button>
+      </form>
+      <p class="muted small">Gespeichert werden nur geänderte Zeilen; jede Änderung steht mit altem und neuem Stand im Änderungsprotokoll.
+        Ein erneutes Speichern ersetzt den früheren Startsaldo.</p>
+    </div>`;
+  $("#applyall").onclick = () => { const v = $("#all").value; if (v) $$("tr[data-u] input[name=d]").forEach((i) => { i.value = v; }); };
+  $("#bulk").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, err = $(".error", f);
+    err.hidden = true;
+    try {
+      const reason = f.reason.value.trim() || null;
+      const rows = $$("tr[data-u]", f).map((tr) => {
+        const u = users.find((x) => x.id === +tr.dataset.u);
+        let minutes;
+        try { minutes = parseHours($("input[name=h]", tr).value); } catch (ex) { throw new Error(`${u.display_name}: ${ex.message}`); }
+        return { u, row: { user_id: u.id, stichtag: $("input[name=d]", tr).value, minutes, reason } };
+      }).filter(({ u, row }) => row.stichtag !== u.tracking_start || row.minutes !== (u.startsaldo || 0)).map((x) => x.row);
+      if (rows.some((r) => !r.stichtag)) throw new Error("Bitte bei jeder Person einen Stichtag eintragen.");
+      if (!rows.length) { toast("Keine Änderungen."); return; }
+      const r = await api("PUT", "/api/admin/startsalden", rows);
+      toast(`Gespeichert (${r.changed} ${r.changed === 1 ? "Person" : "Personen"}).`);
+      viewAdminStartsalden();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  };
+}
+
 async function viewAdminBackups() {
   const b = await api("GET", "/api/admin/backups");
   const newest = b.entries[0];
@@ -1539,7 +1660,34 @@ async function viewAdminBackups() {
           <td class="num">${esc(fmtSize(e.size))}</td>
           <td class="num"><button data-restore="${esc(e.name)}" data-when="${esc(fmtDateTime(e.created))}">Wiederherstellen</button></td></tr>`).join("")}
         </tbody></table>` : `<p class="muted">Noch keine Sicherung vorhanden.</p>`}
-    </div>`;
+    </div>
+    ${isPartner() ? `<div class="card" style="max-width:760px">
+      <h2>Testdaten löschen (frischer Start)</h2>
+      <p>Nach der Testphase: Alle erfassten Zeiten, Pausen, Urlaubs- und Korrekturanträge, Benachrichtigungen und das
+        Änderungsprotokoll werden gelöscht. <b>Bleiben:</b> Personen und Passwörter, Gruppen und Regeln, Sollzeiten,
+        Sondertage und Einstellungen. Gelöschte Personen werden dabei endgültig entfernt.</p>
+      <p class="muted small">Vorher wird automatisch eine Sicherung angelegt; damit lässt sich alles zurückholen. Nur für Partner.</p>
+      <button class="danger" id="reset">Testdaten löschen …</button>
+    </div>` : ""}`;
+  const resetBtn = $("#reset");
+  if (resetBtn) resetBtn.onclick = () => openDialog({
+    title: "Testdaten löschen",
+    body: `<p><strong>Achtung:</strong> Alle Zeiten, Abwesenheiten, Anträge und das Änderungsprotokoll werden gelöscht.
+        Personen, Gruppen, Sollzeiten und Einstellungen bleiben.</p>
+      <label>Überstundenkonto aller Personen rechnet ab<input type="date" name="start" value="${todayIso()}" required></label>
+      <label class="check"><input type="checkbox" name="startwerte" checked> auch Überstunden-Buchungen (z. B. Startsaldo) und
+        Urlaubskorrekturen (z. B. Resturlaub) löschen</label>
+      <p class="muted small">Bestehende Überstundenkonten danach unter Verwaltung › Überstunden-Start eintragen.</p>
+      <label>Zur Bestätigung bitte <strong>TESTDATEN LÖSCHEN</strong> eintippen<input name="confirm" autocomplete="off" required></label>`,
+    submitLabel: "Löschen", danger: true,
+    onSubmit: async (f) => {
+      if (f.confirm.value.trim().toUpperCase() !== "TESTDATEN LÖSCHEN") throw new Error("Bitte TESTDATEN LÖSCHEN eintippen.");
+      const r = await api("POST", "/api/admin/testdaten-loeschen", { confirm: f.confirm.value, start: f.start.value, startwerte_loeschen: f.startwerte.checked });
+      state.users = null;
+      toast(`Testdaten gelöscht. Sicherung vorher: ${r.backup}`);
+      viewAdminBackups();
+    },
+  });
   $("#now").onclick = async (e) => {
     e.target.disabled = true;
     try { await api("POST", "/api/admin/backups/now"); toast("Sicherung erstellt."); viewAdminBackups(); }

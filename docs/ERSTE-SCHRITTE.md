@@ -14,8 +14,10 @@
      Woche, egal an welchen Tagen gearbeitet wird. Die Verteilung auf Wochentage ist freiwillig (nur nötig, wenn jemand fest an bestimmten Tagen nicht arbeitet).
    - „Überstundenkonto ab“: Tag, ab dem das Konto rechnet (z. B. Einführungstag).
    - Nach dem Anlegen wird ein **vorläufiges Passwort** angezeigt – der Person persönlich mitteilen.
-4. Bestehende Überstunden aus der bisherigen Liste: Person öffnen › **+ Buchung** ›
-   Art „Startsaldo“.
+4. Bestehende Überstunden aus der bisherigen Liste: **Verwaltung › Überstunden-Start** – je Person
+   Stichtag (ab dem das Programm rechnet) und Stand davor eintragen, oder einzeln unter Person ›
+   „Bestehendes Konto übernehmen“. Wer vorher getestet hat: zuerst *Verwaltung › Datensicherung ›
+   „Testdaten löschen“* (nur Partner).
 5. **Urlaub › Sondertage** (nur Partner): z. B. Heiligabend und Silvester als halbe Tage. Die Tage erscheinen danach bei allen im Urlaubskalender.
    **Verwaltung › Einstellungen**: Stichtag für den Verfall von Resturlaub (Standard 31.03.).
 6. Optional ein eigenes Konto mit Verwaltungsrecht für sich anlegen und das `admin`-Konto

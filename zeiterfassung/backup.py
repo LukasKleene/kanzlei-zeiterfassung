@@ -27,8 +27,9 @@ from .config import TZ
 log = logging.getLogger("zeiterfassung.sicherung")
 
 NAME_RE = re.compile(
-    r"^zeiterfassung-(\d{4}-\d{2}-\d{2})(?:_(\d{6})-(manuell|vor-wiederherstellung))?\.sqlite3$")
-KIND_LABEL = {None: "täglich", "manuell": "von Hand", "vor-wiederherstellung": "vor Wiederherstellung"}
+    r"^zeiterfassung-(\d{4}-\d{2}-\d{2})(?:_(\d{6})-(manuell|vor-wiederherstellung|vor-neustart))?\.sqlite3$")
+KIND_LABEL = {None: "täglich", "manuell": "von Hand", "vor-wiederherstellung": "vor Wiederherstellung",
+              "vor-neustart": "vor „Testdaten löschen“"}
 
 # Eine Wiederherstellung oder Sicherung zur gleichen Zeit
 _lock = threading.Lock()
