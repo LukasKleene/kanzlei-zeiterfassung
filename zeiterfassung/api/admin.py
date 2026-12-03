@@ -8,12 +8,13 @@ import json
 import unicodedata
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import audit
-from ..db import DEFAULT_SETTINGS, Database
-from ..deps import CurrentUser, admin, get_db
+from ..db import AUDIT_TRIGGERS, DEFAULT_SETTINGS, Database
+from ..deps import CurrentUser, admin, get_db, partner
+from ..notify import notify
 from ..security import generate_initial_password, hash_password
 from ..timeutil import local_today, now_utc, to_db
 
@@ -176,7 +177,8 @@ class SettingsIn(BaseModel):
 
 
 USER_FIELDS = ["id", "username", "display_name", "email", "personnel_number", "role", "is_admin",
-               "active", "entry_date", "exit_date", "tracking_start", "must_change_password"]
+               "active", "entry_date", "exit_date", "tracking_start", "must_change_password",
+               "deleted_at"]
 
 
 def _user_dict(row) -> dict:
@@ -209,6 +211,18 @@ def _insert_schedule(c, user_id: int, s: ScheduleIn, actor: CurrentUser) -> int:
     return cur.lastrowid
 
 
+def _check_username_free(c, username: str, except_id: int = 0) -> None:
+    row = c.execute("SELECT deleted_at FROM users WHERE username_key(username) = username_key(?) "
+                    "AND id <> ?", (username, except_id)).fetchone()
+    if row is None:
+        return
+    if row["deleted_at"]:
+        raise HTTPException(409, "Dieser Benutzername gehört einer gelöschten Person. Kommt sie "
+                                 "zurück, bitte unter „Gelöschte Personen“ wiederherstellen; "
+                                 "sonst einen anderen Benutzernamen wählen.")
+    raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
+
+
 def _ensure_other_admin(c, user_id: int) -> None:
     n = c.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1 AND active = 1 AND id != ?",
                   (user_id,)).fetchone()[0]
@@ -223,12 +237,21 @@ def list_users(user: CurrentUser = Depends(admin), db: Database = Depends(get_db
     today = local_today().isoformat()
     with db.conn() as c:
         rows = c.execute("SELECT * FROM users ORDER BY active DESC, display_name").fetchall()
+        groups: dict[int, list[dict]] = {}
+        for g in c.execute("""SELECT m.user_id, g.id, g.name FROM org_group_members m
+                              JOIN org_groups g ON g.id = m.group_id ORDER BY g.name"""):
+            groups.setdefault(g["user_id"], []).append({"id": g["id"], "name": g["name"]})
+        saldo = {r["user_id"]: r["m"] for r in c.execute(
+            "SELECT user_id, SUM(minutes) AS m FROM overtime_bookings WHERE kind = 'startsaldo' "
+            "GROUP BY user_id")}
         out = []
         for r in rows:
             d = _user_dict(r)
             s = c.execute("SELECT * FROM work_schedules WHERE user_id = ? AND valid_from <= ? "
                           "ORDER BY valid_from DESC LIMIT 1", (r["id"], today)).fetchone()
             d["weekly_minutes"] = sum(s[x] for x in DAYS) if s else None
+            d["groups"] = groups.get(r["id"], [])
+            d["startsaldo"] = saldo.get(r["id"])
             out.append(d)
     return out
 
@@ -240,9 +263,7 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
     today = local_today()
     tracking = data.tracking_start or max(data.entry_date or today, today)
     with db.tx() as c:
-        if c.execute("SELECT 1 FROM users WHERE username_key(username) = username_key(?)",
-                     (data.username,)).fetchone():
-            raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
+        _check_username_free(c, data.username)
         group_ids = sorted(set(data.group_ids))
         names = [r["name"] for r in c.execute(
             f"SELECT name FROM org_groups WHERE id IN ({','.join('?' * len(group_ids))}) ORDER BY name",
@@ -280,14 +301,14 @@ def update_user(user_id: int, data: UserUpdate, user: CurrentUser = Depends(admi
         old = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if old is None:
             raise HTTPException(404, "Unbekannte Person.")
+        if old["deleted_at"]:
+            raise HTTPException(409, "Diese Person ist gelöscht. Bitte zuerst wiederherstellen.")
         if old["is_admin"] and (not data.is_admin or not data.active):
             _ensure_other_admin(c, user_id)
         # Alle Daten hängen an der internen Nummer (id), nicht am Namen: Zeiten,
         # Urlaub, Protokoll und angemeldete Geräte bleiben beim Umbenennen erhalten.
         username = data.username or old["username"]
-        if c.execute("SELECT 1 FROM users WHERE username_key(username) = username_key(?) "
-                     "AND id <> ?", (username, user_id)).fetchone():
-            raise HTTPException(409, "Dieser Benutzername ist schon vergeben.")
+        _check_username_free(c, username, user_id)
         c.execute(
             """UPDATE users SET username = ?, display_name = ?, email = ?, personnel_number = ?, role = ?,
                    is_admin = ?, active = ?, entry_date = ?, exit_date = ?, tracking_start = ?
@@ -320,6 +341,101 @@ def reset_password(user_id: int, user: CurrentUser = Depends(admin),
         audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
                   entity_id=user_id, action="passwort_zurueckgesetzt")
     return {"initial_password": pw}
+
+
+class ConfirmIn(BaseModel):
+    confirm: str
+
+
+@router.post("/users/{user_id}/delete")
+def delete_user(user_id: int, data: ConfirmIn, user: CurrentUser = Depends(admin),
+                db: Database = Depends(get_db)):
+    """Person löschen.
+
+    Die Person verschwindet aus allen Listen, Gruppen und Auswertungen und kann sich nicht mehr
+    anmelden (auch nicht im Tray-Programm). Ihre Zeiten, Abwesenheiten und Protokolleinträge
+    bleiben gespeichert – Arbeitszeit- und Lohnunterlagen unterliegen Aufbewahrungsfristen.
+    Offene Anträge werden zurückgenommen. Eine versehentliche Löschung lässt sich unter
+    „Gelöschte Personen“ rückgängig machen."""
+    if data.confirm.strip().upper() != "LÖSCHEN":
+        raise HTTPException(400, "Bitte zur Bestätigung LÖSCHEN eintippen.")
+    if user_id == user.id:
+        raise HTTPException(409, "Das eigene Konto kann nicht gelöscht werden.")
+    now = to_db(now_utc())
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Unbekannte Person.")
+        if old["deleted_at"]:
+            raise HTTPException(409, "Diese Person ist bereits gelöscht.")
+        if old["is_admin"] and old["active"]:
+            _ensure_other_admin(c, user_id)
+        if c.execute("SELECT 1 FROM time_entries WHERE user_id = ? AND end_utc IS NULL "
+                     "AND deleted_at IS NULL", (user_id,)).fetchone():
+            raise HTTPException(409, f"{old['display_name']} ist gerade eingestempelt. Bitte "
+                                     "zuerst das Ende eintragen.")
+        groups = [r["name"] for r in c.execute(
+            """SELECT g.name FROM org_group_members m JOIN org_groups g ON g.id = m.group_id
+               WHERE m.user_id = ? ORDER BY g.name""", (user_id,))]
+        c.execute("DELETE FROM org_group_members WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        # Offene eigene Anträge zurücknehmen
+        open_abs = c.execute("SELECT id FROM absences WHERE user_id = ? AND status = 'beantragt'",
+                             (user_id,)).fetchall()
+        c.execute("UPDATE absences SET status = 'storniert', decided_at = ?, decided_by = ?, "
+                  "decision_note = 'Person gelöscht' WHERE user_id = ? AND status = 'beantragt'",
+                  (now, user.id, user_id))
+        open_corr = c.execute("SELECT COUNT(*) FROM correction_requests WHERE user_id = ? "
+                              "AND status = 'beantragt'", (user_id,)).fetchone()[0]
+        c.execute("UPDATE correction_requests SET status = 'zurueckgezogen', decided_at = ?, "
+                  "decided_by = ?, decision_note = 'Person gelöscht' WHERE user_id = ? "
+                  "AND status = 'beantragt'", (now, user.id, user_id))
+        # Offene Vertretungsanfragen an diese Person: aus der Auswahl nehmen
+        for a in c.execute("""SELECT a.id, a.user_id, a.sub_pool, a.start_date, a.end_date
+                              FROM absences a WHERE a.status = 'beantragt'
+                              AND a.sub_status = 'offen'""").fetchall():
+            pool = json.loads(a["sub_pool"] or "[]")
+            if user_id not in pool:
+                continue
+            pool = [u for u in pool if u != user_id]
+            if pool:
+                c.execute("UPDATE absences SET sub_pool = ? WHERE id = ?", (json.dumps(pool), a["id"]))
+            else:
+                c.execute("UPDATE absences SET sub_status = 'abgelehnt', sub_pool = '[]', "
+                          "sub_at = ?, sub_note = 'Person gelöscht' WHERE id = ?", (now, a["id"]))
+                notify(c, [a["user_id"]], kind="vertretung_abgelehnt",
+                       title=f"{old['display_name']} kann Sie nicht mehr vertreten "
+                             f"({a['start_date']} – {a['end_date']})",
+                       body="Die Person wurde gelöscht. Bitte eine andere Vertretung anfragen.",
+                       link="#/urlaub")
+        c.execute("UPDATE users SET active = 0, deleted_at = ?, deleted_by = ? WHERE id = ?",
+                  (now, user.id, user_id))
+        new = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
+                  entity_id=user_id, action="geloescht",
+                  old=_user_dict(old) | ({"gruppen": ", ".join(groups)} if groups else {}),
+                  new={"offene_antraege_zurueckgenommen": len(open_abs) + open_corr},
+                  reason="Person gelöscht; Zeiten und Abwesenheiten bleiben gespeichert")
+    return _user_dict(new)
+
+
+@router.post("/users/{user_id}/restore")
+def restore_user(user_id: int, user: CurrentUser = Depends(admin),
+                 db: Database = Depends(get_db)):
+    """Gelöschte Person zurückholen. Sie bleibt inaktiv, bis sie wieder auf aktiv gesetzt wird;
+    Gruppen müssen neu zugeordnet werden."""
+    with db.tx() as c:
+        old = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if old is None:
+            raise HTTPException(404, "Unbekannte Person.")
+        if not old["deleted_at"]:
+            raise HTTPException(409, "Diese Person ist nicht gelöscht.")
+        c.execute("UPDATE users SET deleted_at = NULL, deleted_by = NULL WHERE id = ?", (user_id,))
+        new = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
+                  entity_id=user_id, action="wiederhergestellt", old=_user_dict(old),
+                  new=_user_dict(new))
+    return _user_dict(new)
 
 
 # ------------------------------------------------------------------- Sollzeiten
@@ -437,6 +553,136 @@ def add_booking(user_id: int, data: BookingIn, user: CurrentUser = Depends(admin
                   entity_id=cur.lastrowid, action="angelegt", new=data.model_dump(mode="json"),
                   reason=data.reason)
     return {"id": cur.lastrowid}
+
+
+class StartsaldoIn(BaseModel):
+    """Überstundenkonto ab Stichtag: Ab diesem Tag rechnet das Programm, der Saldo davor
+    (z. B. aus der bisherigen Liste) wird als Startsaldo übernommen."""
+    stichtag: date
+    minutes: int = Field(..., ge=-100000, le=100000)
+    reason: str | None = Field(None, max_length=500)
+
+
+class StartsaldoRow(StartsaldoIn):
+    user_id: int
+
+
+def _set_startsaldo(c, uid: int, data: StartsaldoIn, actor: CurrentUser) -> bool:
+    """Setzt Erfassungsbeginn und Startsaldo. Gibt zurück, ob sich etwas geändert hat."""
+    u = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    if u is None or u["deleted_at"]:
+        raise HTTPException(404, "Unbekannte Person.")
+    old_rows = c.execute("SELECT * FROM overtime_bookings WHERE user_id = ? AND kind = 'startsaldo'"
+                         " ORDER BY date", (uid,)).fetchall()
+    new_from = data.stichtag.isoformat()
+    old_minutes = sum(r["minutes"] for r in old_rows)
+    if (u["tracking_start"] == new_from and old_minutes == data.minutes
+            and all(r["date"] == new_from for r in old_rows) and len(old_rows) <= 1):
+        return False
+    first = min([u["tracking_start"], new_from] + [r["date"] for r in old_rows])
+    locked = [r["month"] for r in c.execute(
+        "SELECT month FROM period_locks WHERE month >= ? ORDER BY month", (first[:7],))]
+    if locked:
+        raise HTTPException(409, f"{u['display_name']}: Das würde abgeschlossene Monate ändern "
+                                 f"({', '.join(locked)}). Bitte stattdessen eine Korrektur buchen.")
+    c.execute("DELETE FROM overtime_bookings WHERE user_id = ? AND kind = 'startsaldo'", (uid,))
+    reason = (data.reason or "").strip() or "Übernahme Überstundenkonto bei Einführung"
+    if data.minutes:
+        c.execute("""INSERT INTO overtime_bookings (user_id, date, minutes, kind, reason,
+                         created_at, created_by) VALUES (?, ?, ?, 'startsaldo', ?, ?, ?)""",
+                  (uid, new_from, data.minutes, reason, to_db(now_utc()), actor.id))
+    c.execute("UPDATE users SET tracking_start = ? WHERE id = ?", (new_from, uid))
+    audit.log(c, actor_id=actor.id, target_user_id=uid, entity="ueberstundenkonto",
+              entity_id=uid, action="startsaldo_gesetzt",
+              old={"ab": u["tracking_start"], "startsaldo_minuten": old_minutes},
+              new={"ab": new_from, "startsaldo_minuten": data.minutes}, reason=reason)
+    return True
+
+
+@router.put("/users/{user_id}/startsaldo")
+def put_startsaldo(user_id: int, data: StartsaldoIn, user: CurrentUser = Depends(admin),
+                   db: Database = Depends(get_db)):
+    """Überstundenkonto ab Stichtag mit übernommenem Saldo. Ersetzt einen früheren Startsaldo;
+    Tage vor dem Stichtag zählen nicht mehr. Protokolliert mit altem und neuem Stand."""
+    with db.tx() as c:
+        changed = _set_startsaldo(c, user_id, data, user)
+    return {"changed": changed}
+
+
+@router.put("/startsalden")
+def put_startsalden(rows: list[StartsaldoRow], user: CurrentUser = Depends(admin),
+                    db: Database = Depends(get_db)):
+    """Startsalden für mehrere Personen auf einmal (alles oder nichts)."""
+    with db.tx() as c:
+        n = sum(_set_startsaldo(c, r.user_id, r, user) for r in rows)
+    return {"changed": n}
+
+
+# --------------------------------------------------------------- Testdaten löschen
+# Reihenfolge wegen Fremdschlüsseln: abhängige Tabellen zuerst.
+# Werte: Bezeichnung im Änderungsprotokoll.
+MOVEMENT_TABLES = {"notifications": "benachrichtigungen", "correction_requests": "korrekturantraege",
+                   "absences": "abwesenheiten", "day_breaks": "pausen_ohne_uhrzeit",
+                   "time_entries": "zeiteintraege", "vacation_expiry_notices": "resturlaub_hinweise",
+                   "export_runs": "exporte", "period_locks": "monatsabschluesse"}
+START_TABLES = {"overtime_bookings": "ueberstunden_buchungen",
+                "vacation_adjustments": "urlaubskorrekturen"}
+
+
+class ResetIn(BaseModel):
+    confirm: str                       # muss "TESTDATEN LÖSCHEN" lauten
+    start: date                        # neuer Beginn des Überstundenkontos für alle
+    startwerte_loeschen: bool = True   # auch Überstunden-Buchungen und Urlaubskorrekturen
+
+
+@router.post("/testdaten-loeschen")
+def reset_test_data(data: ResetIn, request: Request, user: CurrentUser = Depends(partner),
+                    db: Database = Depends(get_db)):
+    """Frischer Start nach der Testphase (nur Partner).
+
+    Bleiben: Personen und Passwörter, Gruppen und Regeln, Sollzeit-Modelle, Sondertage,
+    Einstellungen. Gelöscht: alle Zeiten, Pausen, Abwesenheiten und Anträge, Korrekturanträge,
+    Benachrichtigungen, Resturlaub-Hinweise, Monatsabschlüsse und das Änderungsprotokoll;
+    wahlweise auch Überstunden-Buchungen und Urlaubskorrekturen. Gelöschte Personen werden
+    endgültig entfernt. Vorher wird automatisch eine Sicherung angelegt, mit der sich alles
+    zurückholen lässt."""
+    if data.confirm.strip().upper() != "TESTDATEN LÖSCHEN":
+        raise HTTPException(400, "Bitte zur Bestätigung TESTDATEN LÖSCHEN eintippen.")
+    try:
+        backup = request.app.state.backups.backup_now("vor-neustart")
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(500, f"Die Sicherung vorher ist fehlgeschlagen ({ex}). Es wurde "
+                                 "nichts gelöscht.") from ex
+    counts: dict[str, int] = {}
+    tables = MOVEMENT_TABLES | (START_TABLES if data.startwerte_loeschen else {})
+    with db.tx() as c:
+        for t, label in tables.items():
+            counts[label] = c.execute(f"DELETE FROM {t}").rowcount
+        # Gelöschte Personen endgültig entfernen (es hängen keine Zeiten mehr an ihnen)
+        gone = [r["id"] for r in c.execute("SELECT id FROM users WHERE deleted_at IS NOT NULL")]
+        c.execute("UPDATE users SET deleted_by = NULL")
+        for uid in gone:
+            for t in ("sessions", "work_schedules", "check_rules", "org_group_members",
+                      "overtime_bookings", "vacation_adjustments"):
+                c.execute(f"DELETE FROM {t} WHERE user_id = ?", (uid,))
+            for t in ("work_schedules", "check_rules", "overtime_bookings", "vacation_adjustments"):
+                c.execute(f"UPDATE {t} SET created_by = NULL WHERE created_by = ?", (uid,))
+        # Änderungsprotokoll leeren: Schutz kurz aufheben und sofort wieder setzen
+        c.execute("DROP TRIGGER audit_log_no_delete")
+        c.execute("DROP TRIGGER audit_log_no_update")
+        counts["protokolleintraege"] = c.execute("DELETE FROM audit_log").rowcount
+        for sql in AUDIT_TRIGGERS:
+            c.execute(sql)
+        for uid in gone:
+            c.execute("DELETE FROM users WHERE id = ?", (uid,))
+        counts["entfernte_personen"] = len(gone)
+        c.execute("UPDATE users SET tracking_start = ?", (data.start.isoformat(),))
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="datenbestand", entity_id=None,
+                  action="testdaten_geloescht",
+                  new={"ueberstundenkonto_ab": data.start.isoformat(), "sicherung": backup.name,
+                       "durch": user.display_name} | counts,
+                  reason="Frischer Start nach der Testphase")
+    return {"ok": True, "backup": backup.name, "counts": counts}
 
 
 # ---------------------------------------------------------------- Einstellungen

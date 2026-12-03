@@ -230,6 +230,24 @@ kopieren und wie oben mit `wiederherstellen` einspielen. Danach DNS-Eintrag auf 
 zeigen lassen. Tray-Programme und Browser müssen sich in diesem Fall einmal neu anmelden; es gelten
 wieder die bisherigen Passwörter (die neue Datei `ERSTES-ADMIN-PASSWORT.txt` ist dann ungültig und kann gelöscht werden).
 
+### Personen von einem Test-Rechner übernehmen
+
+Wurde das Programm vorher auf einem anderen Rechner ausprobiert und sollen die dort angelegten
+Personen, Gruppen und Einstellungen auf den Server – aber ohne die Testdaten:
+
+1. Auf dem Test-Rechner *Verwaltung › Datensicherung › „Jetzt sichern“*.
+2. Die neueste Datei aus `C:\Kanzlei-Zeiterfassung\daten\sicherungen` des Test-Rechners in
+   denselben Ordner auf dem Server kopieren (z. B. per USB-Stick).
+3. Auf dem Server mit dem Erst-Admin anmelden, *Verwaltung › Datensicherung* › bei dieser Datei
+   „Wiederherstellen“ › `WIEDERHERSTELLEN` eintippen. Danach gelten die Konten und Passwörter vom
+   Test-Rechner; `ERSTES-ADMIN-PASSWORT.txt` kann gelöscht werden. Ist das Programm auf dem Server
+   neuer als auf dem Test-Rechner, wird die Datenbank dabei automatisch angepasst.
+4. Auf dem Server als Partner anmelden, *Verwaltung › Datensicherung › „Testdaten löschen …“*,
+   Startdatum für das Überstundenkonto wählen und `TESTDATEN LÖSCHEN` eintippen. Personen,
+   Passwörter, Gruppen, Sollzeiten und Einstellungen bleiben; Zeiten, Anträge und das Protokoll
+   sind danach leer.
+5. Bestehende Überstundenkonten unter *Verwaltung › Überstunden-Start* eintragen.
+
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
 Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im

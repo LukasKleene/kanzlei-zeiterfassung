@@ -337,3 +337,36 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 87. **Abgeschlossene Monate bleiben geschützt:** Würde das Bearbeiten oder Entfernen eines Modells
     die Sollzeit eines abgeschlossenen Monats ändern, wird es abgelehnt. Jede Änderung steht mit
     altem und neuem Stand im Änderungsprotokoll.
+
+## Personenliste, Löschen, Überstunden-Start, Testdaten löschen (0.2.25)
+
+88. **Personenliste nach Gruppe:** Verwaltung › Personen zeigt zuerst die Partner, dann jede Gruppe
+    (alphabetisch), dann „Ohne Gruppe“. Wer in mehreren Gruppen ist, steht in jeder davon (mit
+    Hinweis „auch …“). Inaktive stehen innerhalb ihres Blocks unten.
+89. **Löschen heißt: aus allen Listen entfernen, Daten aufbewahren.** Eine gelöschte Person kann sich
+    nicht mehr anmelden (auch nicht im Tray), verschwindet aus Gruppen, Auswahllisten und
+    Auswertungen; offene Urlaubs- und Korrekturanträge werden zurückgenommen, offene
+    Vertretungsanfragen an sie entfallen. Zeiten, Abwesenheiten und Protokoll bleiben gespeichert,
+    weil Arbeitszeit- und Lohnunterlagen aufbewahrt werden müssen (§ 16 ArbZG, Steuer- und
+    Sozialversicherungsrecht). Bestätigung durch Eintippen von „LÖSCHEN“; das eigene Konto und die
+    letzte Person mit Verwaltungsrecht können nicht gelöscht werden, eingestempelte Personen erst
+    nach dem Ausstempeln. Unter „Gelöschte Personen“ lässt sich eine Löschung rückgängig machen
+    (die Person bleibt dann inaktiv, Gruppen werden neu zugeordnet). Der Benutzername bleibt für
+    die gelöschte Person reserviert. Löschen dürfen Partner und Verwaltung; protokolliert.
+90. **Überstundenkonto ab Stichtag:** Je Person (Verwaltung › Person › „Bestehendes Konto
+    übernehmen“) oder für alle auf einer Seite (Verwaltung › Überstunden-Start) wird ein Stichtag
+    und der Stand davor eingetragen. Ab dem Stichtag rechnet das Programm, Tage davor zählen nicht;
+    der Stand davor wird als Buchung „Startsaldo“ mit dem Datum des Stichtags gespeichert. Erneutes
+    Eintragen ersetzt den früheren Startsaldo (es gibt je Person nur einen). Jede Änderung steht
+    mit altem und neuem Stand im Änderungsprotokoll; betrifft sie einen abgeschlossenen Monat,
+    wird sie abgelehnt. Wie alle Verwaltungsseiten nur für Personen mit Verwaltungsrecht (Partner
+    mit diesem Recht oder Verwaltung).
+91. **Testdaten löschen (nur Partner):** Verwaltung › Datensicherung › „Testdaten löschen“ für den
+    Start nach der Testphase. Gelöscht werden Zeiten, Pausen, Abwesenheiten und Anträge,
+    Korrekturanträge, Benachrichtigungen, Resturlaub-Hinweise, Monatsabschlüsse, Exporte und das
+    Änderungsprotokoll, wahlweise auch Überstunden-Buchungen und Urlaubskorrekturen. Gelöschte
+    Personen werden dabei endgültig entfernt. Es bleiben Personen und Passwörter, Gruppen und
+    Regeln, Sollzeit-Modelle, Sondertage und Einstellungen; das Überstundenkonto aller rechnet ab
+    dem gewählten Datum. Vorher wird automatisch eine Sicherung („vor ‚Testdaten löschen‘“)
+    angelegt. Das ist die einzige Stelle, an der das Protokoll geleert wird; danach steht dort ein
+    Eintrag, wer wann gelöscht hat und welche Sicherung vorher entstand.
