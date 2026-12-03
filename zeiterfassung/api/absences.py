@@ -9,7 +9,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import audit, urlaub_start
 from ..calc import WEEKDAY_COLS, month_range
 from ..checks import FOR_PARTNERS, available_on, problems_for, public_label, run_checks
 from ..db import Database, get_setting
@@ -703,6 +703,49 @@ def delete_adjustment(adj_id: int, data: CancelIn, user: CurrentUser = Depends(p
         audit.log(c, actor_id=user.id, target_user_id=old["user_id"], entity="urlaubskonto",
                   entity_id=adj_id, action="geloescht", old=dict(old), reason=data.reason.strip())
     return {"ok": True}
+
+
+# ------------------------------------------------ Urlaub-Start (Sammeleingabe)
+class UrlaubStartRow(BaseModel):
+    user_id: int
+    days_per_year: float = Field(..., ge=0, le=60)
+    carry: float | None = Field(None, ge=-100, le=200)
+    taken: float = Field(0, ge=0, le=366)
+    open_days: float | None = Field(None, ge=-100, le=400)
+
+
+class UrlaubStartIn(BaseModel):
+    year: int = Field(..., ge=2000, le=2100)
+    rows: list[UrlaubStartRow]
+    book_deviation: bool = False
+    reason: str | None = Field(None, max_length=500)
+
+
+@router.get("/vacation/start")
+def urlaub_start_list(jahr: int | None = Query(None, ge=2000, le=2100),
+                      user: CurrentUser = Depends(partner_or_admin),
+                      db: Database = Depends(get_db)):
+    """Urlaubsstände bei Einführung: je Person Urlaubstage/Jahr, Übertrag, vor Start genommen."""
+    today = local_today()
+    year = jahr or today.year
+    with db.conn() as c:
+        ids = [r["id"] for r in c.execute(
+            "SELECT id FROM users WHERE active = 1 AND deleted_at IS NULL "
+            "ORDER BY role = 'partner' DESC, display_name")]
+        rows = [urlaub_start.row_state(c, uid, year, today) for uid in ids]
+    return {"year": year, "rows": rows}
+
+
+@router.put("/vacation/start")
+def urlaub_start_save(data: UrlaubStartIn, user: CurrentUser = Depends(partner_or_admin),
+                      db: Database = Depends(get_db)):
+    """Übernimmt die Stände mehrerer Personen (alles oder nichts), mit Änderungsprotokoll."""
+    with db.tx() as c:
+        n = sum(urlaub_start.apply_row(
+            c, uid=r.user_id, year=data.year, days_per_year=r.days_per_year, carry=r.carry,
+            taken=r.taken, open_days=r.open_days, book_deviation=data.book_deviation,
+            reason=data.reason, actor_id=user.id) for r in data.rows)
+    return {"changed": n}
 
 
 # ------------------------------------------------- Resturlaub: Verfallhinweis

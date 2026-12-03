@@ -857,6 +857,7 @@ const ACTIONS = {
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
   wiederhergestellt: "wiederhergestellt", startsaldo_gesetzt: "übernommen (Stichtag/Startsaldo)",
+  uebernahme_gesetzt: "übernommen (Urlaub-Start)",
   testdaten_geloescht: "Testdaten gelöscht",
 };
 const ENTITIES = {
@@ -877,6 +878,9 @@ const FIELD_LABELS = {
   protokolleintraege: "Protokolleinträge", entfernte_personen: "endgültig entfernte Personen", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab",
   must_change_password: "Erstanmeldung offen", valid_from: "gültig ab", mon: "Mo", tue: "Di", wed: "Mi",
   thu: "Do", fri: "Fr", sat: "Sa", sun: "So", vacation_days_per_year: "Urlaubstage/Jahr", note: "Notiz",
+  jahr: "Jahr", urlaubstage_jahr: "Urlaubstage/Jahr", uebertrag_vorjahr: "Übertrag Vorjahr",
+  vor_start_genommen: "vor Programmstart genommen", angleich_anspruch: "Angleich Jahresanspruch",
+  abgleich_bisheriger_stand: "Abgleich bisheriger Stand", offen_bei_start: "offen bei Start",
   pause_min: "Pause (Min.)", date: "Datum", minutes: "Stunden", kind: "Art", reason: "Begründung", name: "Bezeichnung",
   target_factor: "Sollzeit-Anteil", kanzlei_name: "Kanzleiname",
   pausen_automatisch_abziehen: "Pause automatisch abziehen", rechner_minuten_start: "Zuschlag Hochfahren (Min.)",
@@ -1236,6 +1240,7 @@ function readWeek(f) {
 }
 function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/startsalden", "Überstunden-Start", "startsalden"],
+    ["#/urlaub/start", "Urlaub-Start", "urlaubstart"],
     ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
     ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
@@ -1750,6 +1755,7 @@ function vacationTabs(active) {
   }
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
+  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
@@ -1769,6 +1775,7 @@ async function viewVacation(parts) {
   if (parts[0] === "gruppen") return viewVacGroups();
   if (parts[0] === "sondertage") return viewVacSpecialDays();
   if (parts[0] === "resturlaub") return viewVacExpiry();
+  if (parts[0] === "start") return viewVacStart(parts[1] ? +parts[1] : null);
   if (parts[0] === "vertretung") return viewVacSubstitutions();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   return viewVacPerson(state.me.id);
@@ -2281,6 +2288,147 @@ function refreshVacCalendar() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshVacCalendar(); });
 
 /* Nur Partner: kanzleiweite Sondertage pflegen */
+/* Urlaub-Start: Urlaubsstände aller Personen bei Einführung auf einmal übernehmen. */
+function parseDaysInput(v, label) {
+  const t = String(v || "").trim().replace(",", ".");
+  if (!t) return null;
+  const x = Number(t);
+  if (!Number.isFinite(x)) throw new Error(`${label}: „${v}“ ist keine Zahl.`);
+  if (Math.round(x * 2) !== x * 2) throw new Error(`${label}: bitte ganze oder halbe Tage (z. B. 2,5).`);
+  return x;
+}
+const roundUpHalf = (x) => Math.ceil(Math.round(x * 2 * 1e6) / 1e6) / 2;
+async function viewVacStart(jahr) {
+  const thisYear = new Date().getFullYear();
+  const year = jahr || thisYear;
+  const data = await api("GET", `/api/vacation/start?jahr=${year}`);
+  const rows = data.rows;
+  const dv = (x) => (x === null || x === undefined || x === 0 ? "" : fmtDays(x));
+  const val = (r) => ({
+    dpy: r.days_per_year === null ? "" : fmtDays(r.days_per_year),
+    carry: dv(r.carried_over), taken: dv(r.taken_before), open: r.saved ? fmtDays(r.open_at_start) : "",
+  });
+  app.innerHTML = `
+    <h1>Urlaub & Abwesenheit</h1>${vacationTabs("start")}
+    <div class="card">
+      <h2>Urlaubsstände bei Einführung übernehmen</h2>
+      <p>Je Person die Werte aus Ihrer bisherigen Liste eintragen. Die <b>Urlaubstage pro Jahr</b> werden im Sollzeit-Modell
+        hinterlegt und gelten damit automatisch auch ab dem 01.01.${year + 1} – ein neues Modell ist nicht nötig.
+        Das Programm prüft: Übertrag + Anspruch ${year} − genommen = noch offen.</p>
+      <div class="row" style="margin-bottom:.6rem">
+        <label style="margin:0">Jahr<select id="year">${[thisYear - 1, thisYear].map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+        <label style="margin:0">Urlaubstage pro Jahr für alle<input id="all" inputmode="decimal" style="max-width:7rem" placeholder="z. B. 30"></label>
+        <button type="button" id="applyall">für alle übernehmen</button>
+      </div>
+      <form id="bulk">
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Urlaubstage pro Jahr<br><span class="muted small">gilt auch ab ${year + 1}</span></th>
+          <th>Übertrag aus ${year - 1}</th><th>${year} vor Programmstart genommen</th><th>Noch offen ${year}<br><span class="muted small">laut bisheriger Liste</span></th>
+          <th>Prüfung</th><th>Jetzt verfügbar<br><span class="muted small">inkl. im Programm erfasst</span></th></tr></thead>
+          <tbody>${rows.map((r) => {
+            const v = val(r), dis = r.has_schedule ? "" : "disabled";
+            return `<tr data-u="${r.user_id}"><td><b>${esc(r.display_name)}</b>${r.role === "partner" ? ` <span class="muted small">Partner</span>` : ""}
+                ${r.months < 12 ? `<div class="muted small">${r.months} von 12 Monaten beschäftigt – Anspruch ${year} anteilig</div>` : ""}
+                ${r.has_schedule ? "" : `<div class="error small">Noch kein Sollzeit-Modell – bitte zuerst unter Verwaltung › Personen eintragen.</div>`}</td>
+              <td><input name="dpy" inputmode="decimal" value="${esc(v.dpy)}" style="max-width:6rem" ${dis}></td>
+              <td>${r.carry_from_program ? `<span class="num">${fmtDays(r.carried_over)}</span><div class="muted small">aus dem Programm</div>`
+                : `<input name="carry" inputmode="decimal" value="${esc(v.carry)}" placeholder="0" style="max-width:6rem" ${dis}>`}</td>
+              <td><input name="taken" inputmode="decimal" value="${esc(v.taken)}" placeholder="0" style="max-width:6rem" ${dis}>
+                <div class="muted small">bis ${esc(fmtDate(isoMinusDay(r.tracking_start)))}</div></td>
+              <td><input name="open" inputmode="decimal" value="${esc(v.open)}" placeholder="optional" style="max-width:6rem" ${dis}></td>
+              <td class="pruefung small"></td>
+              <td class="num">${r.has_schedule ? fmtDays(r.available) : "–"}${r.in_program ? `<div class="muted small">seit Start ${fmtDays(r.in_program)} erfasst</div>` : ""}</td></tr>`;
+          }).join("")}</tbody></table></div>
+        <label>Begründung (für das Änderungsprotokoll, optional)<input name="reason" placeholder="z. B. Übernahme aus Excel-Liste, Stand 30.11."></label>
+        <div class="error" hidden></div>
+        <button class="primary">Speichern</button>
+      </form>
+      <p class="muted small">Gespeichert werden nur geänderte Zeilen; jede Änderung steht mit altem und neuem Stand im Änderungsprotokoll.
+        Erneutes Speichern ersetzt die früheren Werte dieser Seite. Der Übertrag wird wie Resturlaub behandelt: Er verfällt zum Stichtag
+        nur, wenn ein Partner die Person unter „Resturlaub“ darauf hingewiesen hat.</p>
+    </div>`;
+  const byId = Object.fromEntries(rows.map((r) => [r.user_id, r]));
+  const read = (tr) => {
+    const r = byId[tr.dataset.u], n = r.display_name, g = (k) => $(`input[name=${k}]`, tr);
+    return {
+      dpy: parseDaysInput(g("dpy").value, `${n}, Urlaubstage pro Jahr`),
+      carry: r.carry_from_program ? r.carried_over : (parseDaysInput(g("carry").value, `${n}, Übertrag`) || 0),
+      taken: parseDaysInput(g("taken").value, `${n}, genommen`) || 0,
+      open: parseDaysInput(g("open").value, `${n}, noch offen`),
+    };
+  };
+  // rechnerisch offen = Übertrag + Anspruch (anteilig) + sonstige Korrekturen − genommen
+  const expected = (r, x) => x.carry + roundUpHalf(r.months * (x.dpy || 0) / 12) + r.other_adjustments - x.taken;
+  const check = (tr) => {
+    const r = byId[tr.dataset.u], cell = $(".pruefung", tr);
+    if (!r.has_schedule) { cell.innerHTML = ""; return null; }
+    let x;
+    try { x = read(tr); } catch (ex) { cell.innerHTML = `<span class="badge bad">Eingabe prüfen</span>`; return null; }
+    if (x.dpy === null) { cell.innerHTML = `<span class="muted">Urlaubstage fehlen</span>`; return null; }
+    const e = expected(r, x);
+    const extra = r.other_adjustments ? `<div class="muted">inkl. sonstige Korrekturen ${fmtDays(r.other_adjustments)}</div>` : "";
+    if (x.open === null) cell.innerHTML = `rechnerisch offen: <b>${fmtDays(e)}</b>${extra}`;
+    else if (Math.abs(x.open - e) < 1e-9) cell.innerHTML = `<span class="badge ok">stimmt</span>${extra}`;
+    else {
+      const d = x.open - e, booked = Math.abs(d - r.deviation_booked) < 1e-9;
+      cell.innerHTML = `<span class="badge ${booked ? "ok" : "warn"}">Abweichung ${d > 0 ? "+" : "−"}${fmtDays(Math.abs(d))}</span>
+        <div class="muted">rechnerisch ${fmtDays(e)}${booked ? " – als Korrektur gebucht" : ""}</div>${extra}`;
+    }
+    return { x, e };
+  };
+  $$("tr[data-u]").forEach((tr) => { check(tr); $$("input", tr).forEach((i) => { i.oninput = () => check(tr); }); });
+  $("#year").onchange = (e) => { location.hash = `#/urlaub/start/${e.target.value}`; };
+  $("#applyall").onclick = () => {
+    const v = $("#all").value.trim();
+    if (!v) return;
+    $$("tr[data-u] input[name=dpy]:not([disabled])").forEach((i) => { i.value = v; });
+    $$("tr[data-u]").forEach(check);
+  };
+  $("#bulk").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, err = $(".error", f);
+    err.hidden = true;
+    try {
+      const reason = f.reason.value.trim() || null;
+      const send = [], deviations = [];
+      for (const tr of $$("tr[data-u]", f)) {
+        const r = byId[tr.dataset.u];
+        if (!r.has_schedule) continue;
+        const now = { dpy: $("input[name=dpy]", tr).value.trim(), carry: r.carry_from_program ? "" : $("input[name=carry]", tr).value.trim(),
+          taken: $("input[name=taken]", tr).value.trim(), open: $("input[name=open]", tr).value.trim() };
+        const was = val(r);
+        if (now.dpy === was.dpy && (r.carry_from_program || now.carry === was.carry) && now.taken === was.taken && now.open === was.open) continue;
+        const x = read(tr);
+        if (x.dpy === null) throw new Error(`${r.display_name}: Bitte die Urlaubstage pro Jahr eintragen.`);
+        const ex = expected(r, x);
+        if (x.open !== null && Math.abs(x.open - ex) > 1e-9) deviations.push({ r, x, e: ex });
+        send.push({ user_id: r.user_id, days_per_year: x.dpy, carry: r.carry_from_program ? null : x.carry, taken: x.taken, open_days: x.open });
+      }
+      if (!send.length) { toast("Keine Änderungen."); return; }
+      const save = async (book) => {
+        const res = await api("PUT", "/api/vacation/start", { year, rows: send, book_deviation: book, reason });
+        toast(`Gespeichert (${res.changed} ${res.changed === 1 ? "Person" : "Personen"}).`);
+        viewVacStart(year);
+      };
+      if (!deviations.length) { await save(false); return; }
+      openDialog({
+        title: "Abweichungen bei „noch offen“",
+        body: `<p>Bei ${deviations.length === 1 ? "einer Person" : `${deviations.length} Personen`} ergibt Übertrag + Anspruch − genommen nicht den eingetragenen Stand:</p>
+          <ul>${deviations.map((d) => `<li><b>${esc(d.r.display_name)}</b>: eingetragen ${fmtDays(d.x.open)}, rechnerisch ${fmtDays(d.e)}
+            (${d.x.open > d.e ? "+" : "−"}${fmtDays(Math.abs(d.x.open - d.e))})</li>`).join("")}</ul>
+          <label class="check"><input type="checkbox" name="book" checked> Abweichung als Korrektur buchen – das Urlaubskonto entspricht dann Ihrer bisherigen Liste</label>
+          <p class="muted small">Ohne Haken rechnet das Programm mit dem rechnerischen Wert. Zum Nachbessern der Eingaben „Zurück“ wählen.</p>`,
+        submitLabel: "Speichern", cancelLabel: "Zurück",
+        onSubmit: async (df) => { await save(df.book.checked); },
+      });
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  };
+}
+function isoMinusDay(iso) {
+  const d = new Date(iso + "T12:00:00");
+  d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 async function viewVacSpecialDays() {
   if (!isPartner()) { app.innerHTML = `<div class="error">Nur für Partner.</div>`; return; }
   const year = new Date().getFullYear();
