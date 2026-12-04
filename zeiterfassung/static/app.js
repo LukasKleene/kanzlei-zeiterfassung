@@ -1778,7 +1778,53 @@ async function viewVacation(parts) {
   if (parts[0] === "start") return viewVacStart(parts[1] ? +parts[1] : null);
   if (parts[0] === "vertretung") return viewVacSubstitutions();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
+  if (parts[0] === "antrag") return viewVacRequestPrint(+parts[1]);
   return viewVacPerson(state.me.id);
+}
+
+/* Einzelner Antrag zum Ausdrucken (eigene; Partner/Verwaltung alle) */
+async function viewVacRequestPrint(id) {
+  const a = await api("GET", `/api/absences/${id}/antrag`);
+  const back = a.user_id === state.me.id ? `#/urlaub?jahr=${a.start_date.slice(0, 4)}`
+    : a.status === "beantragt" && isBoss() ? "#/urlaub/antraege" : `#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}`;
+  const SUB = { offen: "angefragt, noch keine Antwort", bestaetigt: "bestätigt", abgelehnt: "abgelehnt" };
+  const field = (label, value) => `<tr><th style="width:11rem">${label}</th><td>${value}</td></tr>`;
+  const sub = a.substitute;
+  app.innerHTML = `
+    <div class="row noprint" style="margin-bottom:.8rem"><a href="${back}">← zurück</a><span class="spacer"></span>
+      <button id="print">Drucken</button>
+      <a class="btn" href="/api/absences/${a.id}/antrag.pdf" download>PDF herunterladen</a></div>
+    <div class="card antrag">
+      <div class="row"><h1 style="margin:0">${a.type_code === "urlaub" ? "Urlaubsantrag" : `Antrag: ${esc(a.type_label)}`}</h1>
+        <span class="spacer"></span><span class="muted small">${esc(a.kanzlei)}</span></div>
+      <h2>Antrag</h2>
+      <table><tbody>
+        ${field("Name", `<b>${esc(a.user_name)}</b>`)}
+        ${a.groups.length ? field("Gruppen", esc(a.groups.join(", "))) : ""}
+        ${field("Art", esc(a.type_label))}
+        ${field("Zeitraum", `<b>${esc(period(a))}</b>`)}
+        ${field("Arbeitstage", fmtDays(a.days))}
+        ${a.comment ? field("Bemerkung", esc(a.comment)) : ""}
+        ${field("Beantragt am", `${esc(fmtDateTime(a.created_at))}${a.created_by !== a.user_id && a.created_by_name ? `, eingetragen von ${esc(a.created_by_name)}` : ""}`)}
+        ${sub ? field("Vertretung", `${esc(sub.name || (sub.team ? "jemand aus der Gruppe" : "–"))} (${esc(sub.group || "Gruppe")}) – ${esc(SUB[sub.status] || sub.status)}${sub.days_text ? `, für ${esc(sub.days_text)}` : ""}`) : ""}
+      </tbody></table>
+      ${a.accounts.length ? `<h2>Urlaubskonto</h2>
+        <table><thead><tr><th>Jahr</th><th class="num">Anspruch</th><th class="num">Übertrag</th><th class="num">Rest vorher</th>
+          <th class="num">dieser Antrag</th><th class="num">Rest danach</th></tr></thead><tbody>
+          ${a.accounts.map((x) => `<tr><td>${x.year}</td><td class="num">${fmtDays(x.entitlement)}</td><td class="num">${fmtDays(x.carried_over)}</td>
+            <td class="num">${fmtDays(x.before)}</td><td class="num">${fmtDays(x.days)}</td>
+            <td class="num"><b class="${x.after < 0 ? "neg" : ""}">${fmtDays(x.after)}</b></td></tr>`).join("")}</tbody></table>
+        ${a.status === "beantragt" ? `<p class="muted small">„Rest danach“: Resturlaub, wenn dieser Antrag genehmigt wird.</p>` : ""}` : ""}
+      ${a.status === "beantragt" && a.problems.length ? `<h2>Automatische Prüfung</h2>${problemsHtml(a.problems)}` : ""}
+      <h2>Entscheidung</h2>
+      <table><tbody>
+        ${field("Status", a.waiting_substitute ? `<span class="badge warn">wartet auf Vertretung</span>` : statusBadge(a.status))}
+        ${a.decided_by_name ? field("Entschieden von", `${esc(a.decided_by_name)}, ${esc(fmtDateTime(a.decided_at))}`) : ""}
+        ${a.decision_note ? field("Kommentar", esc(a.decision_note)) : ""}
+      </tbody></table>
+      <div class="signatures"><div>Datum, Unterschrift Mitarbeiter/in</div><div>Datum, Unterschrift Partner/in</div></div>
+    </div>`;
+  $("#print").onclick = () => window.print();
 }
 
 /* Urlaubskonto + Abwesenheiten einer Person (eigene oder – für Partner – fremde) */
@@ -1840,6 +1886,7 @@ async function viewVacPerson(uid) {
           <td>${a.status === "beantragt" ? problemsHtml(a.problems) : ""}
             ${a.decided_by_name ? `<div class="small">${esc(a.status === "abgelehnt" ? "Abgelehnt" : "Entschieden")} von ${esc(a.decided_by_name)} am ${esc(fmtDateTime(a.decided_at))}${a.decision_note ? `: „${esc(a.decision_note)}“` : ""}</div>` : ""}</td>
           <td style="white-space:nowrap">${["beantragt", "genehmigt"].includes(a.status) ? `<a class="small" href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">im Kalender</a> ` : ""}
+            <a class="small" href="#/urlaub/antrag/${a.id}">drucken</a>
             ${a.waiting_substitute && (own || isBoss()) ? `<button class="link" data-resub="${a.id}">${a.substitute.status === "abgelehnt" ? "neue Vertretung anfragen" : "Vertretung ändern"}</button> ` : ""}
             ${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
         </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
@@ -2102,7 +2149,8 @@ async function viewVacPending() {
         <div class="row" style="margin-top:.6rem">
           ${a.can_decide ? `<button class="go" data-approve="${a.id}">Genehmigen</button><button class="stop" data-reject="${a.id}">Ablehnen</button>`
             : `<span class="muted small">${a.user_id === state.me.id ? "Eigener Antrag – entscheidet ein anderer Partner." : "Entscheidung nur durch Partner."}</span>`}
-          <span class="spacer"></span><a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
+          <span class="spacer"></span><a href="#/urlaub/antrag/${a.id}">Drucken / PDF</a>
+          <a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
           <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
         </div></div>`;
     }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
@@ -2276,7 +2324,7 @@ async function viewVacCalendar() {
       }).join("")}</tr>`).join("")}</tbody></table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
     <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
-      : "Sie sehen sich selbst und – nur in Gruppen mit Mindestbesetzung – die anderen Gruppenmitglieder. Bei ihnen wird kein Grund angezeigt."}</p></div>`;
+      : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
   // Entscheidungen aus einem anderen Fenster (z. B. Partner genehmigt) ohne Neuladen übernehmen
