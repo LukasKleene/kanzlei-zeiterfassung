@@ -410,3 +410,10 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     hingewiesen hat. Für das Einführungsjahr ist der Stichtag in der Regel schon vorbei und ohne
     Hinweis bleibt der Übertrag stehen; was davon damals tatsächlich verfallen ist, steckt im
     Stand „noch offen“ der bisherigen Liste. Ab 2027 läuft die normale Resturlaub-Logik.
+
+## Urlaub vor dem ersten Sollzeit-Modell (0.2.28)
+
+99. **Urlaubstage vor dem ersten Sollzeit-Modell** werden nach dem ersten Modell der Person
+    gezählt. Vorher zählten solche Tage als 0 (Beispiel: Modell ab 03.12., Urlaub Di 01.12.–Fr
+    04.12. ergab 2 statt 4 Tage). Wer solche Tage zusätzlich unter Urlaub › Urlaub-Start als
+    „vor Programmstart genommen“ einträgt, zählt sie doppelt.
