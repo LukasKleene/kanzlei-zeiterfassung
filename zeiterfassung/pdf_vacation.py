@@ -1,4 +1,4 @@
-"""PDF-Fassungen der Urlaubs-Übersichten (Jahresübersicht, Abwesenheitskalender).
+"""PDF-Fassungen der Urlaubs-Übersichten (Jahresübersicht, Abwesenheitskalender, Antrag).
 
 Liefert denselben Inhalt wie die Bildschirmansicht bzw. deren Druckfassung, im Layout des
 Arbeitszeitnachweises (zeiterfassung/pdf.py), aber im Querformat und bei Bedarf mehrseitig.
@@ -193,8 +193,8 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
             f"{d['date'][8:10]}.{d['date'][5:7]}. {d['special']}{' (halber Tag)' if (d.get('special_factor') or 0) > 0 else ''}"
             for d in specials))
     notes.append("Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
-                 if full else "Sie sehen sich selbst und die Personen Ihrer "
-                 "Gruppen. Bei anderen wird kein Grund angezeigt.")
+                 if full else "Bei anderen Personen stehen nur genehmigte Abwesenheiten, "
+                 "ohne Grund (Urlaub oder abwesend).")
     holidays = [d for d in days if d.get("holiday")]
     if holidays:
         notes.append("Feiertage: " + ", ".join(f"{d['date'][8:10]}.{d['date'][5:7]}. {d['holiday']}" for d in holidays))
@@ -275,5 +275,118 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
         lx += 18 + text_width("beantragt (gestrichelt)", 7.5) + 14
     pdf.text(lx, y, "½ = halber Tag", 7.5, gray=0.35)
     _notes(pdf, y - 14, notes)
+    _footer(pdf)
+    return pdf.render(title)
+
+
+# ------------------------------------------------------------- Einzelner Antrag
+STATUS_TEXT = {"beantragt": "beantragt – noch nicht entschieden", "genehmigt": "genehmigt",
+               "abgelehnt": "abgelehnt", "storniert": "storniert"}
+SUB_TEXT = {"offen": "angefragt, noch keine Antwort", "bestaetigt": "bestätigt",
+            "abgelehnt": "abgelehnt"}
+
+
+def period_text(a: dict) -> str:
+    s, e = a["start_date"], a["end_date"]
+    d = lambda x: f"{x[8:10]}.{x[5:7]}.{x[:4]}"  # noqa: E731
+    if s == e:
+        return d(s) + (" (halber Tag)" if a.get("start_half") or a.get("end_half") else "")
+    return (f"{d(s)}{' (ab Mittag)' if a.get('start_half') else ''} – "
+            f"{d(e)}{' (bis Mittag)' if a.get('end_half') else ''}")
+
+
+def absence_request_pdf(a: dict) -> bytes:
+    """a: Ergebnis von /api/absences/{id}/antrag. Hochformat, eine Seite zum Abheften."""
+    pdf = OnePagePdf()
+    title = "Urlaubsantrag" if a["type_code"] == "urlaub" else f"Antrag: {a['type_label']}"
+    y = _header(pdf, title, a["user_name"], a["kanzlei"])
+    x0, x1 = MARGIN, pdf.w - MARGIN
+    lx = x0 + 120          # Spalte für die Werte
+    vw = x1 - lx
+
+    def section(y: float, label: str) -> float:
+        y -= 8
+        pdf.rect(x0, y - 4, x1 - x0, 16, 0, rgb=BEIGE_LIGHT)
+        pdf.text(x0 + 4, y, label, 9, bold=True)
+        return y - 20
+
+    def field(y: float, label: str, value: str, bold: bool = False) -> float:
+        lines = wrap(value or "–", 10, vw, bold=bold) or ["–"]
+        pdf.text(x0 + 4, y, label, 9, gray=0.35)
+        for line in lines:
+            pdf.text(lx, y, line, 10, bold=bold)
+            y -= 14
+        return y - 2
+
+    y = section(y, "Antrag")
+    y = field(y, "Name", a["user_name"], bold=True)
+    if a.get("groups"):
+        y = field(y, "Gruppen", ", ".join(a["groups"]))
+    y = field(y, "Art", a["type_label"])
+    y = field(y, "Zeitraum", period_text(a), bold=True)
+    y = field(y, "Arbeitstage", fmt_days(a["days"]))
+    if a.get("comment"):
+        y = field(y, "Bemerkung", a["comment"])
+    created = a.get("created_at") or ""
+    when = f"{created[8:10]}.{created[5:7]}.{created[:4]} {created[11:16]}".strip() if created else "–"
+    if a.get("created_by_name") and a.get("created_by") != a["user_id"]:
+        when += f", eingetragen von {a['created_by_name']}"
+    y = field(y, "Beantragt am", when)
+    sub = a.get("substitute")
+    if sub:
+        who = "jemand aus der Gruppe" if sub.get("team") and not sub.get("name") else (sub.get("name") or "–")
+        txt = f"{who} ({sub.get('group') or 'Gruppe'}) – {SUB_TEXT.get(sub['status'], sub['status'])}"
+        if sub.get("days_text"):
+            txt += f", für {sub['days_text']}"
+        y = field(y, "Vertretung", txt)
+
+    if a.get("accounts"):
+        y = section(y, "Urlaubskonto")
+        cols = [("Jahr", x0 + 4, "left"), ("Anspruch", x0 + 150, "right"),
+                ("Übertrag", x0 + 220, "right"), ("Rest vorher", x0 + 300, "right"),
+                ("dieser Antrag", x0 + 385, "right"), ("Rest danach", x0 + 470, "right")]
+        for label, x, al in cols:
+            pdf.text(x, y, label, 8, bold=True, align=al, gray=0.35)
+        y -= 14
+        for acc in a["accounts"]:
+            vals = [str(acc["year"]), fmt_days(acc["entitlement"]), fmt_days(acc["carried_over"]),
+                    fmt_days(acc["before"]), fmt_days(acc["days"]), fmt_days(acc["after"])]
+            for (label, x, al), v in zip(cols, vals):
+                if label == "Rest danach" and acc["after"] < 0:
+                    pdf.text_rgb(x, y, v, 10, RED, bold=True, align=al)
+                else:
+                    pdf.text(x, y, v, 10, bold=label == "Rest danach", align=al)
+            y -= 14
+        if a["status"] == "beantragt":
+            y = _notes(pdf, y - 2, ["„Rest danach“: Resturlaub, wenn dieser Antrag genehmigt wird."])
+
+    probs = a.get("problems") or []
+    if a["status"] == "beantragt" and probs:
+        y = section(y, "Automatische Prüfung")
+        for pr in probs:
+            mark = "!" if pr.get("level") == "problem" else "i"
+            lines = wrap(pr["text"], 9, x1 - x0 - 24)
+            pdf.text(x0 + 6, y, mark, 9, bold=True)
+            for line in lines:
+                pdf.text(x0 + 20, y, line, 9)
+                y -= 12
+            y -= 3
+
+    y = section(y, "Entscheidung")
+    y = field(y, "Status", STATUS_TEXT.get(a["status"], a["status"]), bold=True)
+    if a.get("decided_by_name"):
+        dec = a.get("decided_at") or ""
+        y = field(y, "Entschieden von", f"{a['decided_by_name']}, {dec[8:10]}.{dec[5:7]}.{dec[:4]} {dec[11:16]}")
+    if a.get("decision_note"):
+        y = field(y, "Kommentar", a["decision_note"])
+
+    # Unterschriften (für die Papierakte)
+    sy = max(MARGIN + 30, min(y - 50, MARGIN + 90))
+    half = (x1 - x0 - 30) / 2
+    for i, label in enumerate(["Datum, Unterschrift Mitarbeiter/in",
+                               "Datum, Unterschrift Partner/in"]):
+        lx0 = x0 + i * (half + 30)
+        pdf.line(lx0, sy, lx0 + half, sy, 0.6)
+        pdf.text(lx0, sy - 11, label, 8, gray=0.35)
     _footer(pdf)
     return pdf.render(title)

@@ -310,11 +310,9 @@ class Person:
 
 
 # Gruppen mit Untergrenze: „mindestens anwesend“, „höchstens gleichzeitig abwesend“ oder
-# Vertretungspflicht „nur wenn sonst zu wenige da“ (dann muss mindestens eine Person da sein).
-# Nur in solchen Gruppen sehen Mitarbeitende den genehmigten Urlaub der anderen – sonst
-# betrifft er sie nicht und bleibt verborgen (Alexanders Wunsch, 03.12.2026).
-# SQL-Bedingung für eine Tabelle mit Alias g; die 2 entspricht checks.SUB_SHORT.
-STAFFING_LIMIT_SQL = "(g.min_present > 0 OR g.max_absent IS NOT NULL OR g.needs_substitute = 2)"
+# Vertretungspflicht „nur wenn sonst zu wenige da“ (die 2 entspricht checks.SUB_SHORT).
+# Nur in solchen Gruppen nennt die Antragsprüfung Mitarbeitenden Überschneidungen mit
+# anderen (03.12.2026). Den Abwesenheitskalender sehen seit 04.12.2026 alle.
 
 
 def has_staffing_limit(g) -> bool:

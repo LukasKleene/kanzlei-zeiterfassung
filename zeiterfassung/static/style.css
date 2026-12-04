@@ -303,3 +303,10 @@ details.days summary { cursor: pointer; margin: .25rem 0 .5rem; }
 .fixed-times th, .fixed-times td { padding: .15rem .35rem .15rem 0; border: 0; }
 .fixed-times input[type=time] { width: 7.2rem; }
 .fixed-times input[type=number] { width: 5.5rem; }
+
+/* Antrag zum Ausdrucken */
+.antrag h2 { margin: 1.1rem 0 .4rem; font-size: 1rem; }
+.antrag table th { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); }
+.signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 3.5rem; }
+.signatures div { border-top: 1px solid var(--text); padding-top: .3rem; font-size: .8rem; color: var(--muted); }
+@media print { .noprint { display: none !important; } .antrag { padding: 0; } }

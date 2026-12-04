@@ -1,5 +1,5 @@
-"""Wer darf was sehen: Partner alles, Mitarbeitende nur Eigenes (plus genehmigte
-Abwesenheiten ihrer Gruppenkollegen, nie deren Anträge)."""
+"""Wer darf was sehen: Partner alles, Mitarbeitende nur Eigenes (plus im Kalender, wer wann
+genehmigt abwesend ist – ohne Grund, nie Anträge oder Urlaubskonten anderer)."""
 
 from test_vacation import req
 
@@ -32,9 +32,17 @@ def test_employee_sees_only_own_data(make_user):
     assert [x["id"] for x in paula.get("/api/absences/pending").json()] == [a["id"]]
     assert paula.get(f"/api/vacation/account?jahr=2027&user_id={bert_id}").status_code == 200
 
-    # ohne gemeinsame Gruppe: im Kalender nur sich selbst
+    # Kalender: alle Personen, aber Annas offener Antrag erscheint nicht
     cal = bert.get("/api/vacation/calendar?monat=2027-05").json()
-    assert [u["id"] for u in cal["users"]] == [bert_id] and cal["full"] is False
+    assert anna_id in [u["id"] for u in cal["users"]] and cal["full"] is False
+    assert next(u for u in cal["users"] if u["id"] == anna_id)["cells"] == {}
+    assert "Hochzeit" not in str(cal)
+
+    # Druckfassung eines Antrags: nur eigene bzw. Partner/Verwaltung
+    assert bert.get(f"/api/absences/{a['id']}/antrag").status_code == 404
+    assert bert.get(f"/api/absences/{a['id']}/antrag.pdf").status_code == 404
+    assert anna.get(f"/api/absences/{a['id']}/antrag").status_code == 200
+    assert paula.get(f"/api/absences/{a['id']}/antrag.pdf").status_code == 200
 
 
 def test_check_never_reveals_colleagues_requests(make_user):
@@ -95,8 +103,9 @@ def test_partner_entry_shows_employee_only_own_view(make_user):
     assert vertretung(own[0]["problems"]) == []                        # Bert: nichts von Anna
 
 
-def test_colleagues_hidden_without_staffing_limit(make_user):
-    """Fremder Urlaub (und „abwesend“) nur, wenn die eigene Gruppe eine Untergrenze hat."""
+def test_calendar_for_all_check_only_with_staffing_limit(make_user):
+    """Kalender: alle sehen, wer wann genehmigt abwesend ist (04.12.2026). Die Antragsprüfung
+    nennt anderen Überschneidungen weiterhin nur in Gruppen mit Untergrenze (03.12.2026)."""
     anna, anna_id = make_user("anna")
     bert, bert_id = make_user("bert")
     carl, carl_id = make_user("carl")
@@ -105,40 +114,31 @@ def test_colleagues_hidden_without_staffing_limit(make_user):
                                        "member_ids": [anna_id, bert_id]}).json()
     a = req(anna, "2027-03-08", "2027-03-09").json()
     paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
-    req(anna, "2027-03-01", "2027-03-02", type_code="krank")
+    req(anna, "2027-03-01", "2027-03-02", type_code="sonderurlaub", comment="Umzug")
 
-    def names(api):
-        return [u["display_name"] for u in api.get("/api/vacation/calendar?monat=2027-03")
-                .json()["users"]]
+    # Carl (keine gemeinsame Gruppe) sieht Annas Urlaub und „abwesend“ – ohne Grund
+    cal = carl.get("/api/vacation/calendar?monat=2027-03").json()
+    cells = next(u for u in cal["users"] if u["id"] == anna_id)["cells"]
+    assert cells["2027-03-08"]["t"] == "urlaub"
+    assert {c["t"] for c in cells.values()} <= {"urlaub", "abwesend"}
+    assert "Umzug" not in str(cal) and "Sonderurlaub" not in str(cal)
+    pdf = carl.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(Anna) Tj" in pdf and b"(Carl) Tj" in pdf
+    # kein Urlaubskonto anderer
+    assert carl.get(f"/api/vacation/account?jahr=2027&user_id={anna_id}").status_code == 403
 
-    # ohne Untergrenze: Bert sieht nur sich – im Kalender, im PDF und bei der Prüfung
-    assert names(bert) == ["Bert"]
-    pdf = bert.get("/api/vacation/calendar.pdf?monat=2027-03").content
-    assert b"(Anna) Tj" not in pdf and b"(Bert) Tj" in pdf
+    # Prüfung ohne Untergrenze: Bert erfährt nichts über Anna
     body = {"type_code": "urlaub", "start_date": "2027-03-08", "end_date": "2027-03-09"}
     assert "Anna" not in str(bert.post("/api/absences/check", body).json())
-    # Partner sehen weiterhin alles, auch die Überschneidung
-    assert "Anna" in names(paula)
     mine = bert.post("/api/absences", body).json()
     pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
     assert "Anna" in vertretung(pend[mine["id"]]["problems"])[0]["text"]
     assert "Anna" not in str(bert.get("/api/absences").json())
+    assert "Anna" not in str(bert.get(f"/api/absences/{mine['id']}/antrag").json())
     bert.post(f"/api/absences/{mine['id']}/cancel", {"reason": "neu planen"})
 
-    # jede Art von Untergrenze macht den Urlaub der Gruppe sichtbar
-    for extra in ({"min_present": 1}, {"max_absent": 1}, {"substitute_mode": "knapp"}):
-        paula.put(f"/api/org-groups/{g['id']}", {"name": "Team A",
-                                                 "member_ids": [anna_id, bert_id], **extra})
-        assert names(bert) == ["Anna", "Bert"], extra
-        assert "Anna" in str(bert.post("/api/absences/check", body).json()), extra
-    # „mindestens 0 anwesend“ bzw. Vertretung bei jedem Antrag ist keine Untergrenze
-    for extra in ({"min_present": 0}, {"substitute_mode": "immer"}):
-        paula.put(f"/api/org-groups/{g['id']}", {"name": "Team A",
-                                                 "member_ids": [anna_id, bert_id], **extra})
-        assert names(bert) == ["Bert"], extra
+    # mit Untergrenze nennt die Prüfung die Überschneidung
+    paula.put(f"/api/org-groups/{g['id']}", {"name": "Team A", "min_present": 1,
+                                             "member_ids": [anna_id, bert_id]})
+    assert "Anna" in str(bert.post("/api/absences/check", body).json())
 
-    # Wer in einer zweiten Gruppe mit Untergrenze ist, sieht nur deren Mitglieder
-    paula.post("/api/org-groups", {"name": "Empfang", "min_present": 1,
-                                   "member_ids": [bert_id, carl_id]})
-    assert names(bert) == ["Bert", "Carl"]
-    assert names(anna) == ["Anna"]

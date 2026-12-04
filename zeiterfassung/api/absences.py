@@ -17,10 +17,10 @@ from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import candidates, decide as expiry_decide_one, expiry_date
 from ..holidays import holiday_name
 from ..notify import notify, partner_ids
-from ..pdf_vacation import vacation_calendar_pdf, vacation_overview_pdf
+from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, absence_fraction, fmt_d, fmt_days, \
-    fmt_ranges, iter_dates, user_groups, STAFFING_LIMIT_SQL
+    fmt_ranges, iter_dates, user_groups
 
 router = APIRouter(prefix="/api", tags=["Urlaub"])
 
@@ -818,31 +818,84 @@ def overview(jahr: int = Query(..., ge=2000, le=2100), user: CurrentUser = Depen
     return out
 
 
+# ------------------------------------------------------------- Antrag zum Ausdrucken
+def _antrag(c, absence_id: int, user: CurrentUser) -> dict:
+    """Ein Antrag mit allem, was auf das Papierformular gehört.
+
+    Sichtbar für die Person selbst und Partner/Verwaltung (wie die Liste der Abwesenheiten).
+    Offene Anträge werden neu geprüft; Problempunkte nur in der Fassung, die der Betrachter
+    auch am Bildschirm sieht (Mitarbeitende nichts über andere)."""
+    row = c.execute(ABSENCE_SQL + " WHERE a.id = ?", (absence_id,)).fetchone()
+    if not row or not user.can_view(row["user_id"]):
+        raise HTTPException(404, "Antrag nicht gefunden.")
+    people = _People(c)
+    p = people(row["user_id"])
+    after = {}
+    if row["status"] == "beantragt":
+        res = _recheck(c, row)
+        res["problems"] += _substitute_problem(c, row, res.get("substitution"))
+        d = _public(row, people, user, checks=res)
+        after = res.get("after") or {}
+    else:
+        d = _public(row, people, user)
+    d["groups"] = [g["name"] for g in user_groups(c, row["user_id"])]
+    accounts = []
+    if row["counts_vacation"] and row["status"] in ("beantragt", "genehmigt"):
+        by_year: dict[int, float] = {}
+        for day, f in p.days_of(row, exclude_sick=True).items():
+            by_year[day.year] = by_year.get(day.year, 0) + f
+        for y in sorted(by_year):
+            acc = p.account(y)
+            if not acc["tracked"]:
+                continue
+            if row["status"] == "genehmigt":
+                rest_after = acc["available"]
+            elif y in after:
+                rest_after = after[y]["available"]
+            else:
+                continue
+            accounts.append({"year": y, "entitlement": acc["entitlement"],
+                             "carried_over": acc["carried_over"], "days": by_year[y],
+                             "before": rest_after + by_year[y], "after": rest_after})
+    d["accounts"] = accounts
+    d["kanzlei"] = get_setting(c, "kanzlei_name") or "Kanzlei"
+    return d
+
+
+@router.get("/absences/{absence_id}/antrag")
+def antrag(absence_id: int, user: CurrentUser = Depends(current_user),
+           db: Database = Depends(get_db)):
+    """Einzelner Antrag für die Druckansicht."""
+    with db.conn() as c:
+        return _antrag(c, absence_id, user)
+
+
+@router.get("/absences/{absence_id}/antrag.pdf")
+def antrag_pdf(absence_id: int, user: CurrentUser = Depends(current_user),
+               db: Database = Depends(get_db)):
+    """Antrag als PDF – derselbe Inhalt wie die Druckansicht."""
+    with db.conn() as c:
+        d = _antrag(c, absence_id, user)
+    name = "".join(ch if ch.isalnum() else "_" for ch in d["user_name"]).strip("_")
+    return _pdf(absence_request_pdf(d), f"Antrag_{name}_{d['start_date']}.pdf")
+
+
 @router.get("/vacation/calendar")
 def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
              user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     """Abwesenheitskalender eines Monats.
 
     Partner/Verwaltung sehen alle Personen mit Art und offenen Anträgen. Mitarbeitende sehen
-    sich selbst und die Personen ihrer Gruppen mit Untergrenze (Mindestbesetzung, Höchstzahl
-    Abwesender oder Vertretung „nur wenn sonst zu wenige da“) – bei anderen nur „Urlaub“ oder
-    „abwesend“ und nur Genehmigtes. Gruppen ohne Untergrenze: niemand sonst (Datenschutz).
+    alle Personen, bei anderen aber nur, wer wann nicht da ist: nur Genehmigtes und nur als
+    „Urlaub“ oder „abwesend“ (Krankheit, Sonderurlaub usw. neutral). Urlaubsanspruch und
+    Resturlaub anderer stehen hier nie (Alexanders Wunsch, 04.12.2026; ersetzt die
+    Beschränkung auf Gruppen mit Untergrenze vom 03.12.2026).
     """
     first, last = month_range(monat)
     boss = user.sees_all
     with db.conn() as c:
-        if boss:
-            users = c.execute("SELECT id, display_name FROM users WHERE active = 1 "
-                              "ORDER BY display_name").fetchall()
-        else:
-            users = c.execute(
-                """SELECT DISTINCT u.id, u.display_name FROM users u
-                   WHERE u.active = 1 AND (u.id = ? OR u.id IN (
-                     SELECT m2.user_id FROM org_group_members m1
-                     JOIN org_groups g ON g.id = m1.group_id
-                     JOIN org_group_members m2 ON m2.group_id = m1.group_id
-                     WHERE m1.user_id = ? AND """ + STAFFING_LIMIT_SQL + """))
-                   ORDER BY u.display_name""", (user.id, user.id)).fetchall()
+        users = c.execute("SELECT id, display_name FROM users WHERE active = 1 "
+                          "ORDER BY display_name").fetchall()
         ids = [u["id"] for u in users]
         rows = []
         if ids:
@@ -888,6 +941,10 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                 if sched is None or not sched[WEEKDAY_COLS[d.weekday()]] or holiday_name(d):
                     continue
                 special_cells[ds] = {"l": sp["name"], "h": sp["target_factor"] > 0}
+            # Mitarbeitende: Konten ohne Arbeitstage in diesem Monat (z. B. reines
+            # Verwaltungskonto) nicht anzeigen – sie sind ohnehin nie „abwesend“.
+            if not (boss or mine or workdays or cells):
+                continue
             out_users.append({"id": u["id"], "display_name": u["display_name"], "cells": cells,
                               "workdays": workdays, "specials": special_cells})
     days = [{"date": d.isoformat(), "weekday": d.weekday(), "holiday": holiday_name(d),

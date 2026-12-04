@@ -337,15 +337,18 @@ def test_calendar_visibility(make_user):
     req(anna, "2027-03-08", "2027-03-09")                              # beantragt
     cal = bert.get("/api/vacation/calendar?monat=2027-03").json()
     names = [u["display_name"] for u in cal["users"]]
-    assert names == ["Anna", "Bert"]
-    anna_cells = cal["users"][0]["cells"]
+    assert {"Anna", "Bert", "Otto", "Paula"} <= set(names)
+    anna_cells = next(u for u in cal["users"] if u["id"] == anna_id)["cells"]
     assert anna_cells["2027-03-01"]["l"] == "abwesend"
     assert "2027-03-08" not in anna_cells                              # offene Anträge nicht
     full = paula.get("/api/vacation/calendar?monat=2027-03").json()
     a = next(u for u in full["users"] if u["id"] == anna_id)
     assert a["cells"]["2027-03-01"]["t"] == "krank" and a["cells"]["2027-03-08"]["s"] == "beantragt"
-    assert [u["display_name"] for u in otto.get("/api/vacation/calendar?monat=2027-03")
-            .json()["users"]] == ["Otto"]
+    # alle sehen alle – auch ohne gemeinsame Gruppe, aber nur „abwesend“ (04.12.2026)
+    cal = otto.get("/api/vacation/calendar?monat=2027-03").json()
+    anna_cells = next(u for u in cal["users"] if u["id"] == anna_id)["cells"]
+    assert anna_cells["2027-03-01"]["t"] == "abwesend" and "2027-03-08" not in anna_cells
+    assert cal["full"] is False
 
 
 def test_overview_shows_pending(make_user):
@@ -367,7 +370,7 @@ def test_vacation_pdfs_follow_screen_permissions(make_user):
     req(anna, "2027-03-01", "2027-03-02", type_code="krank")
     req(anna, "2027-03-08", "2027-03-09")                              # beantragt
 
-    # Kalender: Partner sieht Art und Anträge, Kollege nur „abwesend“, Fremde gar nichts
+    # Kalender: Partner sieht Art und Anträge, alle anderen nur „abwesend“
     full = paula.get("/api/vacation/calendar.pdf?monat=2027-03")
     assert full.status_code == 200 and full.content.startswith(b"%PDF-1.4")
     assert full.headers["content-disposition"].endswith('filename="Abwesenheitskalender_2027-03.pdf"')
@@ -375,9 +378,9 @@ def test_vacation_pdfs_follow_screen_permissions(make_user):
     assert b"(U) Tj" in full.content and b"(Krankheit) Tj" in full.content
     col = bert.get("/api/vacation/calendar.pdf?monat=2027-03").content
     assert b"(A) Tj" in col and b"(K) Tj" not in col and b"(Krankheit) Tj" not in col
-    assert b"(Bert) Tj" in col and b"(Paula) Tj" not in col
+    assert b"(Bert) Tj" in col and b"(Paula) Tj" in col
     own = otto.get("/api/vacation/calendar.pdf?monat=2027-03").content
-    assert b"(Anna) Tj" not in own and b"(Otto) Tj" in own
+    assert b"(Anna) Tj" in own and b"(A) Tj" in own and b"(K) Tj" not in own
 
     # Jahresübersicht: nur Partner/Verwaltung
     r = paula.get("/api/vacation/overview.pdf?jahr=2027")
@@ -403,3 +406,24 @@ def test_vacation_before_first_schedule_counts_with_first_schedule(app, make_use
                        tracking_start="2026-12-03")
     row = {"start_date": "2026-12-01", "end_date": "2026-12-04", "start_half": 0, "end_half": 0}
     assert sum(person(app, uid).days_of(row).values()) == 4
+
+
+def test_request_print_and_pdf(make_user):
+    """Antrag zum Ausdrucken: Druckansicht (JSON) und PDF mit Urlaubskonto und Entscheidung."""
+    anna, anna_id = make_user("anna")
+    paula, _ = make_user("paula", role="partner")
+    a = req(anna, "2027-05-03", "2027-05-05", comment="Familienfeier").json()
+    d = anna.get(f"/api/absences/{a['id']}/antrag").json()
+    assert d["status"] == "beantragt" and d["days"] == 3
+    acc = d["accounts"][0]
+    assert acc["year"] == 2027 and acc["days"] == 3 and acc["before"] - acc["after"] == 3
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True, "note": "Viel Spaß"})
+    d2 = anna.get(f"/api/absences/{a['id']}/antrag").json()
+    assert d2["accounts"][0]["after"] == acc["after"] and d2["decided_by_name"] == "Paula"
+    r = anna.get(f"/api/absences/{a['id']}/antrag.pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF-1.4")
+    assert r.headers["content-disposition"].endswith('filename="Antrag_Anna_2027-05-03.pdf"')
+    for s in (b"(Urlaubsantrag) Tj", b"(Familienfeier) Tj", b"(Viel Spa\xdf) Tj",
+              b"(Datum, Unterschrift Partner/in) Tj"):
+        assert s in r.content, s
+    assert paula.get("/api/absences/99999/antrag").status_code == 404

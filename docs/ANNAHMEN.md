@@ -127,9 +127,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 ### Datenschutz
 40. **Wer was sieht** (wird auf dem Server geprüft, nicht nur in der Oberfläche ausgeblendet):
     Partner und Verwaltung sehen alles. Mitarbeitende sehen nur ihre eigenen Zeiten, ihren eigenen
-    Urlaub und ihre eigenen Anträge. Gehören sie einer Gruppe mit Untergrenze an (siehe 92),
-    sehen sie im Kalender zusätzlich die
-    **genehmigten** Abwesenheiten der anderen Gruppenmitglieder – als „Urlaub“ oder „abwesend“
+    Urlaub und ihre eigenen Anträge. Im Kalender sehen sie zusätzlich die (seit 0.2.29: aller
+    Personen, siehe 100)
+    **genehmigten** Abwesenheiten – als „Urlaub“ oder „abwesend“
     (Krankheit und andere Gründe ohne Art). Offene oder abgelehnte Anträge anderer, Kommentare und
     Begründungen sehen sie nie. Auch die automatische Prüfung des eigenen Antrags nennt ihnen nur
     genehmigte Abwesenheiten von Gruppenkollegen, ohne Status; die vollständige Prüfung (auch mit
@@ -379,7 +379,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     „höchstens gleichzeitig abwesend“ oder Vertretung „nur wenn sonst zu wenige da“ (dann muss
     mindestens eine Person da sein). Ohne solche Gruppe sehen sie von anderen gar nichts, auch
     keine Krankheit als „abwesend“. Das gilt für Kalender, Kalender-PDF und die automatische
-    Prüfung des eigenen Antrags. „Vertretung bei jedem Antrag“ allein zählt nicht als Untergrenze;
+    Prüfung des eigenen Antrags. *Seit 0.2.29 gilt das nur noch für die Prüfung, siehe 100.* „Vertretung bei jedem Antrag“ allein zählt nicht als Untergrenze;
     wer dort vertreten soll, wird ohnehin gefragt. Partner und Verwaltung sehen weiter alles, und
     die Prüfung für Partner nennt Überschneidungen unabhängig von Untergrenzen.
 
@@ -417,3 +417,19 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     gezählt. Vorher zählten solche Tage als 0 (Beispiel: Modell ab 03.12., Urlaub Di 01.12.–Fr
     04.12. ergab 2 statt 4 Tage). Wer solche Tage zusätzlich unter Urlaub › Urlaub-Start als
     „vor Programmstart genommen“ einträgt, zählt sie doppelt.
+
+## Urlaubsanträge drucken, Kalender für alle (0.2.29)
+
+100. **Abwesenheitskalender für alle** (Wunsch vom 04.12.2026): Alle Mitarbeitenden sehen im
+    Kalender und im Kalender-PDF alle Personen der Kanzlei – aber nur, wer wann nicht da ist:
+    nur **genehmigte** Abwesenheiten, als „Urlaub“ oder „abwesend“ (Krankheit, Sonderurlaub usw.
+    ohne Grund). Offene Anträge, Kommentare, Urlaubsanspruch und Resturlaub anderer sehen sie nie.
+    Die automatische Prüfung des eigenen Antrags bleibt wie in 92: Überschneidungen mit anderen
+    nennt sie Mitarbeitenden nur in Gruppen mit Untergrenze. Partner und Verwaltung sehen alles.
+101. **Antrag drucken:** Jeder Antrag hat eine Druckansicht (Urlaub › Mein Urlaub › „drucken“,
+    für Partner auch unter Anträge › „Drucken / PDF“) mit Drucken und PDF herunterladen. Inhalt:
+    Person, Gruppen, Art, Zeitraum, Arbeitstage, Bemerkung, Vertretung, Urlaubskonto des Jahres
+    (Anspruch, Übertrag, Rest vor und nach dem Antrag), bei offenen Anträgen die automatische
+    Prüfung (für Mitarbeitende in ihrer eingeschränkten Fassung), Entscheidung und zwei
+    Unterschriftenfelder (Mitarbeiter/in, Partner/in) für die Papierakte. Sehen darf ihn nur die
+    Person selbst sowie Partner und Verwaltung.
