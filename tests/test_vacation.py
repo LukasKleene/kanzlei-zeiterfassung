@@ -395,3 +395,11 @@ def test_vacation_pdfs_break_onto_more_pages(app, make_user):
     rows = rows * 60
     assert vacation_calendar_pdf(cal, "K", {}).count(b"/Type /Page ") >= 2
     assert vacation_overview_pdf(rows, 2027, "K", {}).count(b"/Type /Page ") >= 2
+
+
+def test_vacation_before_first_schedule_counts_with_first_schedule(app, make_user):
+    # Modell erst ab Do 03.12., Urlaub Di 01.12.–Fr 04.12. -> 4 Tage, nicht 2
+    _, uid = make_user("spaet", schedule={"valid_from": "2026-12-03", "weekly_minutes": 2400},
+                       tracking_start="2026-12-03")
+    row = {"start_date": "2026-12-01", "end_date": "2026-12-04", "start_half": 0, "end_half": 0}
+    assert sum(person(app, uid).days_of(row).values()) == 4

@@ -105,7 +105,9 @@ class Person:
         c = self.calc
         if not c._employed(d):
             return 0.0
-        sched = c.schedule_for(d)
+        # Vor dem ersten Sollzeit-Modell (z. B. Urlaub ab 01.12., Modell erst ab 03.12.)
+        # gilt für die Urlaubszählung das erste Modell – sonst zählten diese Tage als 0.
+        sched = c.schedule_for(d) or (c.schedules[0] if c.schedules else None)
         if sched is None or not sched[WEEKDAY_COLS[d.weekday()]]:
             return 0.0
         if holiday_name(d):
