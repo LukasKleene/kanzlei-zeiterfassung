@@ -152,19 +152,42 @@ function Read-Text([string]$f) {
     return ''
 }
 
+# "localhost" zeigt auf den eigenen PC – nur brauchbar, wenn der Server auf diesem PC läuft
+function Test-LocalAddress([string]$u) {
+    try { $h = ([Uri]$u).Host.ToLower() } catch { return $false }
+    return ($h -eq 'localhost' -or $h -eq '::1' -or $h -eq '[::1]' -or $h.StartsWith('127.'))
+}
+function Test-ServerReachable([string]$u) {
+    try { Invoke-RestMethod -Uri "$u/api/health" -TimeoutSec 3 -UseBasicParsing | Out-Null; return $true } catch { return $false }
+}
+
+function Ask-ServerUrl([string]$current) {
+    if (-not $current) { $current = 'http://' }
+    $u = [Microsoft.VisualBasic.Interaction]::InputBox(
+        "Bitte die Adresse des Zeiterfassungs-Servers eingeben`n(erhalten Sie von der Verwaltung, z. B. http://PC-148:8080 oder http://zeiterfassung):",
+        $AppName, $current)
+    if (-not $u -or $u.Trim() -eq 'http://') { return $null }
+    $u = $u.Trim().TrimEnd('/')
+    if ($u -notmatch '^https?://') { $u = "http://$u" }
+    Set-Content -Path $ServerFileUser -Value $u -Encoding UTF8
+    Write-Log "Serveradresse geändert: $u"
+    return $u
+}
+
 function Get-ServerUrl {
+    $skipped = ''
     foreach ($f in @($ServerFileUser, (Join-Path $Programmordner 'server.txt'),
                      (Join-Path $PSScriptRoot 'server.txt'))) {
-        $u = Read-Text $f
-        if ($u) { return $u.TrimEnd('/') }
+        $u = (Read-Text $f).TrimEnd('/')
+        if (-not $u) { continue }
+        if ((Test-LocalAddress $u) -and -not (Test-ServerReachable $u)) {
+            Write-Log "Adresse $u aus $f übersprungen (localhost, auf diesem PC läuft kein Server)"
+            $skipped = $u
+            continue
+        }
+        return $u
     }
-    $u = [Microsoft.VisualBasic.Interaction]::InputBox(
-        "Bitte die Adresse des Zeiterfassungs-Servers eingeben`n(erhalten Sie von der Verwaltung, z. B. http://zeiterfassung):",
-        $AppName, 'http://')
-    if (-not $u -or $u -eq 'http://') { return $null }
-    $u = $u.Trim().TrimEnd('/')
-    Set-Content -Path $ServerFileUser -Value $u -Encoding UTF8
-    return $u
+    return (Ask-ServerUrl $(if ($skipped) { 'http://' } else { '' }))
 }
 
 function Save-Token([string]$t) {
@@ -480,6 +503,7 @@ $miAuto    = New-Object System.Windows.Forms.ToolStripMenuItem('Mit Windows star
 $miAsk     = New-Object System.Windows.Forms.ToolStripMenuItem('Beim Herunterfahren an Feierabend erinnern')
 $menu.Items.Add($miAuto) | Out-Null
 $menu.Items.Add($miAsk) | Out-Null
+$miServer  = $menu.Items.Add('Serveradresse ändern …')
 $miLogin   = $menu.Items.Add('Anmelden …')
 $miExit    = $menu.Items.Add('Beenden')
 $miStart.Font = New-Object System.Drawing.Font($miStart.Font, [System.Drawing.FontStyle]::Bold)
@@ -745,6 +769,13 @@ $miStop.Add_Click({ [void](Do-Stop $true) })
 $miOpen.Add_Click({ Start-Process $script:Server })
 $tray.Add_DoubleClick({ Start-Process $script:Server })
 $menu.Add_Opening({ Update-OptionChecks })
+$miServer.Add_Click({
+    $u = Ask-ServerUrl $script:Server
+    if (-not $u -or $u -eq $script:Server) { return }
+    $script:Server = $u
+    Refresh-Status
+    if ($script:Status) { Show-Balloon "Verbunden mit $u" } elseif (-not $script:Token) { if (Ensure-Login) { Check-Day } }
+})
 $miLogin.Add_Click({
     if ($script:Token) {
         try { Invoke-Api 'POST' '/api/auth/logout' | Out-Null } catch { }

@@ -6,6 +6,8 @@ KZ_PORT        Port                                               (Standard: 808
 KZ_SSL_CERT    Pfad zum TLS-Zertifikat (PEM) – aktiviert HTTPS
 KZ_SSL_KEY     Pfad zum privaten Schlüssel (PEM)
 KZ_BACKUP_TAGE Wie viele tägliche Sicherungen aufbewahrt werden   (Standard: 30)
+KZ_ADRESSE     Serveradresse für das Tray-Paket, z. B. http://zeiterfassung
+               (Standard: Abrufadresse; "localhost" wird durch den Rechnernamen ersetzt)
 """
 
 from __future__ import annotations
