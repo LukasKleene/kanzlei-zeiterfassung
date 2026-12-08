@@ -26,6 +26,7 @@ Mit der Maus über dem Symbol: Stand heute und Überstundenkonto.
 - **Zeiterfassung öffnen** – Browser mit allen Funktionen (auch Doppelklick auf das Symbol).
 - **Mit Windows starten** – Häkchen entfernen, wenn das Symbol nicht automatisch starten soll.
 - **Beim Herunterfahren an Feierabend erinnern** – siehe unten.
+- **Serveradresse ändern …** – falls die Adresse falsch ist oder sich geändert hat.
 - **Abmelden** / **Anmelden …**, **Beenden**.
 
 Automatisch:
@@ -56,7 +57,9 @@ Im Browser an einem Kanzlei-PC aufrufen (Adresse des Servers anpassen):
     http://zeiterfassung/api/tray/paket.zip
 
 Das ZIP enthält das Programm und eine Datei `server.txt`, in der die Serveradresse schon steht
-(genau die Adresse, unter der das Paket abgerufen wurde). Entpacken, z. B. auf ein Netzlaufwerk
+(die Adresse, unter der das Paket abgerufen wurde; wird es am Server selbst über `localhost` geholt,
+setzt der Server seinen Rechnernamen ein, z. B. `http://PC-148:8080`. Fest vorgeben lässt sich
+die Adresse mit der Umgebungsvariable `KZ_ADRESSE`). Entpacken, z. B. auf ein Netzlaufwerk
 oder einen USB-Stick.
 
 ### 2. Installieren – eine der beiden Arten

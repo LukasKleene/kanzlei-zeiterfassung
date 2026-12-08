@@ -19,6 +19,8 @@ copy /Y "%~dp0Zeiterfassung.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0deinstallieren.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0Fehlersuche.cmd" "%ZIEL%\" >nul
 if exist "%~dp0server.txt" copy /Y "%~dp0server.txt" "%ZIEL%\" >nul
+rem Frueher von Hand gespeicherte Adresse verwerfen, damit die aus dem Paket gilt
+if exist "%~dp0server.txt" del "%APPDATA%\Kanzlei-Zeiterfassung\server.txt" 2>nul
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$w=New-Object -ComObject WScript.Shell;" ^
   "foreach($p in @(([Environment]::GetFolderPath('Startup')+'\Kanzlei-Zeiterfassung.lnk'),([Environment]::GetFolderPath('Programs')+'\Kanzlei-Zeiterfassung.lnk'))){" ^

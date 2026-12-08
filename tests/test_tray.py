@@ -39,3 +39,19 @@ def test_package_contains_server_address(app):
     assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://zeiterfassung"
     cmd = z.read("Zeiterfassung-Tray/installieren.cmd")
     assert b"\r\n" in cmd and b"\n" not in cmd.replace(b"\r\n", b"")
+
+
+def test_package_replaces_localhost_with_computer_name(app, monkeypatch):
+    import socket
+    monkeypatch.delenv("KZ_ADRESSE", raising=False)
+    monkeypatch.setattr(socket, "gethostname", lambda: "PC-148")
+    c = TestClient(app, base_url="http://localhost:8080")
+    z = zipfile.ZipFile(io.BytesIO(c.get("/api/tray/paket.zip").content))
+    assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://PC-148:8080"
+
+
+def test_package_address_can_be_fixed(app, monkeypatch):
+    monkeypatch.setenv("KZ_ADRESSE", "http://zeiterfassung/")
+    c = TestClient(app, base_url="http://127.0.0.1:8080")
+    z = zipfile.ZipFile(io.BytesIO(c.get("/api/tray/paket.zip").content))
+    assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://zeiterfassung"

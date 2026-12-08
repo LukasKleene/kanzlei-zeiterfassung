@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
+import socket
 import zipfile
+from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -61,9 +64,32 @@ def tray_file(name: str):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def server_address(request: Request) -> str:
+    """Adresse für die server.txt im Paket.
+
+    Normalerweise die Adresse, unter der das Paket abgerufen wurde. Wurde es auf dem Server
+    selbst über "localhost" geholt, taugt das für die Arbeitsplätze nicht: Dann wird der
+    Rechnername des Servers eingesetzt (z. B. http://PC-148:8080). Mit der Umgebungsvariable
+    KZ_ADRESSE lässt sich die Adresse auch fest vorgeben (z. B. http://zeiterfassung).
+    """
+    fixed = (os.environ.get("KZ_ADRESSE") or "").strip().rstrip("/")
+    if fixed:
+        return fixed
+    url = urlsplit(str(request.base_url))
+    host = (url.hostname or "").lower()
+    if host in LOCAL_HOSTS or host.startswith("127."):
+        name = socket.gethostname() or "localhost"
+        netloc = f"{name}:{url.port}" if url.port else name
+        return urlunsplit((url.scheme, netloc, "", "", "")).rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
 @router.get("/paket.zip")
 def tray_package(request: Request):
-    server = str(request.base_url).rstrip("/")
+    server = server_address(request)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name in FILES:
