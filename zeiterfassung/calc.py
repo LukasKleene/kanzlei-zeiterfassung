@@ -141,9 +141,10 @@ class Calculator:
 
     # ------------------------------------------------------------- Bausteine
     def schedule_for(self, d: date):
-        """Gültiges Sollzeit-Modell am Tag d (ab „gültig ab“, auch beim allerersten Modell).
-        Beginnt ein Modell mitten in der Woche, zählt die Woche anteilig: Tage davor nach dem
-        alten Modell bzw. ohne Soll, wenn es noch keins gab (Wunsch Alexander 11.12.2026)."""
+        """Gültiges Sollzeit-Modell am Tag d. Wechselt das Modell mitten in der Woche (andere
+        Stunden), zählt die Woche anteilig: Tage davor nach dem alten Modell. Gab es vorher gar
+        kein Modell, gilt das erste für die ganze Woche, in der es beginnt
+        (Wunsch Alexander 11.12.2026)."""
         iso = d.isoformat()
         current = None
         for s in self.schedules:
@@ -151,12 +152,16 @@ class Calculator:
                 current = s
             else:
                 break
+        if current is None and self.schedules:
+            first = self.schedules[0]
+            if week_start(date.fromisoformat(first["valid_from"])) <= d:
+                current = first
         return current
 
     def account_start(self) -> date:
-        """Erster Tag, der ins Überstundenkonto zählt (Stichtag). Tage davor stecken im
-        Startsaldo („Stand vor dem Stichtag“) und zählen nicht noch einmal."""
-        return date.fromisoformat(self.user["tracking_start"])
+        """Erster Tag, der ins Überstundenkonto zählt: Montag der Woche des Stichtags.
+        Abgerechnet wird je ganze Woche; der Startsaldo ist der Stand vor diesem Montag."""
+        return week_start(date.fromisoformat(self.user["tracking_start"]))
 
     def fixed_window(self, d: date) -> tuple[int, int] | None:
         """Feste Arbeitszeit am Tag d (von, bis) in Minuten seit Mitternacht oder None."""
@@ -220,7 +225,8 @@ class Calculator:
 
     def _employed(self, d: date) -> bool:
         iso = d.isoformat()
-        if self.user["entry_date"] and iso < self.user["entry_date"]:
+        # Eintritt mitten in der Woche: die ganze Woche zählt (Wochenabrechnung)
+        if self.user["entry_date"] and d < week_start(date.fromisoformat(self.user["entry_date"])):
             return False
         if self.user["exit_date"] and iso > self.user["exit_date"]:
             return False

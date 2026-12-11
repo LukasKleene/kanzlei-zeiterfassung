@@ -1541,7 +1541,8 @@ async function viewAdminPerson(id) {
   $("#startsaldo").onclick = () => openDialog({
     title: "Bestehendes Überstundenkonto übernehmen",
     body: `<p>Ab dem Stichtag rechnet das Programm die Plus- und Minusstunden selbst. Der bisherige Stand
-        (z. B. aus Ihrer Liste) wird als Startsaldo übernommen; Tage vor dem Stichtag zählen nicht.</p>
+        (z. B. aus Ihrer Liste) wird als Startsaldo übernommen. Abgerechnet wird je ganze Woche: Liegt der Stichtag
+        mitten in der Woche, zählt diese Woche ab Montag mit.</p>
       <div class="form-grid">
         <label>Stichtag (rechnet ab diesem Tag)<input type="date" name="stichtag" value="${esc(u.tracking_start)}" required></label>
         <label>Stand vor dem Stichtag (Std., minus = Minusstunden)<input name="hours" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="z. B. 12:30 oder -4"></label>
@@ -1649,7 +1650,7 @@ async function viewAdminStartsalden() {
     <div class="card">
       <h2>Bestehende Überstundenkonten übernehmen</h2>
       <p>Je Person: ab welchem Tag das Programm rechnet (Stichtag) und wie hoch das Überstundenkonto davor war, z. B. aus
-        Ihrer bisherigen Liste. Tage vor dem Stichtag zählen nicht. Minusstunden mit Minus eintragen (z. B. -4 oder -2:30).</p>
+        Ihrer bisherigen Liste. Abgerechnet wird je ganze Woche: Liegt der Stichtag mitten in der Woche, zählt diese Woche ab Montag mit. Minusstunden mit Minus eintragen (z. B. -4 oder -2:30).</p>
       <form id="bulk">
         <div class="row" style="margin-bottom:.6rem"><label style="margin:0">Stichtag für alle<input type="date" id="all" style="max-width:12rem"></label>
           <button type="button" id="applyall">für alle übernehmen</button></div>
