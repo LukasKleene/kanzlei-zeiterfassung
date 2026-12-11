@@ -31,6 +31,9 @@ Mit der Maus über dem Symbol: Stand heute und Überstundenkonto.
 - **Serveradresse ändern …** – falls die Adresse falsch ist oder sich geändert hat.
 - **Abmelden** / **Anmelden …**, **Beenden**.
 
+**Wieder starten**, falls man das Symbol beendet hat: Doppelklick auf „Kanzlei-Zeiterfassung“ auf dem
+Desktop oder im Startmenü (grünes Uhr-Symbol). Die Desktop-Verknüpfung wird einmalig angelegt.
+
 Automatisch:
 
 - **Morgens** (beim ersten Start oder Entsperren des Tages) fragt das Programm „Arbeitszeit

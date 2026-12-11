@@ -33,7 +33,7 @@ def test_package_contains_server_address(app):
     assert r.status_code == 200
     z = zipfile.ZipFile(io.BytesIO(r.content))
     names = set(z.namelist())
-    for n in ("Zeiterfassung-Tray.ps1", "Zeiterfassung.cmd", "Zeiterfassung.vbs", "installieren.cmd",
+    for n in ("Zeiterfassung-Tray.ps1", "Zeiterfassung.cmd", "Zeiterfassung.vbs", "Zeiterfassung.ico", "installieren.cmd",
               "installieren-alle-benutzer.cmd", "deinstallieren.cmd", "Fehlersuche.cmd", "LIESMICH.txt", "server.txt"):
         assert f"Zeiterfassung-Tray/{n}" in names
     assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://zeiterfassung"
@@ -55,3 +55,12 @@ def test_package_address_can_be_fixed(app, monkeypatch):
     c = TestClient(app, base_url="http://127.0.0.1:8080")
     z = zipfile.ZipFile(io.BytesIO(c.get("/api/tray/paket.zip").content))
     assert z.read("Zeiterfassung-Tray/server.txt").decode().strip() == "http://zeiterfassung"
+
+
+def test_icon_served_unchanged(app):
+    from pathlib import Path
+    c = TestClient(app)
+    r = c.get("/api/tray/datei/Zeiterfassung.ico")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/")
+    src = Path(__file__).resolve().parent.parent / "zeiterfassung" / "tray" / "Zeiterfassung.ico"
+    assert r.content == src.read_bytes() and r.content[:4] == b"\x00\x00\x01\x00"
