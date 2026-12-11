@@ -545,14 +545,14 @@ def test_month_report_totals_before_overtime_start(make_user):
     assert all(w["target"] > 0 for w in rep["weeks"][1:-1])
 
 
-PART_8H = {"valid_from": "2026-12-01", "mon": 96, "tue": 96, "wed": 96, "thu": 96, "fri": 96,
+PART_8H = {"valid_from": "2026-11-01", "mon": 96, "tue": 96, "wed": 96, "thu": 96, "fri": 96,
            "vacation_days_per_year": 30}
 
 
 def test_week_across_month_whole_week(app, make_user):
-    """Beispiel Alexander 11.12.2026: 8 Std./Woche, Sollzeit-Modell ab Di 01.12., die ganze
-    Woche 30.11.–06.12. nur am Freitag gearbeitet. Die Woche ist ausgeglichen, auch in der
-    Dezember-Ansicht (vorher +1:36, weil der Montag im Wochensoll fehlte)."""
+    """Beispiel Alexander 11.12.2026: 8 Std./Woche (unverändert über den Monatswechsel), die
+    ganze Woche 30.11.–06.12. nur am Freitag gearbeitet. Die Woche ist ausgeglichen, auch in
+    der Dezember- und November-Ansicht."""
     from datetime import date
     from tests.test_calc import add, calc
     api, uid = make_user(schedule=PART_8H, tracking_start="2026-11-30")
@@ -604,3 +604,16 @@ def test_week_schedule_change_mid_week_is_prorated(app, make_user, admin_api):
     assert r.status_code == 200, r.text
     wk = calc(app, uid).weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
     assert wk["start"] == "2026-11-30" and wk["target"] == 96 + 4 * 240   # Mo alt, Di–Fr neu
+
+
+def test_first_schedule_mid_week_only_from_valid_from(app, make_user):
+    """Beginnt das (erste) Sollzeit-Modell am Di 01.12., zählt der Montag davor nicht:
+    18:01 Std./Woche → Woche 30.11.–06.12. hat 4/5 = 14:25 Soll (Entscheidung Alexander
+    11.12.2026: anteilig nur bei einem Stundenwechsel, hier von 0 auf 18:01)."""
+    from datetime import date
+    from tests.test_calc import calc
+    sched = {"valid_from": "2026-12-01", "mon": 217, "tue": 216, "wed": 216, "thu": 216,
+             "fri": 216}                                           # 18:01 = 1081 Min.
+    _, uid = make_user(schedule=sched, tracking_start="2026-12-01")
+    wk = calc(app, uid).weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
+    assert wk["target"] == 4 * 216
