@@ -141,9 +141,9 @@ class Calculator:
 
     # ------------------------------------------------------------- Bausteine
     def schedule_for(self, d: date):
-        """Gültiges Sollzeit-Modell am Tag d. Abgerechnet wird je Kalenderwoche: Beginnt das
-        erste Modell mitten in der Woche, gilt es für die ganze Woche (sonst fehlten z. B. der
-        Montag im Wochensoll, wenn das Modell ab Dienstag, dem 1. des Monats, eingetragen ist)."""
+        """Gültiges Sollzeit-Modell am Tag d (ab „gültig ab“, auch beim allerersten Modell).
+        Beginnt ein Modell mitten in der Woche, zählt die Woche anteilig: Tage davor nach dem
+        alten Modell bzw. ohne Soll, wenn es noch keins gab (Wunsch Alexander 11.12.2026)."""
         iso = d.isoformat()
         current = None
         for s in self.schedules:
@@ -151,10 +151,6 @@ class Calculator:
                 current = s
             else:
                 break
-        if current is None and self.schedules:
-            first = self.schedules[0]
-            if week_start(date.fromisoformat(first["valid_from"])) <= d:
-                current = first
         return current
 
     def account_start(self) -> date:
