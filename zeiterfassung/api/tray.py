@@ -33,14 +33,14 @@ router = APIRouter(prefix="/api/tray", tags=["Tray-Programm"])
 TRAY_DIR = Path(__file__).resolve().parent.parent / "tray"
 SCRIPT = "Zeiterfassung-Tray.ps1"
 # Dateien, die ausgeliefert werden (feste Liste – kein Zugriff auf andere Dateien)
-FILES = (SCRIPT, "Zeiterfassung.cmd", "installieren.cmd", "installieren-alle-benutzer.cmd",
+FILES = (SCRIPT, "Zeiterfassung.cmd", "Zeiterfassung.vbs", "installieren.cmd", "installieren-alle-benutzer.cmd",
          "deinstallieren.cmd", "Fehlersuche.cmd", "LIESMICH.txt")
 ZIP_FOLDER = "Zeiterfassung-Tray"
 
 
 def _read(name: str) -> bytes:
     data = (TRAY_DIR / name).read_bytes()
-    if name.endswith((".cmd", ".txt")):
+    if name.endswith((".cmd", ".txt", ".vbs")):
         # Windows-Zeilenenden, auch falls die Dateien mit Linux-Zeilenenden ausgecheckt wurden
         data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     return data
