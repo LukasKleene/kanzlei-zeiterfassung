@@ -310,3 +310,12 @@ details.days summary { cursor: pointer; margin: .25rem 0 .5rem; }
 .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 3.5rem; }
 .signatures div { border-top: 1px solid var(--text); padding-top: .3rem; font-size: .8rem; color: var(--muted); }
 @media print { .noprint { display: none !important; } .antrag { padding: 0; } }
+
+/* Für andere eintragen (Partner/Verwaltung) */
+.tabs .tabs-action { align-self: center; margin-bottom: .25rem; }
+.enter-abs { display: flex; flex-wrap: wrap; gap: .4rem; }
+table.cal td.add { cursor: pointer; }
+table.cal td.add:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+table.cal td.add:hover::after { content: "+"; color: var(--muted); }
+table.cal td.name a { color: inherit; }
+@media print { .tabs-action, .enter-abs { display: none; } }
