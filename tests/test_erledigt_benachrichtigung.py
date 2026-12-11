@@ -80,3 +80,31 @@ def test_migration_removes_stale_requests(tmp_path):
     migrate(path)
     conn = connect(path)
     assert [r[0] for r in conn.execute("SELECT kind FROM notifications")] == ["antrag_genehmigt"]
+
+
+def test_migration_matches_old_requests_by_name(tmp_path):
+    """Altbestand ohne ref: erledigt ist, wessen Name im Titel steht und nichts mehr offen hat –
+    auch wenn andere Anträge noch offen sind."""
+    from zeiterfassung.db import MIGRATIONS, connect, migrate
+    path = tmp_path / "alt.db"
+    conn = connect(path)
+    for i, sql in enumerate(MIGRATIONS[:-2], start=1):
+        conn.executescript(sql)
+        conn.execute(f"PRAGMA user_version = {i}")
+    for uid, name, role in ((1, "Paula", "partner"), (2, "Mia", "employee"), (3, "Otto", "employee")):
+        conn.execute("INSERT INTO users (id, username, display_name, password_hash, role, "
+                     "created_at, tracking_start) VALUES (?, ?, ?, 'x', ?, '2026-01-01', "
+                     "'2026-01-01')", (uid, name.lower(), name, role))
+    conn.execute("INSERT INTO absences (user_id, type_code, start_date, end_date, status, "
+                 "created_at, created_by) VALUES (3, 'urlaub', '2027-01-04', '2027-01-04', "
+                 "'beantragt', '2026-12-01', 3)")
+    for title in ("Neuer Antrag: Mia – Urlaub 01.12.", "Neuer Antrag: Otto – Urlaub 04.01.",
+                  "Korrekturantrag: Mia – 01.12."):
+        kind = "korrektur_neu" if title.startswith("Korr") else "antrag_neu"
+        conn.execute("INSERT INTO notifications (user_id, created_at, kind, title) "
+                     "VALUES (1, '2026-12-01T00:00:00Z', ?, ?)", (kind, title))
+    conn.close()
+    migrate(path)
+    conn = connect(path)
+    assert [r[0] for r in conn.execute("SELECT title FROM notifications")] == [
+        "Neuer Antrag: Otto – Urlaub 04.01."]

@@ -452,6 +452,25 @@ MIGRATIONS: list[str] = [
         SELECT 1 FROM absence_sub_slots s, json_each(s.pool) j
         WHERE s.status = 'offen' AND json_valid(s.pool) AND j.value = notifications.user_id);
     """,
+    # Altbestand genauer aufräumen (11.12.2026): Aufforderungen von vor 0.2.41 haben keinen
+    # Bezug (ref). Über den Namen im Titel wird die antragstellende Person erkannt; hat sie
+    # nichts mehr offen, was die Nachricht betrifft, wird die Aufforderung gelöscht.
+    """
+    DELETE FROM notifications WHERE ref IS NULL AND kind = 'antrag_neu' AND NOT EXISTS (
+        SELECT 1 FROM absences a JOIN users u ON u.id = a.user_id
+        WHERE a.status = 'beantragt' AND a.user_id != notifications.user_id
+          AND instr(notifications.title, 'Neuer Antrag: ' || u.display_name || ' –') = 1);
+    DELETE FROM notifications WHERE ref IS NULL AND kind = 'korrektur_neu' AND NOT EXISTS (
+        SELECT 1 FROM correction_requests r JOIN users u ON u.id = r.user_id
+        WHERE r.status = 'beantragt' AND r.user_id != notifications.user_id
+          AND instr(notifications.title, 'Korrekturantrag: ' || u.display_name || ' –') = 1);
+    DELETE FROM notifications WHERE ref IS NULL AND kind = 'vertretung_anfrage' AND NOT EXISTS (
+        SELECT 1 FROM absence_sub_slots s JOIN absences a ON a.id = s.absence_id
+             JOIN users u ON u.id = a.user_id, json_each(s.pool) j
+        WHERE s.status = 'offen' AND a.status = 'beantragt' AND json_valid(s.pool)
+          AND j.value = notifications.user_id
+          AND instr(notifications.title, u.display_name || ' bittet um Vertretung') = 1);
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
