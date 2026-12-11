@@ -163,6 +163,29 @@ MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August"
           "Oktober", "November", "Dezember"]
 
 
+def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: float,
+              row_h: float, size: float, last: bool, gap: float) -> float:
+    """Zeichnet die Wochensumme zur Woche von Tag d; danach Abstand zur nächsten Woche."""
+    w = next((w for w in weeks if w["start"] <= d["date"] <= w["end"]), None)
+    if not w:
+        return y
+    pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
+    txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
+           f"{w['end'][5:7]}. · Soll {_hm(w['target'])}")
+    if w["complete"]:
+        txt += f" · {_hm(w['diff'], signed=True)}"
+    elif w["started"]:
+        txt += f" · noch offen {_hm(w['open'])}"
+    if w.get("account") == "nein":
+        txt += " · vor Start Überstundenkonto"
+    elif w.get("account") == "teilweise":
+        txt += " · teilweise vor Start Überstundenkonto"
+    pdf.text(cols["tag"], y, txt, size, bold=True)
+    if w["started"]:
+        pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")
+    return y - row_h - (0 if last else gap)
+
+
 def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     """rep: Ergebnis von /api/report/month."""
     pdf = OnePagePdf()
@@ -201,12 +224,24 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
 
     days = rep["days"]
     weeks = rep.get("weeks") or []
-    n_rows = len(days) + len(weeks)
-    row_h = min(18.0, (y - MARGIN - 150) / max(n_rows, 1))
+    # Samstag/Sonntag nur zeigen, wenn dort etwas erfasst ist (damit keine Arbeitszeit fehlt)
+    def shown(d: dict) -> bool:
+        return d["weekday"] not in ("Sa", "So") or bool(
+            d["entries"] or d["worked"] or d["credited"] or d["hints"])
+    n_shown = sum(1 for d in days if shown(d))
+    week_gap = 10.0                     # Abstand zwischen den Wochen
+    n_rows = n_shown + len(weeks)
+    row_h = min(18.0, (y - MARGIN - 110 - week_gap * max(len(weeks) - 1, 0)) / max(n_rows, 1))
     size = 8 if row_h >= 15 else 7.5
     hint_days = []
     y -= row_h
     for i, d in enumerate(days):
+        week_end = d["weekday"] == "So" or i == len(days) - 1
+        if not shown(d):
+            if week_end:
+                y = _week_row(pdf, d, weeks, cols, x0, y, row_h, size, last=i == len(days) - 1,
+                              gap=week_gap)
+            continue
         off = not d["target"] and not d["worked"]
         if off:
             pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0.965)
@@ -234,24 +269,9 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
         pdf.line(x0, y - row_h / 2 + 3, W - MARGIN, y - row_h / 2 + 3, 0.3, gray=0.8)
         y -= row_h
         # Wochensumme nach jedem Sonntag und am Monatsende
-        if d["weekday"] == "So" or i == len(days) - 1:
-            w = next((w for w in weeks if w["start"] <= d["date"] <= w["end"]), None)
-            if w:
-                pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
-                txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
-                       f"{w['end'][5:7]}. · Soll {_hm(w['target'])}")
-                if w["complete"]:
-                    txt += f" · {_hm(w['diff'], signed=True)}"
-                elif w["started"]:
-                    txt += f" · noch offen {_hm(w['open'])}"
-                if w.get("account") == "nein":
-                    txt += " · vor Start Überstundenkonto"
-                elif w.get("account") == "teilweise":
-                    txt += " · teilweise vor Start Überstundenkonto"
-                pdf.text(cols["tag"], y, txt, size, bold=True)
-                if w["started"]:
-                    pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")
-                y -= row_h
+        if week_end:
+            y = _week_row(pdf, d, weeks, cols, x0, y, row_h, size, last=i == len(days) - 1,
+                          gap=week_gap)
 
     # Summen
     t = rep["totals"]
@@ -282,12 +302,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
             pdf.text(cols["tag"], y, fit(line, 7, W - 2 * MARGIN - 8), 7, gray=0.3)
             y -= 9
 
-    # Unterschriften und Fußzeile
-    sy = MARGIN + 28
-    pdf.line(x0, sy, x0 + 200, sy, 0.5)
-    pdf.line(W - MARGIN - 200, sy, W - MARGIN, sy, 0.5)
-    pdf.text(x0, sy - 10, "Datum, Unterschrift Mitarbeiter/in", 7, gray=0.35)
-    pdf.text(W - MARGIN - 200, sy - 10, "Datum, Unterschrift Kanzlei", 7, gray=0.35)
+    # Fußzeile
     pdf.text(W / 2, MARGIN - 14, f"Erstellt am {datetime.now(TZ):%d.%m.%Y %H:%M} · "
              "Kanzlei-Zeiterfassung", 6.5, align="center", gray=0.5)
     return pdf.render(f"{title} – {rep['user']['display_name']}")
