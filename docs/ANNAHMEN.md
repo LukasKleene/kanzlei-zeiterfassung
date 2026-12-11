@@ -514,3 +514,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      Werktag. Wer z. B. 8 Std./Woche ohne feste Tage arbeitet und eine ganze Woche Überstunden
      abbaut, wählt alle Tage aus und verliert genau 8 Std.; ein Feiertag in der Woche mindert das um
      1/5 (wie beim Wochensoll). Stundenweise: anteilig, höchstens das Tagessoll.
+113. **Woche über den Monatswechsel zählt ganz (11.12.2026):** Abgerechnet wird je Kalenderwoche
+     (Mo–So), auch wenn sie in zwei Monaten liegt. Beginnt das erste Sollzeit-Modell mitten in der
+     Woche (z. B. ab Di 01.12.), gilt es für die ganze Woche – vorher fehlte der Montag im
+     Wochensoll, und eine 8-Std.-Woche, die komplett am Freitag gearbeitet wurde, stand mit +1:36
+     da. Monats-Überstunden („diff“ im Monatsbericht, Partner-Übersicht) bestehen aus ganzen,
+     abgeschlossenen Wochen; eine Woche zählt im Monat ihres Sonntags, nie doppelt. Das
+     Überstundenkonto beginnt weiter genau am Stichtag: Tage davor stecken im Startsaldo. Liegt der
+     Stichtag mitten in der Woche, zählt diese Woche nur ab dem Stichtag fürs Konto
+     (Hinweis „zählt erst teilweise“).

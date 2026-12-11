@@ -141,6 +141,9 @@ class Calculator:
 
     # ------------------------------------------------------------- Bausteine
     def schedule_for(self, d: date):
+        """Gültiges Sollzeit-Modell am Tag d. Abgerechnet wird je Kalenderwoche: Beginnt das
+        erste Modell mitten in der Woche, gilt es für die ganze Woche (sonst fehlten z. B. der
+        Montag im Wochensoll, wenn das Modell ab Dienstag, dem 1. des Monats, eingetragen ist)."""
         iso = d.isoformat()
         current = None
         for s in self.schedules:
@@ -148,7 +151,16 @@ class Calculator:
                 current = s
             else:
                 break
+        if current is None and self.schedules:
+            first = self.schedules[0]
+            if week_start(date.fromisoformat(first["valid_from"])) <= d:
+                current = first
         return current
+
+    def account_start(self) -> date:
+        """Erster Tag, der ins Überstundenkonto zählt (Stichtag). Tage davor stecken im
+        Startsaldo („Stand vor dem Stichtag“) und zählen nicht noch einmal."""
+        return date.fromisoformat(self.user["tracking_start"])
 
     def fixed_window(self, d: date) -> tuple[int, int] | None:
         """Feste Arbeitszeit am Tag d (von, bis) in Minuten seit Mitternacht oder None."""
@@ -275,9 +287,8 @@ class Calculator:
     def _day(self, d: date, intervals, absences, break_duration: int = 0) -> DayResult:
         r = DayResult(date=d)
         lo, hi = day_bounds_utc(d)
-        tracking_start = date.fromisoformat(self.user["tracking_start"])
         r.employed = self._employed(d)
-        r.counts = r.employed and d >= tracking_start
+        r.counts = r.employed and d >= self.account_start()
 
         # Soll
         sched = self.schedule_for(d)
@@ -383,7 +394,7 @@ class Calculator:
     def balance(self, until: date, bookings_until: date | None = None) -> dict:
         """Saldo aller Tage von Erfassungsbeginn bis einschließlich `until`
         plus Buchungen (Startsaldo, Auszahlung …) bis `bookings_until` (Standard: `until`)."""
-        start = date.fromisoformat(self.user["tracking_start"])
+        start = self.account_start()
         days_total = 0
         if until >= start:
             days_total = sum(r.diff for r in self.days(start, until) if r.counts)
@@ -426,6 +437,8 @@ class Calculator:
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,
                 "account": account,
+                # Beitrag der Woche zum Überstundenkonto (nur Tage ab Kontostart)
+                "account_diff": sum(d.diff for d in counted if d.counts) if complete else None,
             })
         return out
 
@@ -456,6 +469,19 @@ class Calculator:
             # „Pause“/„Weiterarbeiten“ gestempelt noch als Pausendauer ohne Uhrzeit)
             "pause_fehlt": day.worked > 0 and day.breaks == 0,
         }
+
+
+def week_start(d: date) -> date:
+    """Montag der Kalenderwoche von d."""
+    return d - timedelta(days=d.weekday())
+
+
+def month_week_diff(weeks: list[dict], first: date, last: date) -> int:
+    """Überstunden-Beitrag eines Monats aus ganzen Wochen: jede abgeschlossene Woche zählt
+    genau einmal, und zwar in dem Monat, in dem ihr Sonntag liegt (wie der Kontostand
+    „Ende der Woche“). So wird eine Woche über den Monatswechsel nicht doppelt gezählt."""
+    return sum(w["account_diff"] for w in weeks
+               if w["complete"] and first.isoformat() <= w["end"] <= last.isoformat())
 
 
 def month_range(month: str) -> tuple[date, date]:

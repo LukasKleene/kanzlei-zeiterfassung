@@ -534,7 +534,7 @@ def test_week_totals_before_overtime_start(app, make_user):
     assert wk["target"] == 5 * 480 and wk["worked"] == 5 * 480 and wk["account"] == "teilweise"
     wk = c.weeks(date(2026, 11, 9), date(2026, 11, 9), today=date(2026, 11, 30))[0]
     assert wk["target"] == 5 * 480 and wk["worked"] == 0 and wk["account"] == "nein"
-    # Überstundenkonto zählt weiter erst ab Start (Do + Fr)
+    # Überstundenkonto zählt weiter erst ab Stichtag (Do + Fr), davor gilt der Startsaldo
     assert c.balance(date(2026, 11, 22))["days"] == 0
 
 
@@ -543,3 +543,48 @@ def test_month_report_totals_before_overtime_start(make_user):
     rep = api.get("/api/report/month?monat=2026-11").json()
     assert rep["totals"]["target_full_month"] > 0
     assert all(w["target"] > 0 for w in rep["weeks"][1:-1])
+
+
+PART_8H = {"valid_from": "2026-12-01", "mon": 96, "tue": 96, "wed": 96, "thu": 96, "fri": 96,
+           "vacation_days_per_year": 30}
+
+
+def test_week_across_month_whole_week(app, make_user):
+    """Beispiel Alexander 11.12.2026: 8 Std./Woche, Sollzeit-Modell ab Di 01.12., die ganze
+    Woche 30.11.–06.12. nur am Freitag gearbeitet. Die Woche ist ausgeglichen, auch in der
+    Dezember-Ansicht (vorher +1:36, weil der Montag im Wochensoll fehlte)."""
+    from datetime import date
+    from tests.test_calc import add, calc
+    api, uid = make_user(schedule=PART_8H, tracking_start="2026-11-30")
+    add(app.state.db, uid, "2026-12-04T08:00", "2026-12-04T12:00")
+    add(app.state.db, uid, "2026-12-04T12:30", "2026-12-04T16:30")
+    c = calc(app, uid)
+    wk = c.weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
+    assert wk["start"] == "2026-11-30" and wk["target"] == 480 and wk["worked"] == 480
+    assert wk["diff"] == 0 and wk["account"] == "ja" and wk["account_diff"] == 0
+    assert c.balance(date(2026, 12, 6))["days"] == 0
+    # Monatsansicht Dezember und November: Woche ganz, nur einmal im Konto (Monat des Sonntags)
+    for monat in ("2026-12", "2026-11"):
+        rep = api.get(f"/api/report/month?monat={monat}").json()
+        w = next(w for w in rep["weeks"] if w["start"] == "2026-11-30")
+        assert w["target"] == 480 and w["diff"] == 0
+    rep = api.get("/api/report/month?monat=2026-11").json()
+    assert rep["totals"]["diff"] == 0
+    assert api.get("/api/report/month.pdf?monat=2026-12").status_code == 200
+
+
+def test_week_across_month_counted_once(app, make_user):
+    """Minusstunden einer Woche über den Monatswechsel zählen genau einmal: im Monat ihres
+    Sonntags, und im Konto nur einmal."""
+    from datetime import date
+    from tests.test_calc import add, calc
+    api, uid = make_user(schedule=PART_8H, tracking_start="2026-11-30")
+    add(app.state.db, uid, "2026-12-04T08:00", "2026-12-04T12:00")   # 4 von 8 Std.
+    nov = api.get("/api/report/month?monat=2026-11").json()
+    dec = api.get("/api/report/month?monat=2026-12").json()
+    assert nov["totals"]["diff"] == 0
+    # Dezember: Woche 30.11. (-4 Std.) plus die folgenden Wochen ohne Arbeit bis heute
+    first = next(w for w in dec["weeks"] if w["start"] == "2026-11-30")
+    assert first["diff"] == -240
+    k = calc(app, uid)
+    assert k.balance(date(2026, 12, 6))["days"] == -240
