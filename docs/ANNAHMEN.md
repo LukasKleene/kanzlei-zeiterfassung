@@ -434,7 +434,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Unterschriftenfelder (Mitarbeiter/in, Partner/in) für die Papierakte. Sehen darf ihn nur die
     Person selbst sowie Partner und Verwaltung.
 
-## Krankmeldung per E-Mail (0.2.31)
+## Krankmeldung per E-Mail (0.2.32)
 
 102. **Krankmeldung per E-Mail** (Wunsch vom 11.12.2026, Abruf per IMAP von Alexander
     bestätigt): Die Kanzlei legt beim Mailanbieter ein eigenes Postfach an (z. B.
