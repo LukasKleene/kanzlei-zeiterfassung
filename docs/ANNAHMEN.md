@@ -508,3 +508,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      gelten sofort als genehmigt, Einträge der Verwaltung gehen bei genehmigungspflichtigen
      Arten (ggf. nach Bestätigung der Vertretung) an die Partner; die Person wird benachrichtigt.
      Im Auswahlfeld stehen nur aktive Personen; die eigene Person ist mit „(ich)“ wählbar.
+112. **Überstundenabbau kostet Stunden, keinen Urlaubstag:** Antragsdialog, Antragsliste, Partner-Ansicht
+     und Druck/PDF zeigen „Wird vom Überstundenkonto abgezogen: X Std. – kein Urlaubstag“. Je Tag
+     wird das Tagessoll laut Modell berechnet; ohne feste Arbeitstage ist das 1/5 des Wochensolls je
+     Werktag. Wer z. B. 8 Std./Woche ohne feste Tage arbeitet und eine ganze Woche Überstunden
+     abbaut, wählt alle Tage aus und verliert genau 8 Std.; ein Feiertag in der Woche mindert das um
+     1/5 (wie beim Wochensoll). Stundenweise: anteilig, höchstens das Tagessoll.

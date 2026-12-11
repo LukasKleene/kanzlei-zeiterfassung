@@ -223,6 +223,12 @@ def _substitute_view(c, row) -> dict | None:
             "slots": slots}
 
 
+def overtime_minutes(calc, days: dict) -> int:
+    """Sollminuten der Abwesenheitstage – je Tag Anteil × Tagessoll laut Modell. Ohne feste
+    Tage ist das 1/5 des Wochensolls je Werktag, eine ganze Woche kostet also genau das Wochensoll."""
+    return sum(round(f * calc.day_base(d)) for d, f in days.items())
+
+
 def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = None) -> dict:
     """Ein Eintrag, wie ihn `viewer` sehen darf (nur eigene Einträge oder Partner/Verwaltung)."""
     p = people(row["user_id"])
@@ -235,6 +241,9 @@ def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = 
         "start_date": row["start_date"], "end_date": row["end_date"],
         "start_half": bool(row["start_half"]), "end_half": bool(row["end_half"]),
         "days": sum(days.values()),
+        # Überstundenabbau u. Ä. (Soll wird nicht gutgeschrieben): so viel geht vom Überstundenkonto ab
+        "overtime_minutes": (overtime_minutes(p.calc, days)
+                             if "credits_target" in row.keys() and not row["credits_target"] else None),
         "status": row["status"], "comment": row["comment"],
         "problems": problems_for((checks or stored or {}).get("problems", []),
                                  full=viewer.sees_all),
