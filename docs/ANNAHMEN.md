@@ -535,3 +535,6 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      Hinweis erfasst ist – so geht keine Wochenendarbeit verloren. Die Wochen sind statt durch die
      Wochenendzeilen durch einen größeren Abstand nach der Wochensumme getrennt. Die
      Unterschriftszeilen am Ende entfallen (Wunsch Alexander).
+115. **Alte Aufforderungen nachträglich aufräumen (11.12.2026):** Benachrichtigungen von vor 0.2.41
+     tragen keinen Bezug zum Antrag. Beim Update auf 0.2.43 wird über den Namen im Titel erkannt,
+     wessen Antrag gemeint ist; hat diese Person nichts mehr offen, verschwindet die Aufforderung.
