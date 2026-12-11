@@ -7,7 +7,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..calc import Calculator, month_range
+from ..calc import Calculator, month_range, month_week_diff
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import expiry_reminder
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api", tags=["Partner"])
 @router.get("/partner/overview")
 def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
     today = local_today()
-    first, _ = month_range(today.strftime("%Y-%m"))
+    first, last = month_range(today.strftime("%Y-%m"))
     out = []
     with db.conn() as c:
         users = c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall()
@@ -42,7 +42,7 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
                 "week_worked": st["week"]["worked"],
                 "week_target": st["week"]["target"],
                 "today_hints": st["today"]["hints"],
-                "month_diff": sum(d.diff for d in month_days if d.counts),
+                "month_diff": month_week_diff(calc.weeks(first, today, today), first, last),
                 "balance": st["balance_until_last_week"],
                 "open_hints": sum(len(d.hints) for d in month_days),
             })

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .. import audit, korrektur, vergessen
-from ..calc import Calculator, month_range, required_break
+from ..calc import Calculator, month_range, month_week_diff, required_break
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db
 from ..holidays import nrw_holidays
@@ -563,7 +563,7 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
             "target": sum(d.target for d in past if d.employed),
             "worked": sum(d.net for d in past if d.employed),
             "credited": sum(d.credited for d in past if d.employed),
-            "diff": sum(d.diff for d in past if d.counts),
+            "diff": month_week_diff(weeks, first, last),
             "target_full_month": sum(d.target for d in days if d.employed),
         },
         "balance": balance_end,
