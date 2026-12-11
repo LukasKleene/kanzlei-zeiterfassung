@@ -87,6 +87,8 @@ class DayResult:
     last_end: datetime | None = None
     hints: list[str] = field(default_factory=list)
     entries: list[dict] = field(default_factory=list)
+    # Unterbrechungen zwischen den Abschnitten (Pause … Weiterarbeiten), automatisch berechnet
+    pauses: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -110,6 +112,7 @@ class DayResult:
             "missing_end": self.missing_end,
             "hints": self.hints,
             "entries": self.entries,
+            "pauses": self.pauses,
         }
 
 
@@ -286,6 +289,8 @@ class Calculator:
         r.worked = gross - r.break_duration
         gaps = [_gap(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
         r.breaks = sum(gaps) + r.break_duration
+        r.pauses = [{"von": to_local_str(merged[i][1]), "bis": to_local_str(merged[i + 1][0]),
+                     "minuten": g} for i, g in enumerate(gaps) if g > 0]
         # Mindestpause: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
         # in Abschnitten von mindestens 15 Minuten genommen)
         r.qualifying_breaks = sum(g for g in gaps if g >= MIN_BREAK_SEGMENT) + r.break_duration
@@ -382,6 +387,9 @@ class Calculator:
             "today": day.to_dict(),
             "balance_until_yesterday": bal["total"],
             "balance_including_today": bal["total"] + (day.diff if day.counts else 0),
+            # Beim Feierabend nachfragen, wenn heute noch keine Pause erfasst ist (weder mit
+            # „Pause“/„Weiterarbeiten“ gestempelt noch als Pausendauer ohne Uhrzeit)
+            "pause_fehlt": day.worked > 0 and day.breaks == 0,
         }
 
 
