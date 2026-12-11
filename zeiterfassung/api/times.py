@@ -542,7 +542,7 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         except ValueError:
             raise HTTPException(404, "Unbekannte Person.")
         days = calc.days(first, last)
-        weeks = calc.weeks(first, last, today)
+        weeks = calc.weeks(first, last, today, with_balance=True)
         # Zukünftige Tage zählen noch nicht zur Monatsdifferenz
         past = [d for d in days if d.date <= today]
         # Überstundenkonto: Stand Ende der letzten abgeschlossenen Woche (So) im Monat

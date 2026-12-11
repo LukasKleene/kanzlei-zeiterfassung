@@ -152,3 +152,29 @@ def test_pdf_text_wrap_fits_width():
     lines = wrap(name, 9.5, 200)
     assert len(lines) == 2 and " ".join(lines) == name
     assert all(text_width(line, 9.5) <= 200 for line in lines)
+
+
+def test_weeks_with_balance_after(app, make_user, admin_api):
+    """Je abgeschlossener Woche: Überstunden der Woche und Kontostand nach dem Sonntag."""
+    _, uid = make_user(tracking_start="2026-12-02")   # Mittwoch -> Konto ab Mo 30.11.
+    db = app.state.db
+    add(db, uid, "2026-11-23T08:00", "2026-11-23T18:00")  # Woche vor Kontostart
+    for day in ("30", "01", "02", "03", "04"):
+        m = "11" if day == "30" else "12"
+        add(db, uid, f"2026-{m}-{day}T08:00", f"2026-{m}-{day}T17:00")   # 9 h = +1 h
+    add(db, uid, "2026-12-07T08:00", "2026-12-07T12:00")               # Woche 2: nur 4 h
+    r = admin_api.post(f"/api/admin/users/{uid}/bookings",
+                       {"date": "2026-12-02", "minutes": 600, "kind": "startsaldo", "reason": "Start"})
+    assert r.status_code == 200, r.text
+    k = calc(app, uid, now="2026-12-16T12:00")
+    weeks = k.weeks(date(2026, 11, 23), date(2026, 12, 20), date(2026, 12, 16), with_balance=True)
+    by = {w["start"]: w for w in weeks}
+    assert by["2026-11-23"]["balance_after"] is None              # vor Start Konto
+    assert by["2026-11-30"]["diff"] == 300
+    assert by["2026-11-30"]["balance_after"] == 900                # 600 Start + 300
+    assert by["2026-12-07"]["diff"] == 240 - 2400
+    assert by["2026-12-07"]["balance_after"] == 900 + 240 - 2400
+    assert by["2026-12-14"]["balance_after"] is None              # Woche läuft noch
+    for w in weeks[1:3]:
+        assert w["balance_after"] == k.balance(date.fromisoformat(w["end"]))["total"]
+    assert "balance_after" not in k.weeks(date(2026, 11, 30), date(2026, 11, 30))[0]

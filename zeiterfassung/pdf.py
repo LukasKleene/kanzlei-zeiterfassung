@@ -173,7 +173,7 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
     txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
            f"{w['end'][5:7]}. · Soll {_hm(w['target'])}")
     if w["complete"]:
-        txt += f" · {_hm(w['diff'], signed=True)}"
+        pdf.rect(x0, y - row_h / 2 + 3 - row_h, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
     elif w["started"]:
         txt += f" · noch offen {_hm(w['open'])}"
     if w.get("account") == "nein":
@@ -183,6 +183,15 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
     pdf.text(cols["tag"], y, txt, size, bold=True)
     if w["started"]:
         pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")
+    if w["complete"]:
+        # Zweite Zeile: Überstunden dieser Woche und Stand des Kontos nach Ende der Woche
+        y -= row_h
+        ot = f"Überstunden diese Woche: {_hm(w['diff'], signed=True)}"
+        if w.get("account") == "teilweise":
+            ot += f" (fürs Konto {_hm(w['account_diff'], signed=True)})"
+        if w.get("balance_after") is not None:
+            ot += f" · Überstundenkonto nach Ende der Woche: {_hm(w['balance_after'], signed=True)}"
+        pdf.text(cols["tag"], y, ot, size)
     return y - row_h - (0 if last else gap)
 
 
@@ -230,7 +239,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
             d["entries"] or d["worked"] or d["credited"] or d["hints"])
     n_shown = sum(1 for d in days if shown(d))
     week_gap = 10.0                     # Abstand zwischen den Wochen
-    n_rows = n_shown + len(weeks)
+    n_rows = n_shown + len(weeks) + sum(1 for w in weeks if w["complete"])
     row_h = min(18.0, (y - MARGIN - 110 - week_gap * max(len(weeks) - 1, 0)) / max(n_rows, 1))
     size = 8 if row_h >= 15 else 7.5
     hint_days = []
