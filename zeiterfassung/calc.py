@@ -11,6 +11,7 @@ Begriffe:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -18,6 +19,7 @@ from datetime import date, datetime, timedelta
 from .config import TZ
 from .db import get_setting
 from .holidays import holiday_name
+from .zeitfenster import DAY, absence_span, fmt_span, hm, is_legacy_half
 from .timeutil import day_bounds_utc, from_db, local_today, minutes_between, now_utc, to_local_str
 
 WEEKDAY_COLS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -148,6 +150,66 @@ class Calculator:
                 break
         return current
 
+    def fixed_window(self, d: date) -> tuple[int, int] | None:
+        """Feste Arbeitszeit am Tag d (von, bis) in Minuten seit Mitternacht oder None."""
+        sched = self.schedule_for(d)
+        if sched is None or "fixed_times" not in sched.keys() or not sched["fixed_times"]:
+            return None
+        try:
+            ft = json.loads(sched["fixed_times"]).get(WEEKDAY_COLS[d.weekday()])
+        except ValueError:
+            return None
+        if not ft:
+            return None
+        return hm(ft["von"]), hm(ft["bis"])
+
+    def day_base(self, d: date) -> int:
+        """Sollminuten des Wochentags laut Modell (ohne Feiertag/Sondertag)."""
+        sched = self.schedule_for(d) or (self.schedules[0] if self.schedules else None)
+        return int(sched[WEEKDAY_COLS[d.weekday()]] or 0) if sched else 0
+
+    def work_window(self, d: date) -> tuple[int, int]:
+        """Arbeitszeit des Tages: feste Zeiten oder – ohne feste Zeiten – angenommen ab dem
+        üblichen Arbeitsbeginn (Einstellung „standard_arbeitsbeginn“) für die Sollzeit des
+        Tages plus Mindestpause. Nur für stundenweise Abwesenheiten mit offenem Ende."""
+        fixed = self.fixed_window(d)
+        if fixed:
+            return fixed
+        start = hm(get_setting(self.conn, "standard_arbeitsbeginn") or "08:00") or 480
+        base = self.day_base(d)
+        return start, min(24 * 60, start + base + required_break(base))
+
+    def absence_minutes(self, a, d: date) -> int | None:
+        """Abwesende Minuten am Tag d bei stundenweiser Abwesenheit (höchstens die Sollzeit
+        des Tages); None = ganzer Tag bzw. alter „halber Tag“ (siehe absence_fraction)."""
+        span = absence_span(a, d)
+        if span is None:
+            return 0
+        if span == DAY:
+            return None
+        base = self.day_base(d)
+        s, e = span
+        fixed = self.fixed_window(d)
+        if fixed:
+            s, e = max(s, fixed[0]), min(e, fixed[1])
+        else:
+            w = self.work_window(d)
+            if s == 0:
+                s = w[0]
+            if e == DAY[1]:
+                e = w[1]
+        return max(0, min(e - s, base))
+
+    def absence_fraction(self, a, d: date) -> float:
+        """Anteil des Tages, an dem die Person abwesend ist (1 = ganzer Tag)."""
+        if is_legacy_half(a, d):
+            return 0.5
+        m = self.absence_minutes(a, d)
+        if m is None:
+            return 1.0
+        base = self.day_base(d)
+        return round(m / base, 4) if base else 0.0
+
     def _employed(self, d: date) -> bool:
         iso = d.isoformat()
         if self.user["entry_date"] and iso < self.user["entry_date"]:
@@ -237,8 +299,7 @@ class Calculator:
                         key=lambda a: (a["type_code"] != "krank", a["id"]))
         covered = 0.0
         for a in todays:
-            frac = 0.5 if ((a["start_half"] and iso == a["start_date"]) or
-                           (a["end_half"] and iso == a["end_date"])) else 1.0
+            frac = self.absence_fraction(a, d)
             frac = min(frac, 1.0 - covered)
             if frac <= 0:
                 break
@@ -247,6 +308,10 @@ class Calculator:
             if r.absence is None:
                 r.absence = {"type": a["type_code"], "label": t["label"] if t else a["type_code"],
                              "fraction": frac}
+                span = absence_span(a, d)
+                if span and span != DAY:
+                    r.absence["zeit"] = fmt_span(span)
+                    r.absence["span"] = span
             else:
                 r.absence["label"] += " / " + (t["label"] if t else a["type_code"])
                 r.absence["fraction"] = covered

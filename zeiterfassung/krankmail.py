@@ -354,13 +354,14 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
             return _store(conn, rec)
         req = Request(user_id=user["id"], type_code=type_code, start_date=new_s, end_date=new_e,
                       start_half=bool(a["start_half"]) and new_s == date.fromisoformat(a["start_date"]),
-                      end_half=False, exclude_id=a["id"])
+                      end_half=False, exclude_id=a["id"],
+                      start_time=a["start_time"] if new_s == date.fromisoformat(a["start_date"]) else None)
         res = run_checks(conn, req)
         if res["errors"]:
             return unclear(" ".join(res["errors"]))
         conn.execute("UPDATE absences SET start_date = ?, end_date = ?, end_half = 0, "
-                     "check_result = ? WHERE id = ?",
-                     (new_s.isoformat(), new_e.isoformat(),
+                     "start_time = ?, end_time = NULL, check_result = ? WHERE id = ?",
+                     (new_s.isoformat(), new_e.isoformat(), req.start_time,
                       json.dumps({"problems": res["problems"]}, ensure_ascii=False), a["id"]))
         audit.log(conn, actor_id=None, target_user_id=user["id"], entity="abwesenheit",
                   entity_id=a["id"], action="verlaengert",

@@ -396,6 +396,43 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX sick_mails_received ON sick_mails(received_at);
     """,
+    # ------------------------------------------------------------------ 11
+    # Stundenweise Abwesenheit und Vertretung je Zeitbereich (11.12.2026).
+    #  - absences.start_time: erster Tag erst ab Uhrzeit, end_time: letzter Tag nur bis Uhrzeit
+    #  - absence_sub_slots: je Tag und Zeitbereich eine Vertretung (Person, mehrere angefragte
+    #    oder offene Anfrage). absences.sub_status bleibt als Zusammenfassung erhalten
+    #    (offen/abgelehnt = wartet noch, bestaetigt = alle Zeitbereiche bestätigt).
+    #  - org_group_support_users: einzelne Personen anderer Gruppen dürfen hier vertreten.
+    """
+    ALTER TABLE absences ADD COLUMN start_time TEXT;
+    ALTER TABLE absences ADD COLUMN end_time TEXT;
+    CREATE TABLE absence_sub_slots (
+        id         INTEGER PRIMARY KEY,
+        absence_id INTEGER NOT NULL REFERENCES absences(id),
+        day        TEXT NOT NULL,
+        von        INTEGER,                 -- Minuten seit Mitternacht; NULL = ganzer Tag
+        bis        INTEGER,
+        group_name TEXT,
+        status     TEXT CHECK (status IS NULL OR status IN ('offen','bestaetigt','abgelehnt')),
+        user_id    INTEGER REFERENCES users(id),   -- angefragte Einzelperson bzw. wer zu-/abgesagt hat
+        pool       TEXT,                    -- JSON: angefragte Personen
+        team       INTEGER NOT NULL DEFAULT 0,     -- mehrere angefragt, wer zuerst zusagt
+        at         TEXT,
+        note       TEXT
+    );
+    CREATE INDEX absence_sub_slots_absence ON absence_sub_slots(absence_id);
+    CREATE INDEX absence_sub_slots_user ON absence_sub_slots(user_id, status);
+    INSERT INTO absence_sub_slots (absence_id, day, group_name, status, user_id, pool, team, at, note)
+        SELECT a.id, j.value, a.sub_group, a.sub_status, a.sub_user_id, a.sub_pool, a.sub_team,
+               a.sub_at, a.sub_note
+        FROM absences a, json_each(a.sub_days) j
+        WHERE a.sub_days IS NOT NULL AND json_valid(a.sub_days);
+    CREATE TABLE org_group_support_users (
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        user_id  INTEGER NOT NULL REFERENCES users(id),
+        PRIMARY KEY (group_id, user_id)
+    );
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

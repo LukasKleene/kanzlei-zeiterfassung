@@ -289,10 +289,15 @@ SUB_TEXT = {"offen": "angefragt, noch keine Antwort", "bestaetigt": "bestätigt"
 def period_text(a: dict) -> str:
     s, e = a["start_date"], a["end_date"]
     d = lambda x: f"{x[8:10]}.{x[5:7]}.{x[:4]}"  # noqa: E731
+    st, et = a.get("start_time"), a.get("end_time")
     if s == e:
+        if st and et:
+            return f"{d(s)}, {st}–{et} Uhr"
+        if st or et:
+            return f"{d(s)}, {'ab ' + st if st else 'bis ' + et} Uhr"
         return d(s) + (" (halber Tag)" if a.get("start_half") or a.get("end_half") else "")
-    return (f"{d(s)}{' (ab Mittag)' if a.get('start_half') else ''} – "
-            f"{d(e)}{' (bis Mittag)' if a.get('end_half') else ''}")
+    return (f"{d(s)}{' ab ' + st + ' Uhr' if st else ' (ab Mittag)' if a.get('start_half') else ''} – "
+            f"{d(e)}{' bis ' + et + ' Uhr' if et else ' (bis Mittag)' if a.get('end_half') else ''}")
 
 
 def absence_request_pdf(a: dict) -> bytes:
@@ -333,7 +338,14 @@ def absence_request_pdf(a: dict) -> bytes:
         when += f", eingetragen von {a['created_by_name']}"
     y = field(y, "Beantragt am", when)
     sub = a.get("substitute")
-    if sub:
+    if sub and sub.get("slots"):
+        # je Zeitbereich eine Zeile
+        for i, sl in enumerate(sub["slots"]):
+            who = sl.get("name") or (", ".join(sl.get("asked") or []) if sl.get("team") else "") \
+                or ("niemand verfügbar" if not sl.get("status") else "–")
+            st = SUB_TEXT.get(sl.get("status"), "nicht angefragt")
+            y = field(y, "Vertretung" if i == 0 else "", f"{sl['text']}: {who} – {st}")
+    elif sub:
         who = "jemand aus der Gruppe" if sub.get("team") and not sub.get("name") else (sub.get("name") or "–")
         txt = f"{who} ({sub.get('group') or 'Gruppe'}) – {SUB_TEXT.get(sub['status'], sub['status'])}"
         if sub.get("days_text"):

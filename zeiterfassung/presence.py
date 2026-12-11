@@ -17,10 +17,10 @@ anderen Gruppe nur an Tagen mit, an denen sie dort als bestätigte Vertretung ei
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime
 
 from .calc import Calculator
+from .config import TZ
 from .checks import support_members
 from .timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
 
@@ -51,11 +51,17 @@ def person_status(c, user_id: int, day: date, now: datetime) -> dict | None:
         out["status"] = "da"
         out["since"] = to_local_str(from_db(running["start_utc"]))
         if absence:  # z. B. vormittags Urlaub, jetzt da
-            out["detail"] = ("½ " if half else "") + absence["label"]
+            out["detail"] = absence["label"] + (f" {absence['zeit']}" if absence.get("zeit")
+                                                else " (½ Tag)" if half else "")
+    elif absence and absence.get("span") and not _now_in(absence["span"], now):
+        # stundenweise abwesend, aber gerade nicht in diesem Zeitraum
+        out["status"] = "fehlt"
+        out["detail"] = f"{absence['label']} {absence['zeit']}"
     elif absence:
         t = absence["type"]
         out["status"] = "urlaub" if t == "urlaub" else "krank" if t in KRANK else "abwesend"
-        out["detail"] = ("halber Tag " if half else "") + absence["label"]
+        out["detail"] = absence["label"] + (f" {absence['zeit']}" if absence.get("zeit")
+                                            else " (halber Tag)" if half else "")
     elif d.target == 0:
         out["status"] = "frei"
         out["detail"] = d.holiday or d.special or "kein Arbeitstag"
@@ -64,6 +70,12 @@ def person_status(c, user_id: int, day: date, now: datetime) -> dict | None:
         if d.worked:
             out["detail"] = "heute schon gearbeitet, gerade ausgestempelt"
     return out
+
+
+def _now_in(span, now: datetime) -> bool:
+    local = now.astimezone(TZ)
+    m = local.hour * 60 + local.minute
+    return span[0] <= m < span[1]
 
 
 def ampel(min_present: int | None, counts: dict) -> str | None:
@@ -83,16 +95,12 @@ def substitutes_on(c, day: date) -> dict[int, dict[int, str]]:
     iso = day.isoformat()
     out: dict[int, dict[int, str]] = {}
     rows = c.execute(
-        """SELECT a.user_id, a.sub_user_id, a.sub_days, a.start_date, a.end_date,
-                  u.display_name AS absent_name
-           FROM absences a JOIN users u ON u.id = a.user_id
-           WHERE a.status = 'genehmigt' AND a.sub_status = 'bestaetigt'
-             AND a.sub_user_id IS NOT NULL AND a.start_date <= ? AND a.end_date >= ?""",
-        (iso, iso)).fetchall()
+        """SELECT DISTINCT a.user_id, s.user_id AS sub_user_id, u.display_name AS absent_name
+           FROM absence_sub_slots s JOIN absences a ON a.id = s.absence_id
+           JOIN users u ON u.id = a.user_id
+           WHERE a.status = 'genehmigt' AND s.status = 'bestaetigt' AND s.user_id IS NOT NULL
+             AND s.day = ?""", (iso,)).fetchall()
     for r in rows:
-        days = json.loads(r["sub_days"] or "[]")
-        if days and iso not in days:
-            continue
         for g in c.execute("SELECT group_id FROM org_group_members WHERE user_id = ?",
                            (r["user_id"],)):
             gid = g["group_id"]
