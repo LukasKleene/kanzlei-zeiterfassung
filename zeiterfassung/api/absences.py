@@ -17,7 +17,7 @@ from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import candidates, decide as expiry_decide_one, expiry_date
 from ..holidays import holiday_name
-from ..notify import notify, partner_ids
+from ..notify import notify, partner_ids, resolve
 from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, fmt_d, fmt_days, \
@@ -300,6 +300,21 @@ def _get(c, absence_id: int):
     return row
 
 
+def _ref(absence_id: int) -> str:
+    return f"absence:{absence_id}"
+
+
+def _prune_sub_requests(c, absence_id: int) -> None:
+    """Vertretungsanfragen bei allen löschen, die für diesen Antrag nichts mehr zu tun haben
+    (zugesagt, abgelehnt, von jemand anderem übernommen oder nicht mehr angefragt)."""
+    still = {u for r in _slots(c, absence_id) if r["status"] == "offen"
+             for u in json.loads(r["pool"] or "[]")}
+    asked = {r[0] for r in c.execute(
+        "SELECT DISTINCT user_id FROM notifications WHERE ref = ? AND kind = 'vertretung_anfrage'",
+        (_ref(absence_id),))}
+    resolve(c, _ref(absence_id), kinds=["vertretung_anfrage"], user_ids=sorted(asked - still))
+
+
 def _recheck(c, row) -> dict:
     req = Request(user_id=row["user_id"], type_code=row["type_code"],
                   start_date=date.fromisoformat(row["start_date"]),
@@ -428,8 +443,11 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
         if old["id"] not in keep_ids:
             c.execute("DELETE FROM absence_sub_slots WHERE id = ?", (old["id"],))
     agg = _sync_sub_status(c, row["id"], need["group"])
+    _prune_sub_requests(c, row["id"])
+    # Erneut Angefragte bekommen eine neue Nachricht statt einer zweiten daneben.
+    resolve(c, _ref(row["id"]), kinds=["vertretung_anfrage"], user_ids=sorted(asked))
     for u, texts in asked.items():
-        notify(c, [u], kind="vertretung_anfrage",
+        notify(c, [u], kind="vertretung_anfrage", ref=_ref(row["id"]),
                title=f"{row['user_name']} bittet um Vertretung: {_period(row)}",
                body="Vertretung nötig: " + "; ".join(texts) + ". Bitte bestätigen oder ablehnen.",
                link="#/urlaub/vertretung")
@@ -438,7 +456,8 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
 
 def _notify_partners_new(c, row, problems: list[dict], days: float) -> None:
     n_prob = sum(1 for p in problems_for(problems, full=True) if p["level"] == "problem")
-    notify(c, partner_ids(c, exclude=row["user_id"]), kind="antrag_neu",
+    resolve(c, _ref(row["id"]), kinds=["antrag_neu"])
+    notify(c, partner_ids(c, exclude=row["user_id"]), kind="antrag_neu", ref=_ref(row["id"]),
            title=f"Neuer Antrag: {row['user_name']} – {row['type_label']} {_period(row)}",
            body=f"{fmt_days(days)} Arbeitstag(e). "
                 + (f"{n_prob} Problempunkt(e)." if n_prob else "Keine Problempunkte."),
@@ -632,6 +651,8 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
         audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
                   entity_id=absence_id, action=status, old=_audit_view(row), new=_audit_view(new),
                   reason=note)
+        # Erledigt: die Bitte verschwindet bei allen Partnern und Vertretungen.
+        resolve(c, _ref(absence_id))
         notify(c, [row["user_id"]], kind=f"antrag_{status}",
                title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
                body=note, link=_cal_link(row) if data.approve else _own_link(row))
@@ -681,6 +702,7 @@ def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_
         audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
                   entity_id=absence_id, action="storniert", old=_audit_view(row),
                   new=_audit_view(new), reason=data.reason.strip())
+        resolve(c, _ref(absence_id))
         title = f"{row['type_label']} {_period(row)} von {row['user_name']} storniert"
         if own:
             if row["status"] == "genehmigt" and row["needs_approval"] or row["status"] == "beantragt":
@@ -806,6 +828,7 @@ def answer_substitution(absence_id: int, data: SubstitutionAnswerIn,
                     c.execute("UPDATE absence_sub_slots SET status = 'abgelehnt', user_id = ?, "
                               "at = ?, note = ? WHERE id = ?", (user.id, now, note, r["id"]))
         agg = _sync_sub_status(c, absence_id)
+        _prune_sub_requests(c, absence_id)
         new = _get(c, absence_id)
         audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
                   entity_id=absence_id,
@@ -878,6 +901,7 @@ def choose_substitute(absence_id: int, data: SubstituteIn,
             c.execute("DELETE FROM absence_sub_slots WHERE absence_id = ? AND status IS NOT 'bestaetigt'",
                       (absence_id,))
             waiting = _sync_sub_status(c, absence_id) in WAITING_SUB
+            _prune_sub_requests(c, absence_id)
         else:
             waiting = _assign_slots(c, row, need, data.substitute_slots, data.substitute_id,
                                     data.substitute_team)

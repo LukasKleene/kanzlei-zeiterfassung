@@ -523,3 +523,10 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      Partner-Übersicht) bestehen aus ganzen, abgeschlossenen Wochen; eine Woche zählt im Monat
      ihres Sonntags, nie doppelt. Das Überstundenkonto beginnt genau am Stichtag: Tage davor
      stecken im Startsaldo.
+114. **Erledigte Anträge verschwinden aus den Benachrichtigungen (11.12.2026):** Sobald ein
+     Urlaubs-/Abwesenheitsantrag entschieden oder storniert, ein Korrekturantrag entschieden oder
+     zurückgezogen oder eine Vertretungsanfrage beantwortet bzw. von jemand anderem übernommen ist,
+     werden die zugehörigen Aufforderungen („Neuer Antrag“, „Korrekturantrag“, „bittet um
+     Vertretung“) bei allen Empfängern gelöscht – egal, welcher Partner entschieden hat. Ergebnis-
+     Nachrichten (genehmigt, abgelehnt, storniert, Vertretung steht fest usw.) bleiben. Beim Update
+     werden alte Aufforderungen gelöscht, zu denen es für die Person nichts Offenes mehr gibt.
