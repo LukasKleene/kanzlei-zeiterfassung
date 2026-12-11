@@ -22,7 +22,9 @@ Mit der Maus über dem Symbol: Stand heute und Überstundenkonto.
   der Server wie im Browser die Minute fürs Hochfahren dazu.
 - **Arbeit beginnen ab …** – mit anderer Uhrzeit, z. B. wenn man schon vor dem Rechnerstart
   gearbeitet hat. Dann wird keine Minute dazugerechnet; die Änderung steht im Protokoll.
-- **Pause**, **Feierabend** – bei Feierabend kommt die Minute fürs Herunterfahren dazu.
+- **Pause**, **Feierabend** – bei Feierabend kommt die Minute fürs Herunterfahren dazu. Ist für
+  heute noch keine Pause erfasst, fragt das Programm vorher, wie viele Minuten Pause man gemacht
+  hat. Keine Pause gemacht? Feld leer lassen und „Weiter zum Feierabend“.
 - **Zeiterfassung öffnen** – Browser mit allen Funktionen (auch Doppelklick auf das Symbol).
 - **Mit Windows starten** – Häkchen entfernen, wenn das Symbol nicht automatisch starten soll.
 - **Beim Herunterfahren an Feierabend erinnern** – siehe unten.
@@ -39,12 +41,16 @@ Automatisch:
   starten“ oder „Zeit weiterlaufen lassen“. Wer „Trotzdem herunterfahren“ wählt, wird am nächsten
   Morgen erinnert.
 - **Ausstempeln vergessen**: Am nächsten Morgen schlägt das Programm als Ende den Zeitpunkt vor,
-  an dem der Rechner zuletzt benutzt wurde (gesperrt oder heruntergefahren), dazu die Pause und –
+  an dem der Rechner zuletzt benutzt wurde (gesperrt oder heruntergefahren), fragt nach der Pause
+  (leer = keine Pause) und –
   falls heute noch nicht eingestempelt wurde – den Beginn für heute. Alles lässt sich ändern, dann „Übernehmen“. Die Änderung wird
   protokolliert.
 - **Neue Fassungen** holt sich das Programm selbst vom Server (beim Start und alle 4 Stunden).
 
-Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an.
+Uhrzeiten lassen sich einfach eintippen, z. B. `0745` für 07:45.
+
+Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an
+(„Benutzername merken“ füllt den Namen beim nächsten Mal vor).
 Danach bleibt das Programm ein Jahr angemeldet (verschlüsselt im Windows-Benutzerprofil).
 Wer noch das vorläufige Passwort hat, legt zuerst im Browser ein eigenes fest.
 

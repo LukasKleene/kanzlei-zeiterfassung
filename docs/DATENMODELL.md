@@ -44,7 +44,7 @@ Abwesenheiten am selben Tag vor.
 | `period_locks` | Abgeschlossene Monate – Korrekturen darin werden abgelehnt (bereits wirksam) |
 | `export_runs` | Protokoll erzeugter Exporte (Format, Zeitraum, Prüfsumme) |
 
-Seit 0.2.31 (Migration 10):
+Seit 0.2.34 (Migration 11):
 
 | Tabelle | Inhalt |
 |---|---|

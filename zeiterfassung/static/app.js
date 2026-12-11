@@ -56,6 +56,10 @@ function entryEnd(e) {
   if (e.missing_end) return `<span class="warn-text">Ende fehlt</span>`;
   return e.running ? "läuft" : esc(timeOf(e.end));
 }
+/** Gestempelte Pause, die direkt nach Abschnitt e beginnt (Pause … Weiterarbeiten). */
+function pauseAfter(day, e) {
+  return e.end ? (day.pauses || []).find((p) => p.von === e.end) : null;
+}
 function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -357,7 +361,8 @@ async function viewClock() {
       <a class="card stat stat-link" href="#/urlaub" id="ovVacation"><div class="label">Resturlaub ${todayIso().slice(0, 4)}</div>
         <div class="value">…</div><div class="muted small">&nbsp;</div></a>
       <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
-        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
+        ${t.break_duration && t.breaks > t.break_duration ? `<div class="muted small">gestempelt ${fmtMin(t.breaks - t.break_duration)} · ohne Uhrzeit ${fmtMin(t.break_duration)}</div>`
+          : t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
         <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
     </div>
     <div class="grid overview" id="overview"></div>
@@ -366,7 +371,9 @@ async function viewClock() {
         <button data-act="add">+ Zeit nachtragen</button></div>
       ${t.entries.length ? `<table><tbody>${t.entries.map((e) => `
         <tr><td class="entry-chip">${e.start.slice(0, 10) !== t.date ? esc(fmtDate(e.start.slice(0, 10)).slice(0, 6)) + " " : ""}${esc(timeOf(e.start))} – ${entryEnd(e)}</td>
-            <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>`).join("")}
+            <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>
+        ${(() => { const p = pauseAfter(t, e); return p ? `<tr class="pause-row"><td class="entry-chip muted">Pause ${esc(timeOf(p.von))} – ${esc(timeOf(p.bis))}</td>
+            <td class="muted" style="text-align:right">${p.minuten} Min.</td></tr>` : ""; })()}`).join("")}
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
         Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
@@ -396,14 +403,20 @@ async function viewClock() {
     const body = { source: "web" };
     if (at && at.value && startEdited) body.start = at.value;   // geänderter Beginn
     try {
-      await api("POST", "/api/clock/start", body);
-      toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
+      const after = await api("POST", "/api/clock/start", body);
+      // Weiterarbeiten nach „Pause“: die Unterbrechung ist automatisch als Pause erfasst
+      const p = (after.today.pauses || []).find((x) => x.bis === after.running_since);
+      toast((body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.")
+        + (p ? ` Pause ${p.minuten} Min. erfasst.` : ""));
     } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
+    const feierabend = b.dataset.end === "1";
+    // Feierabend ohne erfasste Pause: kurz nachfragen, leer lassen = keine Pause
+    if (feierabend && st.pause_fehlt) return feierabendPauseDialog(b.dataset.msg);
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
+    try { await api("POST", "/api/clock/stop", { feierabend }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -726,6 +739,33 @@ function showForgotten(st) {
   }
 }
 
+/** Pause in Minuten aus einem Eingabefeld lesen: leer = 0 (keine Pause). */
+function pauseValue(input) {
+  const raw = (input.value || "").trim();
+  if (!raw) return 0;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error("Bitte die Pause in ganzen Minuten angeben (0 bis 600) oder das Feld leer lassen.");
+  return n;
+}
+
+function feierabendPauseDialog(msg) {
+  openDialog({
+    title: "Feierabend",
+    submitLabel: "Weiter zum Feierabend",
+    cancelLabel: "Abbrechen",
+    body: `
+      <p>Für heute ist noch keine Pause erfasst. Wie viele Minuten Pause haben Sie heute gemacht?</p>
+      <label>Pause heute (Minuten)<input type="number" name="pause" min="0" max="600" step="5" placeholder="keine" inputmode="numeric"></label>
+      <p class="muted small">Keine Pause gemacht? Feld leer lassen und einfach weiterklicken.</p>`,
+    onSubmit: async (f) => {
+      const pause = pauseValue(f.pause);
+      await api("POST", "/api/clock/stop", { feierabend: true, pause });
+      toast(pause ? `${msg} (Pause ${pause} Min. eingetragen)` : msg);
+      viewClock();
+    },
+  });
+}
+
 function forgottenDialog(v, runningToday) {
   const _n = new Date();
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
@@ -741,8 +781,9 @@ function forgottenDialog(v, runningToday) {
         die Partner erhalten aber einen Hinweis.</div>` : ""}
       <div class="form-grid">
         <label>Ende am ${esc(fmtDate(v.datum))}<input type="time" name="ende" value="${esc(timeOf(v.ende_vorschlag))}" required></label>
-        <label>Pause an dem Tag (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="${v.pause_vorschlag}" inputmode="numeric"></label>
+        <label>${v.pause_bisher ? "Weitere Pause an dem Tag (Minuten)" : "Wie viele Minuten Pause haben Sie an dem Tag gemacht?"}<input type="number" name="pause" min="0" max="600" step="5" placeholder="keine" inputmode="numeric"></label>
       </div>
+      <p class="muted small">${v.pause_bisher ? `An dem Tag ist bereits ${fmtMin(v.pause_bisher)} h Pause erfasst. ` : ""}Keine ${v.pause_bisher ? "weitere " : ""}Pause gemacht? Feld leer lassen.</p>
       ${runningToday ? `<p class="muted small">Heute läuft die Erfassung bereits – daran ändert sich nichts.</p>`
         : `<label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
         <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>`}
@@ -751,8 +792,7 @@ function forgottenDialog(v, runningToday) {
         Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
     onSubmit: async (f) => {
       if (!f.ende.value) throw new Error("Bitte das Ende angeben.");
-      const pause = parseInt(f.pause.value || "0", 10);
-      if (Number.isNaN(pause) || pause < 0 || pause > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      const pause = pauseValue(f.pause);
       const heute = !runningToday && f.heute && f.heute.checked && f.beginn.value ? f.beginn.value : null;
       const body = { entry_id: v.entry_id, ende: f.ende.value, pause, begruendung: f.reason.value.trim() || null,
                      beginn_heute: heute };
@@ -786,7 +826,9 @@ async function viewMonth() {
   const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
   const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
       · Soll ${fmtMin(w.target)}${w.complete ? ` · <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>`
-        : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}</td>
+        : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
+        ? ` · <span class="muted">vor Start Überstundenkonto</span>`
+        : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>
       <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>`;
   const rows = rep.days.map((d, i) => {
     const off = !d.target && !d.worked;
@@ -797,7 +839,10 @@ async function viewMonth() {
         ${label ? `<div><span class="badge">${esc(label)}</span></div>` : ""}</td>
       <td><div class="entries">${d.entries.map((e) => canEdit
           ? `<button class="link entry-chip" data-entry='${esc(JSON.stringify(e))}'>${esc(timeOf(e.start))}–${entryEnd(e)}</button>`
-          : `<span class="entry-chip">${esc(timeOf(e.start))}–${entryEnd(e)}</span>`).join("")}
+          : `<span class="entry-chip">${esc(timeOf(e.start))}–${entryEnd(e)}</span>`).map((h, i) => {
+            const p = pauseAfter(d, d.entries[i]);
+            return p ? `${h}<span class="muted small pause-chip">Pause ${p.minuten} Min.</span>` : h;
+          }).join("")}
         ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>
           <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
@@ -1242,6 +1287,7 @@ function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/startsalden", "Überstunden-Start", "startsalden"],
     ["#/urlaub/start", "Urlaub-Start", "urlaubstart"],
     ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
+    ["#/urlaub/krankmeldungen", "Krankmeldung per E-Mail", "krankmail"],
     ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
@@ -1369,7 +1415,9 @@ async function viewAdminPerson(id) {
           <label>Benutzername<input name="username" value="${esc(u.username)}" required minlength="2" maxlength="50" pattern="[A-Za-z0-9ÄÖÜäöüß._\-]+" title="Buchstaben (auch ä, ö, ü, ß), Ziffern, Punkt, Unterstrich oder Bindestrich"></label>
           <label>Rolle<select name="role"><option value="employee" ${u.role === "employee" ? "selected" : ""}>Mitarbeitende</option>
             <option value="partner" ${u.role === "partner" ? "selected" : ""}>Partner</option></select></label>
-          <label>E-Mail (für spätere Benachrichtigungen)<input type="email" name="email" value="${esc(u.email || "")}"></label>
+          <label>E-Mail (dienstlich)<input type="email" name="email" value="${esc(u.email || "")}"></label>
+          <label>Weitere Absender (Krankmeldung)<input name="email_extra" value="${esc((u.email_extra || "").split("\n").join(", "))}"
+            placeholder="z. B. privat@web.de" title="Weitere Adressen, von denen Krankmeldungen per E-Mail kommen dürfen; mehrere mit Komma trennen"></label>
           <label>Personalnummer<input name="personnel_number" value="${esc(u.personnel_number || "")}"></label>
           <label>Eintritt<input type="date" name="entry_date" value="${esc(u.entry_date || "")}"></label>
           <label>Austritt<input type="date" name="exit_date" value="${esc(u.exit_date || "")}"></label>
@@ -1421,6 +1469,7 @@ async function viewAdminPerson(id) {
     try {
       await api("PUT", `/api/admin/users/${id}`, {
         username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value, email: f.email.value.trim() || null,
+        email_extra: f.email_extra.value.trim() || null,
         personnel_number: f.personnel_number.value.trim() || null, entry_date: f.entry_date.value || null,
         exit_date: f.exit_date.value || null, tracking_start: f.tracking_start.value,
         is_admin: f.is_admin.checked, active: f.active.checked,
@@ -1760,7 +1809,7 @@ function vacationTabs(active) {
   }
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
-  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"]);
+  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"], ["#/urlaub/krankmeldungen", "Krank per E-Mail", "krankmail"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
@@ -1782,6 +1831,7 @@ async function viewVacation(parts) {
   if (parts[0] === "resturlaub") return viewVacExpiry();
   if (parts[0] === "start") return viewVacStart(parts[1] ? +parts[1] : null);
   if (parts[0] === "vertretung") return viewVacSubstitutions();
+  if (parts[0] === "krankmeldungen") return viewSickMails();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   if (parts[0] === "antrag") return viewVacRequestPrint(+parts[1]);
   return viewVacPerson(state.me.id);
@@ -2577,6 +2627,77 @@ function isoMinusDay(iso) {
   const d = new Date(iso + "T12:00:00");
   d.setDate(d.getDate() - 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/* Krankmeldung per E-Mail: eingegangene Mails (Partner/Verwaltung), Postfach-Zugang (Verwaltung) */
+async function viewSickMails() {
+  if (!isBoss()) { app.innerHTML = `<div class="error">Nur für Partner und Verwaltung.</div>`; return; }
+  const [mails, s] = await Promise.all([api("GET", "/api/krankmail/mails"),
+    state.me.is_admin ? api("GET", "/api/krankmail/settings") : Promise.resolve(null)]);
+  const ST = { eingetragen: ["ok", "eingetragen"], verlaengert: ["ok", "verlängert"], unklar: ["warn", "bitte prüfen"],
+    unbekannt: ["bad", "unbekannter Absender"], ignoriert: ["", "keine Krankmeldung"] };
+  const rows = mails.map((m) => {
+    const [cls, label] = ST[m.status] || ["", m.status];
+    return `<tr><td>${esc(fmtDateTime(m.received_at))}</td>
+      <td>${m.user_name ? `<b>${esc(m.user_name)}</b><div class="muted small">${esc(m.sender)}</div>` : esc(m.sender || "–")}</td>
+      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div></td>
+      <td><details><summary>${esc(m.subject || "(ohne Betreff)")}</summary><div class="small" style="white-space:pre-wrap">${esc(m.body || "")}</div></details></td></tr>`;
+  }).join("");
+  const settings = s ? `<form class="card" id="kmset" style="max-width:720px">
+      <h2>Postfach für Krankmeldungen</h2>
+      <p class="muted small">Ein eigenes Postfach beim Mailanbieter, z. B. krank@kanzlei.de. Der Server holt die Mails im
+        eingestellten Abstand ab (nur lesen, nichts wird gelöscht oder als gelesen markiert). Er baut dazu nur selbst eine
+        Verbindung zum Mailserver auf; von außen bleibt er unerreichbar. Mails, die vor dem Einschalten eingegangen sind,
+        werden nicht verarbeitet.</p>
+      <label class="check"><input type="checkbox" name="aktiv" ${s.aktiv ? "checked" : ""}> Abruf eingeschaltet</label>
+      <div class="form-grid">
+        <label>IMAP-Server<input name="server" value="${esc(s.server)}" placeholder="z. B. imap.ionos.de"></label>
+        <label>Port (993 = SSL, 143 = STARTTLS)<input type="number" name="port" min="1" max="65535" value="${esc(s.port)}"></label>
+        <label>Benutzer (meist die Adresse)<input name="benutzer" value="${esc(s.benutzer)}" autocomplete="off"></label>
+        <label>Passwort<input type="password" name="passwort" autocomplete="new-password"
+          placeholder="${s.passwort_gesetzt ? "gespeichert – leer lassen = unverändert" : ""}"></label>
+        <label>Ordner<input name="ordner" value="${esc(s.ordner)}"></label>
+        <label>Abruf alle … Minuten<input type="number" name="minuten" min="1" max="60" value="${esc(s.minuten)}"></label>
+      </div>
+      <p class="muted small">Letzter Abruf: ${s.letzter_abruf ? esc(fmtDateTime(s.letzter_abruf)) : "noch keiner"}
+        ${s.letzter_fehler ? `<br><span class="neg">Letzter Fehler: ${esc(s.letzter_fehler)}</span>` : ""}</p>
+      <div class="error" hidden></div>
+      <div class="row"><button class="primary">Speichern</button><button type="button" id="kmtest">Verbindung testen</button></div>
+    </form>` : "";
+  app.innerHTML = `
+    <h1>Urlaub &amp; Abwesenheit</h1>${vacationTabs("krankmail")}
+    <div class="card">
+      <h2>Krankmeldungen per E-Mail</h2>
+      <p class="muted small">Wer eine Mail an das Krankmeldungs-Postfach schreibt (z. B. „Ich bin bis Freitag krank“), wird
+        automatisch als krank eingetragen; Partner und die Person bekommen eine Benachrichtigung. Erkannt werden Absender, die
+        bei der Person hinterlegt sind (Verwaltung › Person: E-Mail und weitere Absender). Ist der Zeitraum unklar oder der
+        Absender unbekannt, wird nichts eingetragen und die Partner werden gebeten zu prüfen.</p>
+      <div class="row" style="margin-bottom:.6rem"><span class="spacer"></span><button id="kmfetch">Jetzt abrufen</button></div>
+      ${mails.length ? `<div class="table-wrap"><table><thead><tr><th>Eingang</th><th>Von</th><th>Ergebnis</th><th>Mail</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : `<p class="muted">Noch keine Mails eingegangen.</p>`}
+    </div>${settings}`;
+  $("#kmfetch").onclick = async () => {
+    try { const r = await api("POST", "/api/krankmail/abrufen"); toast(r.neu ? `${r.neu} neue Mail(s) verarbeitet.` : "Keine neuen Mails."); viewSickMails(); }
+    catch (ex) { toast(ex.message, "error"); }
+  };
+  if (!s) return;
+  const f = $("#kmset");
+  const save = async () => {
+    await api("PUT", "/api/krankmail/settings", { aktiv: f.aktiv.checked, server: f.server.value.trim(),
+      port: parseInt(f.port.value || "993", 10), benutzer: f.benutzer.value.trim(),
+      passwort: f.passwort.value ? f.passwort.value : null, ordner: f.ordner.value.trim() || "INBOX",
+      minuten: parseInt(f.minuten.value || "5", 10) });
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await save(); toast("Gespeichert."); viewSickMails(); }
+    catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
+  };
+  $("#kmtest").onclick = async () => {
+    const err = $(".error", f); err.hidden = true;
+    try { await save(); const r = await api("POST", "/api/krankmail/test"); toast(r.message); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  };
 }
 
 async function viewVacSpecialDays() {

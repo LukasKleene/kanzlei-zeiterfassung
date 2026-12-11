@@ -244,6 +244,10 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                     txt += f" · {_hm(w['diff'], signed=True)}"
                 elif w["started"]:
                     txt += f" · noch offen {_hm(w['open'])}"
+                if w.get("account") == "nein":
+                    txt += " · vor Start Überstundenkonto"
+                elif w.get("account") == "teilweise":
+                    txt += " · teilweise vor Start Überstundenkonto"
                 pdf.text(cols["tag"], y, txt, size, bold=True)
                 if w["started"]:
                     pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")

@@ -248,6 +248,19 @@ Personen, Gruppen und Einstellungen auf den Server – aber ohne die Testdaten:
    sind danach leer.
 5. Bestehende Überstundenkonten unter *Verwaltung › Überstunden-Start* eintragen.
 
+## Krankmeldung per E-Mail (optional)
+
+Wer sich krank meldet, kann eine Mail an ein eigenes Postfach schreiben (z. B. krank@kanzlei.de);
+das Programm trägt die Krankheit dann selbst ein. Dafür:
+
+1. Beim Mailanbieter ein Postfach anlegen und IMAP-Zugriff erlauben.
+2. Der Server muss den IMAP-Server des Anbieters **ausgehend** erreichen (Port 993, TCP).
+   Eingehend wird nichts freigegeben.
+3. Im Programm als Verwaltung: Urlaub › Krank per E-Mail › Postfach eintragen,
+   „Verbindung testen“, Abruf einschalten.
+4. Bei jeder Person unter Verwaltung › Person die dienstliche und ggf. private Adresse
+   hinterlegen, von der Krankmeldungen kommen dürfen.
+
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
 Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im

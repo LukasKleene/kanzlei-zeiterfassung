@@ -25,7 +25,7 @@
 
 ## 2. Täglich (alle)
 
-- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“. Beim ersten Einstempeln des Tages und bei „Feierabend“ wird je 1 Minute fürs Hoch- bzw. Herunterfahren des Rechners dazugerechnet (einstellbar).
+- **Stempeluhr**: „Arbeit beginnen“, „Pause“, „Weiterarbeiten“, „Feierabend“. Beim ersten Einstempeln des Tages und bei „Feierabend“ wird je 1 Minute fürs Hoch- bzw. Herunterfahren des Rechners dazugerechnet (einstellbar). Ist beim Feierabend für den Tag noch keine Pause erfasst (weder mit „Pause“ und „Weiterarbeiten“ gestempelt noch als Pausendauer eingetragen), wird nach den Pausenminuten gefragt; leer lassen = keine Pause. Dasselbe gilt beim Nachtragen eines vergessenen Ausstempelns. Die Zeit zwischen „Pause“ und „Weiterarbeiten“ wird automatisch als Pause mit Minutenzahl angezeigt (Stempeluhr „Heute erfasst“ und Monatsübersicht).
   Oder über das Uhr-Symbol unten rechts in der Taskleiste (Tray-Programm, siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md)).
 - **Vor dem Rechnerstart gearbeitet / Stempeln vergessen?** „Zeit nachtragen“ (die übliche
   Arbeitszeit ist vorausgefüllt; für heute genügt der echte Beginn, „Bis“ leer lassen) oder bei einem

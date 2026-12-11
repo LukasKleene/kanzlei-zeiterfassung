@@ -434,9 +434,37 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Unterschriftenfelder (Mitarbeiter/in, Partner/in) für die Papierakte. Sehen darf ihn nur die
     Person selbst sowie Partner und Verwaltung.
 
-## Stundenweise Abwesenheit und Vertretung je Zeitbereich (0.2.31)
+## Krankmeldung per E-Mail (0.2.33)
 
-102. **Stundenweise Abwesenheit** (Wunsch vom 11.12.2026, wegen halber Tage): Statt „halber Tag“
+102. **Krankmeldung per E-Mail** (Wunsch vom 11.12.2026, Abruf per IMAP von Alexander
+    bestätigt): Die Kanzlei legt beim Mailanbieter ein eigenes Postfach an (z. B.
+    krank@kanzlei.de). Der Server ruft es im eingestellten Abstand (Standard 5 Minuten) ab –
+    nur lesend, Mails bleiben ungelesen im Postfach. Er baut dazu selbst eine Verbindung zum
+    Mailserver auf; von außen bleibt er unerreichbar. Mails, die vor dem Einschalten
+    eingegangen sind, und Mails älter als 7 Tage werden nicht verarbeitet.
+103. **Zuordnung nur über hinterlegte Absender:** dienstliche E-Mail der Person und beliebig
+    viele weitere Adressen (z. B. privat, mit Komma getrennt). Unbekannte Absender werden nie eingetragen; sieht die
+    Mail nach einer Krankmeldung aus, werden die Partner gebeten zu prüfen (Werbung stört nicht).
+    Vermerkt der Mailanbieter eine fehlgeschlagene Absenderprüfung (DMARC/SPF), wird die Mail
+    wie ein unbekannter Absender behandelt.
+104. **Zeitraum** wird aus Betreff und Text gelesen: „heute“, „morgen“, Wochentage („bis
+    Freitag“, „bis nächsten Mittwoch“), „bis Ende der Woche“, Daten mit/ohne Jahr („14.12.“,
+    „15. Dezember“) und „vom … bis …“. Ohne Angabe: nur der Tag der Mail. Unklar (mehrere Daten
+    ohne „bis“, Beginn mehr als 14 Tage zurück/voraus, länger als 70 Tage, abgeschlossener
+    Monat) → nichts eintragen, Partner prüfen. Zitierte frühere Mails und Signaturen nach „--“
+    werden nicht gelesen. Erwähnt die Mail Kind, Tochter oder Sohn, wird „Kind krank“ eingetragen.
+105. **Verlängerung:** Schließt der neue Zeitraum an eine schon eingetragene Krankheit an
+    (auch über ein Wochenende) oder überschneidet sich, wird diese verlängert statt doppelt
+    eingetragen. Ganze Tage; halbe Tage per Mail gibt es nicht.
+106. **Benachrichtigung:** alle Partner und die Person selbst, im Programm (mit Mailtext-Auszug
+    für die Partner). Eine Antwort-Mail an den Absender folgt, wenn E-Mail-Versand kommt.
+    Partner und Verwaltung sehen alle eingegangenen Mails mit Ergebnis unter Urlaub › Krank per
+    E-Mail; Zugangsdaten pflegt nur die Verwaltung. Das Passwort steht in der Datenbank (und
+    damit in den Sicherungen) und wird in der Oberfläche nie angezeigt.
+
+## Stundenweise Abwesenheit und Vertretung je Zeitbereich (0.2.34)
+
+107. **Stundenweise Abwesenheit** (Wunsch vom 11.12.2026, wegen halber Tage): Statt „halber Tag“
     gibt man im Antrag „nicht ganztägig“ mit Uhrzeit an – bei einem Tag „von–bis“, bei mehreren
     Tagen „erster Tag erst ab“ und „letzter Tag nur bis“. Angerechnet werden die abwesenden
     Stunden, höchstens die Sollzeit des Tages: 4 von 8 Sollstunden = 0,5 Urlaubstage, 2 Stunden
@@ -448,13 +476,13 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     bei der Besetzungsprüfung weiter als ganztägig abwesend, weil die Hälfte nicht bekannt ist.
     Zwei stundenweise Abwesenheiten am selben Tag sind erlaubt, wenn sie sich zeitlich nicht
     überschneiden.
-103. **Mindestbesetzung mit Uhrzeit:** Der Problempunkt nennt jetzt immer, wann genau zu wenige
+108. **Mindestbesetzung mit Uhrzeit:** Der Problempunkt nennt jetzt immer, wann genau zu wenige
     da wären („Mindestbesetzung unterschritten: 04.03.2027 12:00–16:00 Uhr“, „ganztägig“,
     „ab 15:00 Uhr“). Abwesenheiten anderer zählen nur in ihren Zeiten. Ist die antragstellende
     Person ganztägig weg und hat keine festen Zeiten, gelten die anderen wie bisher als den
     ganzen Tag da (abzüglich ihrer stundenweisen Abwesenheiten). Kolleginnen und Kollegen,
     die an dem Tag laut Sollzeit nicht arbeiten (Teilzeit), zählen nicht als anwesend.
-104. **Vertretung je Zeitbereich:** Ist eine Vertretung nötig, zeigt der Antrag die einzelnen
+109. **Vertretung je Zeitbereich:** Ist eine Vertretung nötig, zeigt der Antrag die einzelnen
     Zeitbereiche (je Tag ganztägig oder mit Uhrzeit). Für jeden Zeitbereich fragt man eine
     Person, mehrere ausgewählte Personen (wer zuerst zusagt) oder alle an, die in dieser Zeit da
     sind; „für alle Zeitbereiche gleich“ geht auch. Jede Vertretung bestätigt weiterhin selbst
@@ -463,7 +491,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Problempunkt beim Antrag. Bei einer Absage wird nur dieser Zeitbereich neu angefragt,
     bestätigte bleiben. Ein direktes Eintragen ohne Bestätigung gibt es bewusst nicht
     (Entscheidung vom 01.12.2026: Vertretung muss immer selbst bestätigen).
-105. **Einzelne Personen vertretungsberechtigt:** In der Gruppe (Urlaub › Gruppen) lassen sich
+110. **Einzelne Personen vertretungsberechtigt:** In der Gruppe (Urlaub › Gruppen) lassen sich
     einzelne Personen anderer Gruppen als vertretungsberechtigt ankreuzen, ohne ihre ganze
     Gruppe übergreifend einsetzbar zu machen. Sie werden nicht Mitglied und zählen – wie
     übergreifende Gruppen – erst nach ihrer Zusage für die Besetzung mit.

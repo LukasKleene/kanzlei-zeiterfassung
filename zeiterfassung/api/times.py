@@ -37,6 +37,9 @@ class ClockIn(BaseModel):
 class ClockOut(BaseModel):
     # True = Feierabend (Zuschlag fürs Herunterfahren), False = Pause
     feierabend: bool = True
+    # Nur bei Feierabend: heute gemachte Pause in Minuten ohne Uhrzeit (Nachfrage, wenn noch
+    # keine Pause erfasst ist). Wird zur Pausendauer des Tages addiert. 0 = keine Pause.
+    pause: int = Field(0, ge=0, le=600)
 
 
 def _pc_minutes(c, key: str) -> int:
@@ -243,6 +246,14 @@ def clock_stop(data: ClockOut = Body(default_factory=ClockOut),
         c.execute("UPDATE time_entries SET end_utc = ?, updated_at = ? WHERE id = ?",
                   (to_db(end), to_db(now), row["id"]))
         merge_adjacent(c, row["id"], actor_id=user.id)
+        if data.feierabend and data.pause:
+            d = Calculator(c, user.id, now=end).days(start_day, start_day)[0]
+            if data.pause >= d.worked:
+                raise HTTPException(400, "Die Pause ist länger als die heutige Arbeitszeit.")
+            old_min = _get_day_break(c, user.id, start_day)
+            _set_day_break(c, actor=user.id, uid=user.id, day=start_day,
+                           minutes=old_min + data.pause, old_min=old_min,
+                           reason="Pause beim Feierabend angegeben")
     with db.conn() as c:
         return _status(c, user.id)
 
@@ -547,11 +558,13 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         "days": [d.to_dict() for d in days],
         "weeks": weeks,
         "totals": {
-            "target": sum(d.target for d in past if d.counts),
-            "worked": sum(d.net for d in past if d.counts),
-            "credited": sum(d.credited for d in past if d.counts),
+            # Soll/Ist über den ganzen Beschäftigungszeitraum (auch vor Start des
+            # Überstundenkontos); "diff" bleibt der Beitrag zum Überstundenkonto.
+            "target": sum(d.target for d in past if d.employed),
+            "worked": sum(d.net for d in past if d.employed),
+            "credited": sum(d.credited for d in past if d.employed),
             "diff": sum(d.diff for d in past if d.counts),
-            "target_full_month": sum(d.target for d in days if d.counts),
+            "target_full_month": sum(d.target for d in days if d.employed),
         },
         "balance": balance_end,
     }

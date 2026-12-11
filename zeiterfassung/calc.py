@@ -82,12 +82,15 @@ class DayResult:
     net: int = 0
     diff: int = 0
     counts: bool = True          # zählt fürs Überstundenkonto
+    employed: bool = True        # zwischen Eintritt und Austritt (zählt für Soll/Ist-Summen)
     running: bool = False
     missing_end: bool = False
     first_start: datetime | None = None
     last_end: datetime | None = None
     hints: list[str] = field(default_factory=list)
     entries: list[dict] = field(default_factory=list)
+    # Unterbrechungen zwischen den Abschnitten (Pause … Weiterarbeiten), automatisch berechnet
+    pauses: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -111,6 +114,7 @@ class DayResult:
             "missing_end": self.missing_end,
             "hints": self.hints,
             "entries": self.entries,
+            "pauses": self.pauses,
         }
 
 
@@ -272,7 +276,8 @@ class Calculator:
         r = DayResult(date=d)
         lo, hi = day_bounds_utc(d)
         tracking_start = date.fromisoformat(self.user["tracking_start"])
-        r.counts = self._employed(d) and d >= tracking_start
+        r.employed = self._employed(d)
+        r.counts = r.employed and d >= tracking_start
 
         # Soll
         sched = self.schedule_for(d)
@@ -349,6 +354,8 @@ class Calculator:
         r.worked = gross - r.break_duration
         gaps = [_gap(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
         r.breaks = sum(gaps) + r.break_duration
+        r.pauses = [{"von": to_local_str(merged[i][1]), "bis": to_local_str(merged[i + 1][0]),
+                     "minuten": g} for i, g in enumerate(gaps) if g > 0]
         # Mindestpause: Lücken ab 15 Min. plus die eingetragene Pausendauer (Annahme: sie wurde
         # in Abschnitten von mindestens 15 Minuten genommen)
         r.qualifying_breaks = sum(g for g in gaps if g >= MIN_BREAK_SEGMENT) + r.break_duration
@@ -391,6 +398,10 @@ class Calculator:
         """Wochenabrechnung (Mo–So) für alle Wochen, die [first, last] berühren.
 
         Es zählt nur die Summe der Woche: Ist (Arbeit + Gutschriften) gegen Wochensoll.
+        Soll und Ist umfassen alle Tage im Beschäftigungszeitraum – auch vor dem Start des
+        Überstundenkontos (sonst stünde bei neu angelegten Personen oder später gesetztem
+        Überstunden-Start überall 0). Ob die Woche ins Überstundenkonto einfließt, sagt
+        `account` ("ja", "teilweise", "nein").
         """
         today = today or local_today()
         start = first - timedelta(days=first.weekday())
@@ -399,7 +410,9 @@ class Calculator:
         out = []
         for i in range(0, len(days), 7):
             wk = days[i:i + 7]
-            counted = [d for d in wk if d.counts]
+            counted = [d for d in wk if d.employed]
+            n_counts = sum(1 for d in counted if d.counts)
+            account = "ja" if n_counts == len(counted) else ("nein" if n_counts == 0 else "teilweise")
             target = sum(d.target for d in counted)
             worked = sum(d.net + d.credited for d in counted if d.date <= today)
             complete = wk[-1].date < today
@@ -412,6 +425,7 @@ class Calculator:
                 "complete": complete, "started": started,
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,
+                "account": account,
             })
         return out
 
@@ -438,6 +452,9 @@ class Calculator:
             "today": day.to_dict(),
             "balance_until_yesterday": bal["total"],
             "balance_including_today": bal["total"] + (day.diff if day.counts else 0),
+            # Beim Feierabend nachfragen, wenn heute noch keine Pause erfasst ist (weder mit
+            # „Pause“/„Weiterarbeiten“ gestempelt noch als Pausendauer ohne Uhrzeit)
+            "pause_fehlt": day.worked > 0 and day.breaks == 0,
         }
 
 
