@@ -1287,6 +1287,7 @@ function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/startsalden", "Überstunden-Start", "startsalden"],
     ["#/urlaub/start", "Urlaub-Start", "urlaubstart"],
     ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
+    ["#/urlaub/krankmeldungen", "Krankmeldung per E-Mail", "krankmail"],
     ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
@@ -1414,7 +1415,9 @@ async function viewAdminPerson(id) {
           <label>Benutzername<input name="username" value="${esc(u.username)}" required minlength="2" maxlength="50" pattern="[A-Za-z0-9ÄÖÜäöüß._\-]+" title="Buchstaben (auch ä, ö, ü, ß), Ziffern, Punkt, Unterstrich oder Bindestrich"></label>
           <label>Rolle<select name="role"><option value="employee" ${u.role === "employee" ? "selected" : ""}>Mitarbeitende</option>
             <option value="partner" ${u.role === "partner" ? "selected" : ""}>Partner</option></select></label>
-          <label>E-Mail (für spätere Benachrichtigungen)<input type="email" name="email" value="${esc(u.email || "")}"></label>
+          <label>E-Mail (dienstlich)<input type="email" name="email" value="${esc(u.email || "")}"></label>
+          <label>Weitere Absender (Krankmeldung)<input name="email_extra" value="${esc((u.email_extra || "").split("\n").join(", "))}"
+            placeholder="z. B. privat@web.de" title="Weitere Adressen, von denen Krankmeldungen per E-Mail kommen dürfen; mehrere mit Komma trennen"></label>
           <label>Personalnummer<input name="personnel_number" value="${esc(u.personnel_number || "")}"></label>
           <label>Eintritt<input type="date" name="entry_date" value="${esc(u.entry_date || "")}"></label>
           <label>Austritt<input type="date" name="exit_date" value="${esc(u.exit_date || "")}"></label>
@@ -1466,6 +1469,7 @@ async function viewAdminPerson(id) {
     try {
       await api("PUT", `/api/admin/users/${id}`, {
         username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value, email: f.email.value.trim() || null,
+        email_extra: f.email_extra.value.trim() || null,
         personnel_number: f.personnel_number.value.trim() || null, entry_date: f.entry_date.value || null,
         exit_date: f.exit_date.value || null, tracking_start: f.tracking_start.value,
         is_admin: f.is_admin.checked, active: f.active.checked,
@@ -1800,7 +1804,7 @@ function vacationTabs(active) {
   }
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
-  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"]);
+  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"], ["#/urlaub/krankmeldungen", "Krank per E-Mail", "krankmail"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function refreshPendingCount() {
@@ -1822,6 +1826,7 @@ async function viewVacation(parts) {
   if (parts[0] === "resturlaub") return viewVacExpiry();
   if (parts[0] === "start") return viewVacStart(parts[1] ? +parts[1] : null);
   if (parts[0] === "vertretung") return viewVacSubstitutions();
+  if (parts[0] === "krankmeldungen") return viewSickMails();
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   if (parts[0] === "antrag") return viewVacRequestPrint(+parts[1]);
   return viewVacPerson(state.me.id);
@@ -2520,6 +2525,77 @@ function isoMinusDay(iso) {
   const d = new Date(iso + "T12:00:00");
   d.setDate(d.getDate() - 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/* Krankmeldung per E-Mail: eingegangene Mails (Partner/Verwaltung), Postfach-Zugang (Verwaltung) */
+async function viewSickMails() {
+  if (!isBoss()) { app.innerHTML = `<div class="error">Nur für Partner und Verwaltung.</div>`; return; }
+  const [mails, s] = await Promise.all([api("GET", "/api/krankmail/mails"),
+    state.me.is_admin ? api("GET", "/api/krankmail/settings") : Promise.resolve(null)]);
+  const ST = { eingetragen: ["ok", "eingetragen"], verlaengert: ["ok", "verlängert"], unklar: ["warn", "bitte prüfen"],
+    unbekannt: ["bad", "unbekannter Absender"], ignoriert: ["", "keine Krankmeldung"] };
+  const rows = mails.map((m) => {
+    const [cls, label] = ST[m.status] || ["", m.status];
+    return `<tr><td>${esc(fmtDateTime(m.received_at))}</td>
+      <td>${m.user_name ? `<b>${esc(m.user_name)}</b><div class="muted small">${esc(m.sender)}</div>` : esc(m.sender || "–")}</td>
+      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div></td>
+      <td><details><summary>${esc(m.subject || "(ohne Betreff)")}</summary><div class="small" style="white-space:pre-wrap">${esc(m.body || "")}</div></details></td></tr>`;
+  }).join("");
+  const settings = s ? `<form class="card" id="kmset" style="max-width:720px">
+      <h2>Postfach für Krankmeldungen</h2>
+      <p class="muted small">Ein eigenes Postfach beim Mailanbieter, z. B. krank@kanzlei.de. Der Server holt die Mails im
+        eingestellten Abstand ab (nur lesen, nichts wird gelöscht oder als gelesen markiert). Er baut dazu nur selbst eine
+        Verbindung zum Mailserver auf; von außen bleibt er unerreichbar. Mails, die vor dem Einschalten eingegangen sind,
+        werden nicht verarbeitet.</p>
+      <label class="check"><input type="checkbox" name="aktiv" ${s.aktiv ? "checked" : ""}> Abruf eingeschaltet</label>
+      <div class="form-grid">
+        <label>IMAP-Server<input name="server" value="${esc(s.server)}" placeholder="z. B. imap.ionos.de"></label>
+        <label>Port (993 = SSL, 143 = STARTTLS)<input type="number" name="port" min="1" max="65535" value="${esc(s.port)}"></label>
+        <label>Benutzer (meist die Adresse)<input name="benutzer" value="${esc(s.benutzer)}" autocomplete="off"></label>
+        <label>Passwort<input type="password" name="passwort" autocomplete="new-password"
+          placeholder="${s.passwort_gesetzt ? "gespeichert – leer lassen = unverändert" : ""}"></label>
+        <label>Ordner<input name="ordner" value="${esc(s.ordner)}"></label>
+        <label>Abruf alle … Minuten<input type="number" name="minuten" min="1" max="60" value="${esc(s.minuten)}"></label>
+      </div>
+      <p class="muted small">Letzter Abruf: ${s.letzter_abruf ? esc(fmtDateTime(s.letzter_abruf)) : "noch keiner"}
+        ${s.letzter_fehler ? `<br><span class="neg">Letzter Fehler: ${esc(s.letzter_fehler)}</span>` : ""}</p>
+      <div class="error" hidden></div>
+      <div class="row"><button class="primary">Speichern</button><button type="button" id="kmtest">Verbindung testen</button></div>
+    </form>` : "";
+  app.innerHTML = `
+    <h1>Urlaub &amp; Abwesenheit</h1>${vacationTabs("krankmail")}
+    <div class="card">
+      <h2>Krankmeldungen per E-Mail</h2>
+      <p class="muted small">Wer eine Mail an das Krankmeldungs-Postfach schreibt (z. B. „Ich bin bis Freitag krank“), wird
+        automatisch als krank eingetragen; Partner und die Person bekommen eine Benachrichtigung. Erkannt werden Absender, die
+        bei der Person hinterlegt sind (Verwaltung › Person: E-Mail und weitere Absender). Ist der Zeitraum unklar oder der
+        Absender unbekannt, wird nichts eingetragen und die Partner werden gebeten zu prüfen.</p>
+      <div class="row" style="margin-bottom:.6rem"><span class="spacer"></span><button id="kmfetch">Jetzt abrufen</button></div>
+      ${mails.length ? `<div class="table-wrap"><table><thead><tr><th>Eingang</th><th>Von</th><th>Ergebnis</th><th>Mail</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : `<p class="muted">Noch keine Mails eingegangen.</p>`}
+    </div>${settings}`;
+  $("#kmfetch").onclick = async () => {
+    try { const r = await api("POST", "/api/krankmail/abrufen"); toast(r.neu ? `${r.neu} neue Mail(s) verarbeitet.` : "Keine neuen Mails."); viewSickMails(); }
+    catch (ex) { toast(ex.message, "error"); }
+  };
+  if (!s) return;
+  const f = $("#kmset");
+  const save = async () => {
+    await api("PUT", "/api/krankmail/settings", { aktiv: f.aktiv.checked, server: f.server.value.trim(),
+      port: parseInt(f.port.value || "993", 10), benutzer: f.benutzer.value.trim(),
+      passwort: f.passwort.value ? f.passwort.value : null, ordner: f.ordner.value.trim() || "INBOX",
+      minuten: parseInt(f.minuten.value || "5", 10) });
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await save(); toast("Gespeichert."); viewSickMails(); }
+    catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
+  };
+  $("#kmtest").onclick = async () => {
+    const err = $(".error", f); err.hidden = true;
+    try { await save(); const r = await api("POST", "/api/krankmail/test"); toast(r.message); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  };
 }
 
 async function viewVacSpecialDays() {

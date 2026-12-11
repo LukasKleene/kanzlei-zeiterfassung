@@ -433,3 +433,31 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Prüfung (für Mitarbeitende in ihrer eingeschränkten Fassung), Entscheidung und zwei
     Unterschriftenfelder (Mitarbeiter/in, Partner/in) für die Papierakte. Sehen darf ihn nur die
     Person selbst sowie Partner und Verwaltung.
+
+## Krankmeldung per E-Mail (0.2.33)
+
+102. **Krankmeldung per E-Mail** (Wunsch vom 11.12.2026, Abruf per IMAP von Alexander
+    bestätigt): Die Kanzlei legt beim Mailanbieter ein eigenes Postfach an (z. B.
+    krank@kanzlei.de). Der Server ruft es im eingestellten Abstand (Standard 5 Minuten) ab –
+    nur lesend, Mails bleiben ungelesen im Postfach. Er baut dazu selbst eine Verbindung zum
+    Mailserver auf; von außen bleibt er unerreichbar. Mails, die vor dem Einschalten
+    eingegangen sind, und Mails älter als 7 Tage werden nicht verarbeitet.
+103. **Zuordnung nur über hinterlegte Absender:** dienstliche E-Mail der Person und beliebig
+    viele weitere Adressen (z. B. privat, mit Komma getrennt). Unbekannte Absender werden nie eingetragen; sieht die
+    Mail nach einer Krankmeldung aus, werden die Partner gebeten zu prüfen (Werbung stört nicht).
+    Vermerkt der Mailanbieter eine fehlgeschlagene Absenderprüfung (DMARC/SPF), wird die Mail
+    wie ein unbekannter Absender behandelt.
+104. **Zeitraum** wird aus Betreff und Text gelesen: „heute“, „morgen“, Wochentage („bis
+    Freitag“, „bis nächsten Mittwoch“), „bis Ende der Woche“, Daten mit/ohne Jahr („14.12.“,
+    „15. Dezember“) und „vom … bis …“. Ohne Angabe: nur der Tag der Mail. Unklar (mehrere Daten
+    ohne „bis“, Beginn mehr als 14 Tage zurück/voraus, länger als 70 Tage, abgeschlossener
+    Monat) → nichts eintragen, Partner prüfen. Zitierte frühere Mails und Signaturen nach „--“
+    werden nicht gelesen. Erwähnt die Mail Kind, Tochter oder Sohn, wird „Kind krank“ eingetragen.
+105. **Verlängerung:** Schließt der neue Zeitraum an eine schon eingetragene Krankheit an
+    (auch über ein Wochenende) oder überschneidet sich, wird diese verlängert statt doppelt
+    eingetragen. Ganze Tage; halbe Tage per Mail gibt es nicht.
+106. **Benachrichtigung:** alle Partner und die Person selbst, im Programm (mit Mailtext-Auszug
+    für die Partner). Eine Antwort-Mail an den Absender folgt, wenn E-Mail-Versand kommt.
+    Partner und Verwaltung sehen alle eingegangenen Mails mit Ergebnis unter Urlaub › Krank per
+    E-Mail; Zugangsdaten pflegt nur die Verwaltung. Das Passwort steht in der Datenbank (und
+    damit in den Sicherungen) und wird in der Oberfläche nie angezeigt.

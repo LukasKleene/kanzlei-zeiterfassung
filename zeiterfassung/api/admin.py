@@ -5,6 +5,7 @@ Sondertage werden von den Partnern unter „Urlaub“ gepflegt (api/special_days
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from datetime import date
 
@@ -129,6 +130,7 @@ class UserCreate(BaseModel):
     username: str = Field(..., min_length=2, max_length=50, pattern=USERNAME_PATTERN)
     display_name: str = Field(..., min_length=2, max_length=100)
     email: str | None = None
+    email_extra: str | None = Field(None, max_length=1000)   # weitere Absender für Krankmeldungen
     personnel_number: str | None = None
     role: str = Field("employee", pattern="^(employee|partner)$")
     is_admin: bool = False
@@ -146,6 +148,7 @@ class UserUpdate(BaseModel):
     username: str | None = Field(None, min_length=2, max_length=50, pattern=USERNAME_PATTERN)
     display_name: str = Field(..., min_length=2, max_length=100)
     email: str | None = None
+    email_extra: str | None = Field(None, max_length=1000)
     personnel_number: str | None = None
     role: str = Field(..., pattern="^(employee|partner)$")
     is_admin: bool
@@ -176,7 +179,7 @@ class SettingsIn(BaseModel):
     korrektur_werktage: int = Field(3, ge=0, le=60)
 
 
-USER_FIELDS = ["id", "username", "display_name", "email", "personnel_number", "role", "is_admin",
+USER_FIELDS = ["id", "username", "display_name", "email", "email_extra", "personnel_number", "role", "is_admin",
                "active", "entry_date", "exit_date", "tracking_start", "must_change_password",
                "deleted_at"]
 
@@ -187,6 +190,20 @@ def _user_dict(row) -> dict:
     d["active"] = bool(d["active"])
     d["must_change_password"] = bool(d["must_change_password"])
     return d
+
+
+def _clean_addresses(raw: str | None) -> str | None:
+    """Weitere E-Mail-Adressen: eine je Zeile, klein geschrieben, ohne Doppelte."""
+    out: list[str] = []
+    for a in re.split(r"[\s,;]+", raw or ""):
+        a = a.strip().lower()
+        if not a:
+            continue
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a):
+            raise HTTPException(400, f"„{a}“ ist keine gültige E-Mail-Adresse.")
+        if a not in out:
+            out.append(a)
+    return "\n".join(out) or None
 
 
 def _iso(d: date | None) -> str | None:
@@ -284,6 +301,9 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
              to_db(now_utc())),
         )
         uid = cur.lastrowid
+        if data.email_extra:
+            c.execute("UPDATE users SET email_extra = ? WHERE id = ?",
+                      (_clean_addresses(data.email_extra), uid))
         row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
         for gid in group_ids:
             c.execute("INSERT INTO org_group_members (group_id, user_id) VALUES (?, ?)", (gid, uid))
@@ -318,6 +338,9 @@ def update_user(user_id: int, data: UserUpdate, user: CurrentUser = Depends(admi
              int(data.active), _iso(data.entry_date), _iso(data.exit_date),
              data.tracking_start.isoformat(), user_id),
         )
+        if "email_extra" in data.model_fields_set:
+            c.execute("UPDATE users SET email_extra = ? WHERE id = ?",
+                      (_clean_addresses(data.email_extra), user_id))
         if not data.active:
             c.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         new = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()

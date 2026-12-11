@@ -1,0 +1,206 @@
+"""Krankmeldung per E-Mail: Datumserkennung, Zuordnung, Eintragen, Verlängern."""
+
+from datetime import date
+from email.message import EmailMessage
+
+import pytest
+
+from zeiterfassung.krankmail import mail_text, parse_period, process_message
+
+FR = date(2026, 12, 11)   # Freitag
+MI = date(2026, 12, 9)    # Mittwoch
+
+
+@pytest.mark.parametrize("text,ref,expected", [
+    ("Ich bin heute krank.", MI, (MI, MI)),
+    ("Krankmeldung", MI, (MI, MI)),
+    ("Bin krank bis Freitag", MI, (MI, date(2026, 12, 11))),
+    ("bin bis einschließlich Freitag krank", MI, (MI, date(2026, 12, 11))),
+    ("Ich bin vom 14.12. bis 18.12. krank", FR, (date(2026, 12, 14), date(2026, 12, 18))),
+    ("krank 14.12.2026 - 16.12.2026", FR, (date(2026, 12, 14), date(2026, 12, 16))),
+    ("AU vom 28.12. bis 4.1.", date(2026, 12, 28), (date(2026, 12, 28), date(2027, 1, 4))),
+    ("Guten Morgen, ich bin bis Freitag krank", MI, (MI, FR)),
+    ("Mir geht es seit heute Morgen schlecht, bin krank", MI, (MI, MI)),
+    ("Ich bin morgen krank", MI, (date(2026, 12, 10), date(2026, 12, 10))),
+    ("krankgeschrieben bis 15. Dezember", FR, (FR, date(2026, 12, 15))),
+    ("bin bis nächsten Mittwoch krank", MI, (MI, date(2026, 12, 16))),
+    ("bin bis Ende der Woche krank", MI, (MI, FR)),
+    ("krank 14.12.-16.12.", FR, (date(2026, 12, 14), date(2026, 12, 16))),
+    ("Ich bin heute und morgen krank", MI, (MI, date(2026, 12, 10))),
+    ("Ich bin krank, ab 10.12. bis 11.12.", MI, (date(2026, 12, 10), date(2026, 12, 11))),
+])
+def test_parse_period(text, ref, expected):
+    assert parse_period(text, ref) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "Krank am 14.12. und 16.12.",          # zwei Daten ohne „bis“
+    "krank seit 01.11.",                    # zu weit zurück
+    "krank bis 30.06.2027",                 # zu lang
+])
+def test_parse_period_unclear(text):
+    assert isinstance(parse_period(text, FR), str)
+
+
+def test_mail_text_drops_quotes_and_html():
+    m = EmailMessage()
+    m.set_content("Bin bis Freitag krank.\n\n-----Ursprüngliche Nachricht-----\nVon: x\nkrank bis 30.12.")
+    assert mail_text(m) == "Bin bis Freitag krank."
+    h = EmailMessage()
+    h.set_content("<p>Bin heute <b>krank</b></p><br>&nbsp;Gru&szlig;", subtype="html")
+    assert "Bin heute  krank" in mail_text(h) and "Gruß" in mail_text(h)
+
+
+def _mail(sender, body, subject="Krankmeldung", date_hdr="Wed, 09 Dec 2026 07:12:00 +0100",
+          mid="<1@test>", auth=None):
+    m = EmailMessage()
+    m["From"] = sender
+    m["To"] = "krank@kanzlei.de"
+    m["Subject"] = subject
+    m["Date"] = date_hdr
+    m["Message-ID"] = mid
+    if auth:
+        m["Authentication-Results"] = auth
+    m.set_content(body)
+    return m.as_bytes()
+
+
+@pytest.fixture
+def setup(app, admin_api, make_user):
+    api, uid = make_user("mia")
+    _, pid = make_user("paul", role="partner")
+    r = admin_api.get("/api/admin/users")
+    me = next(u for u in r.json() if u["id"] == uid)
+    r = admin_api.put(f"/api/admin/users/{uid}", {
+        "display_name": "Mia", "email": "Mia@Kanzlei.de", "email_extra": "mia.privat@web.de, ",
+        "role": "employee", "is_admin": False, "active": True, "tracking_start": me["tracking_start"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["email_extra"] == "mia.privat@web.de"
+    return app.state.db, uid, pid, api
+
+
+def _absences(db, uid):
+    with db.conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT type_code, start_date, end_date, status FROM absences WHERE user_id = ? "
+            "ORDER BY start_date", (uid,))]
+
+
+def _notes(db, uid):
+    with db.conn() as c:
+        return [r["title"] for r in c.execute("SELECT title FROM notifications WHERE user_id = ?",
+                                              (uid,))]
+
+
+def test_enters_sick_leave_and_notifies(setup):
+    db, uid, pid, api = setup
+    with db.tx() as c:
+        r = process_message(c, _mail("Mia <mia.privat@WEB.de>", "Hallo, ich bin bis Freitag krank. Gruß Mia"))
+    assert r["status"] == "eingetragen"
+    assert _absences(db, uid) == [{"type_code": "krank", "start_date": "2026-12-09",
+                                   "end_date": "2026-12-11", "status": "genehmigt"}]
+    assert any("Krankmeldung per E-Mail: Mia 09.12.2026–11.12.2026" in t for t in _notes(db, pid))
+    assert any("ist eingetragen" in t for t in _notes(db, uid))
+    # dieselbe Mail ein zweites Mal: nichts passiert
+    with db.tx() as c:
+        assert process_message(c, _mail("mia@kanzlei.de", "bin bis Freitag krank"))["status"] == "doppelt"
+    # Verlängerung über das Wochenende hinweg
+    with db.tx() as c:
+        r = process_message(c, _mail("mia@kanzlei.de", "Leider noch bis Mittwoch krank.",
+                                     date_hdr="Fri, 11 Dec 2026 16:00:00 +0100", mid="<2@test>"))
+    assert r["status"] == "verlaengert"
+    assert _absences(db, uid)[0]["end_date"] == "2026-12-16" and len(_absences(db, uid)) == 1
+    # Partner sehen die Mails
+    rows = setup[3].get("/api/krankmail/mails")
+    assert rows.status_code == 403
+    with db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE entity = 'abwesenheit'").fetchone()[0] == 2
+
+
+def test_child_sick(setup):
+    db, uid, *_ = setup
+    with db.tx() as c:
+        process_message(c, _mail("mia@kanzlei.de", "Mein Kind ist krank, ich bleibe heute zu Hause."))
+    assert _absences(db, uid)[0]["type_code"] == "kind_krank"
+
+
+def test_unknown_sender_and_spam(setup):
+    db, uid, pid, _ = setup
+    with db.tx() as c:
+        r = process_message(c, _mail("fremd@example.com", "Ich bin heute krank"))
+        assert r["status"] == "unbekannt"
+        r2 = process_message(c, _mail("news@shop.de", "Tolle Angebote", subject="Newsletter", mid="<3@t>"))
+        assert r2["status"] == "unbekannt"
+    assert _absences(db, uid) == []
+    titles = _notes(db, pid)
+    assert sum("bitte prüfen" in t for t in titles) == 1      # Newsletter stört nicht
+
+
+def test_failed_sender_check(setup):
+    db, uid, *_ = setup
+    with db.tx() as c:
+        r = process_message(c, _mail("mia@kanzlei.de", "heute krank",
+                                     auth="mx.anbieter.de; spf=fail smtp.mailfrom=kanzlei.de; dmarc=fail"))
+    assert r["status"] == "unbekannt" and _absences(db, uid) == []
+
+
+def test_unclear_date_goes_to_partners(setup):
+    db, uid, pid, _ = setup
+    with db.tx() as c:
+        r = process_message(c, _mail("mia@kanzlei.de", "Krank am 10.12. und 14.12."))
+    assert r["status"] == "unklar" and _absences(db, uid) == []
+    assert any("bitte prüfen: Mia" in t for t in _notes(db, pid))
+
+
+def test_settings_api(admin_api):
+    r = admin_api.put("/api/krankmail/settings", {"aktiv": True, "server": "imap.example.de",
+                                                    "benutzer": "krank@kanzlei.de"})
+    assert r.status_code == 400                     # Passwort fehlt
+    r = admin_api.put("/api/krankmail/settings", {"aktiv": True, "server": "imap.example.de",
+                                                    "benutzer": "krank@kanzlei.de", "passwort": "geheim"})
+    assert r.status_code == 200, r.text
+    s = admin_api.get("/api/krankmail/settings").json()
+    assert s["aktiv"] and s["passwort_gesetzt"] and "passwort" not in s
+    # Passwort bleibt beim Speichern ohne Passwort erhalten
+    admin_api.put("/api/krankmail/settings", {"aktiv": False, "server": "imap.example.de",
+                                               "benutzer": "krank@kanzlei.de"})
+    assert admin_api.get("/api/krankmail/settings").json()["passwort_gesetzt"]
+    assert admin_api.get("/api/krankmail/mails").json() == []
+    audit = admin_api.get("/api/admin/settings")
+    assert "geheim" not in audit.text
+
+
+class FakeImap:
+    def __init__(self, mails):
+        self.mails = mails
+
+    def select(self, folder, readonly=False):
+        assert readonly
+        return "OK", [str(len(self.mails)).encode()]
+
+    def uid(self, cmd, *args):
+        if cmd == "SEARCH":
+            return "OK", [b" ".join(str(i + 1).encode() for i in range(len(self.mails)))]
+        assert args[1] == "(BODY.PEEK[])"
+        return "OK", [(b"1 (BODY[] {n}", self.mails[int(args[0]) - 1]), b")"]
+
+    def logout(self):
+        pass
+
+
+def test_poll_once(setup, admin_api, monkeypatch):
+    import zeiterfassung.krankmail as km
+    db, uid, *_ = setup
+    admin_api.put("/api/krankmail/settings", {"aktiv": True, "server": "imap.example.de",
+                                               "benutzer": "krank@kanzlei.de", "passwort": "x"})
+    with db.tx() as c:   # Einschalten liegt vor der Mail
+        c.execute("UPDATE settings SET value = '2026-12-01T00:00:00Z' WHERE key = 'krankmail_aktiv_seit'")
+    old = _mail("mia@kanzlei.de", "heute krank", date_hdr="Mon, 30 Nov 2026 07:00:00 +0100", mid="<alt@t>")
+    new = _mail("mia@kanzlei.de", "heute krank", mid="<neu@t>")
+    monkeypatch.setattr(km, "_connect", lambda s: FakeImap([old, new]))
+    r = admin_api.post("/api/krankmail/abrufen")
+    assert r.status_code == 200 and r.json()["neu"] == 1
+    assert admin_api.post("/api/krankmail/abrufen").json()["neu"] == 0
+    rows = admin_api.get("/api/krankmail/mails").json()
+    assert [m["status"] for m in rows] == ["eingetragen"]
+    assert _absences(db, uid)[0]["start_date"] == "2026-12-09"
