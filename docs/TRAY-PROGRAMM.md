@@ -104,7 +104,9 @@ zusätzlich die Installation für alle Benutzer.
 
 ### Hinweise für die IT
 
-- Gestartet wird `powershell.exe -ExecutionPolicy Bypass -File …Zeiterfassung-Tray.ps1`. Falls
+- Gestartet wird über `Zeiterfassung.vbs` (wscript), das `powershell.exe -ExecutionPolicy Bypass -File …Zeiterfassung-Tray.ps1`
+  ohne Fenster aufruft. So bleibt auch unter Windows 11 kein PowerShell-Fenster offen. Ältere
+  Installationen stellen ihre Verknüpfungen beim ersten Start selbst darauf um. Falls
   ein Virenscanner oder AppLocker PowerShell-Skripte blockiert, den Ordner
   `%LOCALAPPDATA%\Kanzlei-Zeiterfassung` bzw. `C:\Program Files\Kanzlei-Zeiterfassung` freigeben.
 - Beim Start wird ein kleiner Programmteil für die Windows-Meldungen (Herunterfahren, Sperren)
