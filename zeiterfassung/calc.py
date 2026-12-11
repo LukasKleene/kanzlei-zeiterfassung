@@ -80,6 +80,7 @@ class DayResult:
     net: int = 0
     diff: int = 0
     counts: bool = True          # zählt fürs Überstundenkonto
+    employed: bool = True        # zwischen Eintritt und Austritt (zählt für Soll/Ist-Summen)
     running: bool = False
     missing_end: bool = False
     first_start: datetime | None = None
@@ -210,7 +211,8 @@ class Calculator:
         r = DayResult(date=d)
         lo, hi = day_bounds_utc(d)
         tracking_start = date.fromisoformat(self.user["tracking_start"])
-        r.counts = self._employed(d) and d >= tracking_start
+        r.employed = self._employed(d)
+        r.counts = r.employed and d >= tracking_start
 
         # Soll
         sched = self.schedule_for(d)
@@ -326,6 +328,10 @@ class Calculator:
         """Wochenabrechnung (Mo–So) für alle Wochen, die [first, last] berühren.
 
         Es zählt nur die Summe der Woche: Ist (Arbeit + Gutschriften) gegen Wochensoll.
+        Soll und Ist umfassen alle Tage im Beschäftigungszeitraum – auch vor dem Start des
+        Überstundenkontos (sonst stünde bei neu angelegten Personen oder später gesetztem
+        Überstunden-Start überall 0). Ob die Woche ins Überstundenkonto einfließt, sagt
+        `account` ("ja", "teilweise", "nein").
         """
         today = today or local_today()
         start = first - timedelta(days=first.weekday())
@@ -334,7 +340,9 @@ class Calculator:
         out = []
         for i in range(0, len(days), 7):
             wk = days[i:i + 7]
-            counted = [d for d in wk if d.counts]
+            counted = [d for d in wk if d.employed]
+            n_counts = sum(1 for d in counted if d.counts)
+            account = "ja" if n_counts == len(counted) else ("nein" if n_counts == 0 else "teilweise")
             target = sum(d.target for d in counted)
             worked = sum(d.net + d.credited for d in counted if d.date <= today)
             complete = wk[-1].date < today
@@ -347,6 +355,7 @@ class Calculator:
                 "complete": complete, "started": started,
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,
+                "account": account,
             })
         return out
 

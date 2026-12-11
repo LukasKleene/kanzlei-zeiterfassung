@@ -47,7 +47,10 @@ Automatisch:
   protokolliert.
 - **Neue Fassungen** holt sich das Programm selbst vom Server (beim Start und alle 4 Stunden).
 
-Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an.
+Uhrzeiten lassen sich einfach eintippen, z. B. `0745` für 07:45.
+
+Beim ersten Start meldet man sich einmal mit Benutzername und Passwort der Zeiterfassung an
+(„Benutzername merken“ füllt den Namen beim nächsten Mal vor).
 Danach bleibt das Programm ein Jahr angemeldet (verschlüsselt im Windows-Benutzerprofil).
 Wer noch das vorläufige Passwort hat, legt zuerst im Browser ein eigenes fest.
 

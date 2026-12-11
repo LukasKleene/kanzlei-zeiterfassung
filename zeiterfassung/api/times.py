@@ -558,11 +558,13 @@ def month_report(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"), user_id: int
         "days": [d.to_dict() for d in days],
         "weeks": weeks,
         "totals": {
-            "target": sum(d.target for d in past if d.counts),
-            "worked": sum(d.net for d in past if d.counts),
-            "credited": sum(d.credited for d in past if d.counts),
+            # Soll/Ist über den ganzen Beschäftigungszeitraum (auch vor Start des
+            # Überstundenkontos); "diff" bleibt der Beitrag zum Überstundenkonto.
+            "target": sum(d.target for d in past if d.employed),
+            "worked": sum(d.net for d in past if d.employed),
+            "credited": sum(d.credited for d in past if d.employed),
             "diff": sum(d.diff for d in past if d.counts),
-            "target_full_month": sum(d.target for d in days if d.counts),
+            "target_full_month": sum(d.target for d in days if d.employed),
         },
         "balance": balance_end,
     }
