@@ -518,3 +518,28 @@ def test_ui_has_only_one_live_timer():
     assert m and m.group(1).index("stopTimer()") < m.group(1).index("setInterval(")
     clock = js[js.index("async function viewClock()"):]
     assert clock.index("stopTimer()") < clock.index('await api("GET", "/api/clock/status")')
+
+
+def test_week_totals_before_overtime_start(app, make_user):
+    """Wochensummen (Soll/Ist) erscheinen auch vor dem Start des Überstundenkontos –
+    vorher stand dort bei neu angelegten Personen 0 (Fehlermeldung 11.12.2026)."""
+    from datetime import date
+    from tests.test_calc import add, calc
+    _, uid = make_user(tracking_start="2026-11-19")   # Do
+    for d in (16, 17, 18, 19, 20):
+        add(app.state.db, uid, f"2026-11-{d}T08:00", f"2026-11-{d}T12:00")
+        add(app.state.db, uid, f"2026-11-{d}T12:30", f"2026-11-{d}T16:30")
+    c = calc(app, uid)
+    wk = c.weeks(date(2026, 11, 16), date(2026, 11, 16), today=date(2026, 11, 30))[0]
+    assert wk["target"] == 5 * 480 and wk["worked"] == 5 * 480 and wk["account"] == "teilweise"
+    wk = c.weeks(date(2026, 11, 9), date(2026, 11, 9), today=date(2026, 11, 30))[0]
+    assert wk["target"] == 5 * 480 and wk["worked"] == 0 and wk["account"] == "nein"
+    # Überstundenkonto zählt weiter erst ab Start (Do + Fr)
+    assert c.balance(date(2026, 11, 22))["days"] == 0
+
+
+def test_month_report_totals_before_overtime_start(make_user):
+    api, _ = make_user(tracking_start="2027-01-01")
+    rep = api.get("/api/report/month?monat=2026-11").json()
+    assert rep["totals"]["target_full_month"] > 0
+    assert all(w["target"] > 0 for w in rep["weeks"][1:-1])
