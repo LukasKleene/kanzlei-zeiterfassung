@@ -11,11 +11,13 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
-from .api import absences, admin, backups as backups_api, auth, corrections, org, partner, special_days, times, tray
+from .api import absences, admin, backups as backups_api, auth, corrections, krankmail as krankmail_api, org, partner, \
+    special_days, times, tray
 from .merge import merge_all
 from .backup import BackupManager, BackupThread
 from .config import Config, load_config
 from .db import Database
+from .krankmail import KrankMailThread
 from .security import generate_initial_password, hash_password
 from .timeutil import local_today, now_utc, to_db
 
@@ -69,13 +71,17 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        backup = None
+        backup = mail = None
         if start_backups:
             backup = BackupThread(backups)
             backup.start()
+            mail = KrankMailThread(db)     # tut nichts, solange der Abruf ausgeschaltet ist
+            mail.start()
         yield
         if backup:
             backup.stop_event.set()
+        if mail:
+            mail.stop_event.set()
 
     app = FastAPI(title="Kanzlei-Zeiterfassung", version=__version__, lifespan=lifespan,
                   docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
@@ -104,7 +110,8 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
         return response
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
-              org.router, special_days.router, corrections.router, backups_api.router, tray.router):
+              org.router, special_days.router, corrections.router, backups_api.router, tray.router,
+              krankmail_api.router):
         app.include_router(r)
 
     @app.get("/api/health")

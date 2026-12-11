@@ -373,6 +373,29 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE vacation_adjustments ADD COLUMN origin TEXT;
     """,
+    # ------------------------------------------------------------------ 10
+    # Krankmeldung per E-Mail: Der Server ruft ein Postfach ab (zeiterfassung/krankmail.py).
+    # users.email_extra: weitere Absender-Adressen einer Person (z. B. privat), eine je Zeile.
+    # sick_mails: jede abgeholte Mail mit Ergebnis – verhindert doppelte Verarbeitung und
+    # zeigt Partnern/Verwaltung, was mit einer Mail passiert ist.
+    """
+    ALTER TABLE users ADD COLUMN email_extra TEXT;
+    CREATE TABLE sick_mails (
+        id          INTEGER PRIMARY KEY,
+        message_key TEXT NOT NULL UNIQUE,      -- Message-ID (oder Ersatzschlüssel)
+        received_at TEXT NOT NULL,             -- Datum der Mail (UTC)
+        fetched_at  TEXT NOT NULL,
+        sender      TEXT,
+        subject     TEXT,
+        body        TEXT,                      -- Anfang des Mailtextes
+        status      TEXT NOT NULL CHECK (status IN
+                        ('eingetragen','verlaengert','unklar','unbekannt','ignoriert')),
+        user_id     INTEGER REFERENCES users(id),
+        absence_id  INTEGER REFERENCES absences(id),
+        note        TEXT                       -- Erklärung (z. B. was nicht erkannt wurde)
+    );
+    CREATE INDEX sick_mails_received ON sick_mails(received_at);
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
@@ -397,6 +420,15 @@ DEFAULT_SETTINGS = {
     "urlaub_verfall_stichtag": "03-31",
     # Mitarbeitende korrigieren eigene Zeiten nur so viele Werktage rückwirkend (0 = unbegrenzt)
     "korrektur_werktage": "3",
+    # Krankmeldung per E-Mail (IMAP-Abruf); Zugangsdaten setzt die Verwaltung
+    "krankmail_aktiv": "0",
+    "krankmail_server": "",
+    "krankmail_port": "993",
+    "krankmail_benutzer": "",
+    "krankmail_passwort": "",
+    "krankmail_ordner": "INBOX",
+    "krankmail_minuten": "5",
+    "krankmail_aktiv_seit": "",
 }
 
 
