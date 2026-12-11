@@ -497,7 +497,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     übergreifende Gruppen – erst nach ihrer Zusage für die Besetzung mit.
 
 
-## Abwesenheit für andere eintragen (0.2.35)
+## Abwesenheit für andere eintragen (0.2.36)
 
 111. **Für andere eintragen leicht auffindbar:** Partner und Verwaltung tragen Urlaub, Krankheit,
      Sonderurlaub usw. für andere über einen gemeinsamen Dialog mit Personenauswahl ein. Er ist
