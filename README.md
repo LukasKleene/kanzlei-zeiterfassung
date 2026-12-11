@@ -29,7 +29,7 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Partner-Übersicht**: wer arbeitet gerade, Tages- und Monatswerte, Überstundenstand, Hinweise.
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und
   warum, mit Ampel bei Unterschreitung der Mindestbesetzung; aktualisiert sich selbst.
-- **Monatsnachweis als PDF** (eine Seite, mit Unterschriftszeilen) zum Herunterladen.
+- **Monatsnachweis als PDF** (eine Seite, ohne Wochenenden ohne Arbeitszeit, Wochen mit Abstand getrennt) zum Herunterladen.
 - **Tägliche Datensicherung** (Ordner einstellbar, auch NAS; 30 Tage aufbewahrt) mit Liste der
   Sicherungen und Wiederherstellung per Knopf unter *Verwaltung › Datensicherung*.
 

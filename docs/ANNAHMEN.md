@@ -530,3 +530,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      Vertretung“) bei allen Empfängern gelöscht – egal, welcher Partner entschieden hat. Ergebnis-
      Nachrichten (genehmigt, abgelehnt, storniert, Vertretung steht fest usw.) bleiben. Beim Update
      werden alte Aufforderungen gelöscht, zu denen es für die Person nichts Offenes mehr gibt.
+115. **Arbeitszeitnachweis-PDF ohne Wochenenden und Unterschriften (11.12.2026):** Samstag und
+     Sonntag erscheinen im Monatsnachweis nur noch, wenn dort Arbeitszeit, eine Gutschrift oder ein
+     Hinweis erfasst ist – so geht keine Wochenendarbeit verloren. Die Wochen sind statt durch die
+     Wochenendzeilen durch einen größeren Abstand nach der Wochensumme getrennt. Die
+     Unterschriftszeilen am Ende entfallen (Wunsch Alexander).

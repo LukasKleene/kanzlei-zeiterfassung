@@ -242,6 +242,30 @@ def test_month_pdf(admin_api, make_user):
     assert other.get(f"/api/report/month.pdf?monat={month}&user_id={mia_id}").status_code == 403
 
 
+def test_month_pdf_ohne_wochenende_und_unterschrift():
+    """Sa/So ohne Zeit fehlen, mit Zeit bleiben sie; keine Unterschriftszeilen."""
+    from zeiterfassung.pdf import month_report_pdf
+
+    def day(date, wd, entries=()):
+        worked = 60 if entries else 0
+        return {"date": date, "weekday": wd, "target": 0 if wd in ("Sa", "So") else 480,
+                "worked": worked, "net": worked, "credited": 0, "breaks": 0, "entries": list(entries),
+                "holiday": None, "special": None, "absence": None, "hints": []}
+    e = {"start": "2026-11-07T10:00", "end": "2026-11-07T11:00"}
+    rep = {"month": "2026-11", "user": {"display_name": "Mia"}, "locked": False,
+           "days": [day("2026-11-05", "Do"), day("2026-11-06", "Fr"), day("2026-11-07", "Sa", [e]),
+                    day("2026-11-08", "So"), day("2026-11-09", "Mo")],
+           "weeks": [{"start": "2026-11-02", "end": "2026-11-08", "target": 2400, "complete": True,
+                      "started": True, "diff": 0, "open": 0, "worked": 60},
+                     {"start": "2026-11-09", "end": "2026-11-15", "target": 2400, "complete": False,
+                      "started": True, "diff": 0, "open": 2400, "worked": 0}],
+           "totals": {"target_full_month": 9600, "worked": 60, "credited": 0}}
+    pdf = month_report_pdf(rep, "Kanzlei")
+    assert b"(Sa 07.11.) Tj" in pdf and b"(So 08.11.) Tj" not in pdf
+    assert b"Unterschrift" not in pdf
+    assert pdf.count(b"(Woche ") == 2
+
+
 def test_clock_start_with_earlier_time(app, make_user):
     from datetime import datetime
     from zeiterfassung.config import TZ
