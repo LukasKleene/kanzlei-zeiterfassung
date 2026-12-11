@@ -330,6 +330,9 @@ def absence_request_pdf(a: dict) -> bytes:
     y = field(y, "Art", a["type_label"])
     y = field(y, "Zeitraum", period_text(a), bold=True)
     y = field(y, "Arbeitstage", fmt_days(a["days"]))
+    if a.get("overtime_minutes") is not None:
+        m = a["overtime_minutes"]
+        y = field(y, "Überstundenkonto", f"− {m // 60}:{m % 60:02d} Std. (kein Urlaubstag)")
     if a.get("comment"):
         y = field(y, "Bemerkung", a["comment"])
     created = a.get("created_at") or ""

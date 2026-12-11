@@ -1798,6 +1798,10 @@ function fmtDays(x) {
   return String(v).replace(".", ",");
 }
 function fmtHours(min) { return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} Std.`; }
+/* Überstundenabbau: kostet Stunden vom Überstundenkonto, keinen Urlaubstag */
+function overtimeText(min) {
+  return `Wird vom Überstundenkonto abgezogen: <b>${fmtHours(min || 0)}</b> – kein Urlaubstag.`;
+}
 const STATUS_BADGE = { beantragt: "warn", genehmigt: "ok", abgelehnt: "bad", storniert: "" };
 function statusBadge(s) { return `<span class="badge ${STATUS_BADGE[s] || ""}">${esc(s)}</span>`; }
 function period(a) {
@@ -1876,6 +1880,7 @@ async function viewVacRequestPrint(id) {
         ${field("Art", esc(a.type_label))}
         ${field("Zeitraum", `<b>${esc(period(a))}</b>`)}
         ${field("Arbeitstage", fmtDays(a.days))}
+        ${a.overtime_minutes != null ? field("Überstundenkonto", `− ${fmtHours(a.overtime_minutes)} (kein Urlaubstag)`) : ""}
         ${a.comment ? field("Bemerkung", esc(a.comment)) : ""}
         ${field("Beantragt am", `${esc(fmtDateTime(a.created_at))}${a.created_by !== a.user_id && a.created_by_name ? `, eingetragen von ${esc(a.created_by_name)}` : ""}`)}
         ${sub ? field("Vertretung", (sub.slots || []).map((sl) => `${esc(sl.text)}: ${esc(slotWho(sl))} – ${esc(SUB[sl.status] || "nicht angefragt")}`).join("<br>")) : ""}
@@ -1954,7 +1959,7 @@ async function viewVacPerson(uid) {
         <tbody>${list.map((a) => `<tr class="${["abgelehnt", "storniert"].includes(a.status) ? "off" : ""}">
           <td style="white-space:nowrap">${esc(period(a))}</td>
           <td>${esc(a.type_label)}${a.comment ? `<div class="muted small">${esc(a.comment)}</div>` : ""}</td>
-          <td class="num">${fmtDays(a.days)}</td>
+          <td class="num">${fmtDays(a.days)}${a.overtime_minutes != null ? `<div class="muted small" title="vom Überstundenkonto, kein Urlaubstag">− ${fmtHours(a.overtime_minutes)}</div>` : ""}</td>
           <td>${a.waiting_substitute ? `<span class="badge warn">wartet auf Vertretung</span>` : statusBadge(a.status)}${a.created_by !== a.user_id && a.created_by_name ? `<div class="muted small">eingetragen von ${esc(a.created_by_name)}</div>` : ""}
             ${substituteHtml(a)}</td>
           <td>${a.status === "beantragt" ? problemsHtml(a.problems) : ""}
@@ -2290,6 +2295,7 @@ async function absenceDialog({ userId, type, onDone, pick = false, date = null }
       let html = `<p><b>${fmtDays(r.days)} Arbeitstag${r.days === 1 ? "" : "e"}</b>${partial && r.minutes ? ` (${fmtHours(r.minutes)})` : ""}${t && !t.needs_approval ? " · wird ohne Genehmigung erfasst" : t ? " · braucht Genehmigung durch einen Partner" : ""}</p>`;
       if (r.errors.length) html += r.errors.map((e) => `<div class="error">${esc(e)}</div>`).join("");
       else {
+        if (t && !t.credits_target) html += `<div class="small">${overtimeText(r.minutes)}</div>`;
         if (t && t.counts_vacation) {
           html += Object.entries(r.after || {}).map(([y, a]) =>
             `<div class="small">Resturlaub ${esc(y)} nach diesem Antrag: <b class="${a.available < 0 ? "neg" : ""}">${fmtDays(a.available)}</b> Tage${a.will_expire
@@ -2347,6 +2353,7 @@ async function viewVacPending() {
           <span class="badge ${nProb ? "warn" : "ok"}">${nProb ? `${nProb} Problempunkt${nProb > 1 ? "e" : ""}` : "keine Problempunkte"}</span>
           <span class="spacer"></span><span class="muted small">beantragt ${esc(fmtDateTime(a.created_at))}</span></div>
         <p style="margin:.5rem 0"><b>${esc(period(a))}</b> · ${fmtDays(a.days)} Arbeitstag${a.days === 1 ? "" : "e"}
+          ${a.overtime_minutes != null ? ` · ${overtimeText(a.overtime_minutes)}` : ""}
           ${accs.map(([y, x]) => ` · Resturlaub ${esc(y)} nach Genehmigung: <b class="${x.available < 0 ? "neg" : ""}">${fmtDays(x.available)}</b>${x.will_expire
             ? ` <span class="muted small">(davon ${fmtDays(x.will_expire)} aus dem Vorjahr, verfallen am ${esc(fmtDate(x.expires))})</span>` : ""}`).join("")}</p>
         ${a.comment ? `<p class="muted">„${esc(a.comment)}“</p>` : ""}

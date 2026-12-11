@@ -427,3 +427,32 @@ def test_request_print_and_pdf(make_user):
               b"(Datum, Unterschrift Partner/in) Tj"):
         assert s in r.content, s
     assert paula.get("/api/absences/99999/antrag").status_code == 404
+
+
+def test_overtime_reduction_costs_hours_not_vacation(app, make_user):
+    """Überstundenabbau zieht keinen Urlaubstag ab, sondern die Sollzeit vom Überstundenkonto.
+    Ohne feste Tage kostet jeder Werktag 1/5 des Wochensolls – eine ganze Woche also genau das
+    Wochensoll, mit Feiertag entsprechend weniger (wie beim Wochensoll)."""
+    from zeiterfassung.calc import Calculator
+    eight = {"valid_from": "2020-01-01", "weekly_minutes": 480, "vacation_days_per_year": 30}
+    mia, mia_id = make_user("mia", schedule=eight)
+    paula, _ = make_user("paula", role="partner")
+    body = {"type_code": "ueberstundenabbau", "start_date": "2026-03-02", "end_date": "2026-03-08"}
+    r = mia.post("/api/absences/check", body).json()
+    assert r["minutes"] == 480 and r["after"] == {}
+    a = mia.post("/api/absences", body).json()
+    assert a["overtime_minutes"] == 480
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    # Pfingstmontag 25.05.2026: nur 4 Tage à 1:36 Std.
+    b = req(mia, "2026-05-25", "2026-05-29", type_code="ueberstundenabbau").json()
+    assert b["overtime_minutes"] == 384
+    paula.post(f"/api/absences/{b['id']}/decision", {"approve": True})
+    c = Calculator(connect(app.state.db.path), mia_id)
+    assert sum(d.diff for d in c.days(date(2026, 3, 2), date(2026, 3, 8))) == -480
+    assert sum(d.diff for d in c.days(date(2026, 5, 25), date(2026, 5, 31))) == -384
+    acc = person(app, mia_id).account(2026, today=date(2026, 12, 31))
+    assert acc["taken"] == 0 and acc["available"] == 30
+    assert paula.get(f"/api/absences/{a['id']}/antrag.pdf").status_code == 200
+    # Urlaub hat keine Überstunden-Angabe
+    u = req(mia, "2026-06-01", "2026-06-01").json()
+    assert u["overtime_minutes"] is None
