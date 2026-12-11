@@ -64,14 +64,29 @@ def test_no_question_when_break_already_stamped(app, make_user, morning):
     assert mia.get("/api/clock/status").json()["pause_fehlt"] is False
 
 
-def test_short_gap_is_no_break(app, make_user, morning):
+def test_stamped_pause_and_continue_counts_automatically(app, make_user, morning):
     mia, mia_id = make_user()
     today = local_today().isoformat()
-    _entry(app, mia_id, f"{today}T{_hm(morning - timedelta(hours=3))}",
-           f"{today}T{_hm(morning - timedelta(hours=2))}")
-    _entry(app, mia_id, f"{today}T{_hm(morning - timedelta(hours=2) + timedelta(minutes=5))}",
-           None)
-    assert mia.get("/api/clock/status").json()["pause_fehlt"] is True
+    a, b = morning - timedelta(hours=3), morning - timedelta(hours=2)
+    _entry(app, mia_id, f"{today}T{_hm(a)}", f"{today}T{_hm(b)}")
+    # kurze Pause (5 Min.) zählt auch – keine Nachfrage beim Feierabend
+    _entry(app, mia_id, f"{today}T{_hm(b + timedelta(minutes=5))}", None)
+    st = mia.get("/api/clock/status").json()
+    assert st["pause_fehlt"] is False
+    assert st["today"]["pauses"] == [{"von": f"{today}T{_hm(b)}",
+                                      "bis": f"{today}T{_hm(b + timedelta(minutes=5))}",
+                                      "minuten": 5}]
+    assert st["today"]["breaks"] == 5
+
+
+def test_pause_then_continue_via_clock(app, make_user, morning):
+    mia, mia_id = make_user()
+    today = local_today().isoformat()
+    _entry(app, mia_id, f"{today}T{_hm(morning - timedelta(hours=2))}",
+           f"{today}T{_hm(morning - timedelta(minutes=30))}")
+    st = mia.post("/api/clock/start", {"source": "web"}).json()
+    p = st["today"]["pauses"]
+    assert len(p) == 1 and p[0]["bis"] == st["running_since"] and p[0]["minuten"] >= 29
 
 
 def test_pause_button_ignores_pause_value(app, make_user, morning):

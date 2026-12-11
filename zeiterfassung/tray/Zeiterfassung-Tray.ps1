@@ -679,7 +679,13 @@ function Do-Start([string]$at) {
         if ($at) { $body.start = $at }
         $script:Status = Invoke-Api 'POST' '/api/clock/start' $body
         Update-Ui
-        Show-Balloon $(if ($at) { "Arbeitszeit läuft seit $at Uhr." } else { 'Arbeitszeit läuft.' })
+        $text = if ($at) { "Arbeitszeit läuft seit $at Uhr." } else { 'Arbeitszeit läuft.' }
+        # Weiterarbeiten nach „Pause“: die Unterbrechung ist automatisch als Pause erfasst
+        if ((Has-Prop $script:Status.today 'pauses') -and $script:Status.today.pauses) {
+            $p = @($script:Status.today.pauses | Where-Object { $_.bis -eq $script:Status.running_since }) | Select-Object -First 1
+            if ($p) { $text += " Pause $($p.minuten) Min. erfasst." }
+        }
+        Show-Balloon $text
     } catch {
         Show-Balloon $_.Exception.Message 'Error'
         Refresh-Status

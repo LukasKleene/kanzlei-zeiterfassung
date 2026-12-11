@@ -98,9 +98,9 @@ def suggestion(c: sqlite3.Connection, user_id: int, row, now: datetime | None = 
         "beginn": to_local_str(start),
         "ende_vorschlag": to_local_str(end.replace(second=0)),
         "pause_vorschlag": pause,
-        # Schon erfasste Pause des Tages (Unterbrechungen ab 15 Min. + Dauer). 0 = Pause
+        # Schon erfasste Pause des Tages (gestempelte Unterbrechungen + Dauer). 0 = Pause
         # nachfragen; leer lassen bedeutet keine Pause.
-        "pause_bisher": d.qualifying_breaks,
+        "pause_bisher": d.breaks,
         "soll": d.target,
         "bereits_erfasst": d.net,
         "ausserhalb_frist": first is not None and day < first,

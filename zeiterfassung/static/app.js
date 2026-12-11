@@ -56,6 +56,10 @@ function entryEnd(e) {
   if (e.missing_end) return `<span class="warn-text">Ende fehlt</span>`;
   return e.running ? "läuft" : esc(timeOf(e.end));
 }
+/** Gestempelte Pause, die direkt nach Abschnitt e beginnt (Pause … Weiterarbeiten). */
+function pauseAfter(day, e) {
+  return e.end ? (day.pauses || []).find((p) => p.von === e.end) : null;
+}
 function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -357,7 +361,8 @@ async function viewClock() {
       <a class="card stat stat-link" href="#/urlaub" id="ovVacation"><div class="label">Resturlaub ${todayIso().slice(0, 4)}</div>
         <div class="value">…</div><div class="muted small">&nbsp;</div></a>
       <div class="card stat"><div class="label">Pausen heute</div><div class="value">${fmtMin(t.breaks)}</div>
-        ${t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
+        ${t.break_duration && t.breaks > t.break_duration ? `<div class="muted small">gestempelt ${fmtMin(t.breaks - t.break_duration)} · ohne Uhrzeit ${fmtMin(t.break_duration)}</div>`
+          : t.break_duration ? `<div class="muted small">davon ohne Uhrzeit: ${fmtMin(t.break_duration)}</div>` : ""}
         <button class="link small" data-act="pause">${t.break_duration ? "Pause ändern" : "+ Pause eintragen"}</button></div>
     </div>
     <div class="grid overview" id="overview"></div>
@@ -366,7 +371,9 @@ async function viewClock() {
         <button data-act="add">+ Zeit nachtragen</button></div>
       ${t.entries.length ? `<table><tbody>${t.entries.map((e) => `
         <tr><td class="entry-chip">${e.start.slice(0, 10) !== t.date ? esc(fmtDate(e.start.slice(0, 10)).slice(0, 6)) + " " : ""}${esc(timeOf(e.start))} – ${entryEnd(e)}</td>
-            <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>`).join("")}
+            <td style="text-align:right"><button class="link" data-edit="${e.id}">Korrigieren</button></td></tr>
+        ${(() => { const p = pauseAfter(t, e); return p ? `<tr class="pause-row"><td class="entry-chip muted">Pause ${esc(timeOf(p.von))} – ${esc(timeOf(p.bis))}</td>
+            <td class="muted" style="text-align:right">${p.minuten} Min.</td></tr>` : ""; })()}`).join("")}
         </tbody></table>` : `<p class="muted">Heute noch keine Zeiten erfasst.</p>`}
       <p class="muted small">Haben Sie schon vor dem Rechnerstart gearbeitet oder vergessen zu stempeln?
         Über „Zeit nachtragen“ bzw. „Korrigieren“ können Sie das selbst eintragen.
@@ -396,8 +403,11 @@ async function viewClock() {
     const body = { source: "web" };
     if (at && at.value && startEdited) body.start = at.value;   // geänderter Beginn
     try {
-      await api("POST", "/api/clock/start", body);
-      toast(body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.");
+      const after = await api("POST", "/api/clock/start", body);
+      // Weiterarbeiten nach „Pause“: die Unterbrechung ist automatisch als Pause erfasst
+      const p = (after.today.pauses || []).find((x) => x.bis === after.running_since);
+      toast((body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.")
+        + (p ? ` Pause ${p.minuten} Min. erfasst.` : ""));
     } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
@@ -829,7 +839,10 @@ async function viewMonth() {
         ${label ? `<div><span class="badge">${esc(label)}</span></div>` : ""}</td>
       <td><div class="entries">${d.entries.map((e) => canEdit
           ? `<button class="link entry-chip" data-entry='${esc(JSON.stringify(e))}'>${esc(timeOf(e.start))}–${entryEnd(e)}</button>`
-          : `<span class="entry-chip">${esc(timeOf(e.start))}–${entryEnd(e)}</span>`).join("")}
+          : `<span class="entry-chip">${esc(timeOf(e.start))}–${entryEnd(e)}</span>`).map((h, i) => {
+            const p = pauseAfter(d, d.entries[i]);
+            return p ? `${h}<span class="muted small pause-chip">Pause ${p.minuten} Min.</span>` : h;
+          }).join("")}
         ${canEdit && d.date <= today ? `<button class="link small" data-add="${d.date}">+ nachtragen</button>
           <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
