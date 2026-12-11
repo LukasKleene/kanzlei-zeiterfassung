@@ -504,6 +504,21 @@ async function loadOverview() {
     </div>`);
   }
 
+  // Partner/Verwaltung: Abwesenheit für andere direkt von der Startseite eintragen
+  if (isBoss()) {
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Für andere eintragen</h2><a href="#/urlaub/kalender" class="small">Kalender</a></div>
+      <p class="muted small" style="margin-top:0">Urlaub, Krankheit oder Sonderurlaub einer Person eintragen – die Person wählen Sie im nächsten Schritt.</p>
+      <div class="enter-abs">
+        <button type="button" class="primary" data-enter-abs data-type="urlaub">Urlaub</button>
+        <button type="button" data-enter-abs data-type="krank">Krankheit</button>
+        <button type="button" data-enter-abs data-type="sonderurlaub">Sonderurlaub</button>
+        <button type="button" data-enter-abs data-type="">Andere …</button>
+      </div>
+      ${partner ? `<p class="muted small" style="margin-bottom:0">Als Partner gilt Ihr Eintrag sofort als genehmigt.</p>` : ""}
+    </div>`);
+  }
+
   // Partner: Kurzblick Anwesenheit je Gruppe
   if (pres) {
     const groups = pres.groups.filter((g) => g.total);
@@ -1430,6 +1445,7 @@ async function viewAdminPerson(id) {
           <button type="button" id="reset">Passwort zurücksetzen …</button>
           <a class="btn" href="#/zeiten?user=${u.id}">Zeiten ansehen</a>
           <a class="btn" href="#/urlaub/person/${u.id}">Urlaubskonto</a>
+          <button type="button" data-enter-abs data-user="${u.id}" data-type="urlaub">Urlaub/Krankheit eintragen</button>
           ${u.id !== state.me.id ? `<button type="button" class="danger" id="delperson">Person löschen …</button>` : ""}</div>
       </form>
     </div>
@@ -1810,7 +1826,8 @@ function vacationTabs(active) {
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
   if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"], ["#/urlaub/krankmeldungen", "Krank per E-Mail", "krankmail"]);
-  return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+  return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}
+    ${isBoss() ? `<span class="spacer"></span><button type="button" class="primary small tabs-action" data-enter-abs>+ Für andere eintragen</button>` : ""}</nav>`;
 }
 async function refreshPendingCount() {
   try {
@@ -1912,7 +1929,9 @@ async function viewVacPerson(uid) {
       ${own ? `<button class="primary" data-new="urlaub">Urlaub beantragen</button>
                <button data-new="krank">Krankheit melden</button>
                <button data-new="">Andere Abwesenheit</button>`
-            : isBoss() ? `<button class="primary" data-new="">Abwesenheit eintragen</button>` : ""}
+            : isBoss() ? `<button class="primary" data-enter-abs data-user="${uid}" data-type="urlaub">Urlaub eintragen</button>
+               <button data-enter-abs data-user="${uid}" data-type="krank">Krankheit eintragen</button>
+               <button data-enter-abs data-user="${uid}" data-type="">Andere Abwesenheit</button>` : ""}
     </div>
     ${!acc.tracked ? `<div class="info">Für ${year} wird noch kein Urlaubskonto geführt (Erfassung beginnt ${esc(String(year + 1))} oder später).</div>` : ""}
     ${acc.tracked && !acc.has_vacation_days ? `<div class="hint">Im Sollzeit-Modell sind keine Urlaubstage pro Jahr hinterlegt – bitte an die Verwaltung wenden.</div>` : ""}
@@ -2179,22 +2198,32 @@ async function viewVacSubstitutions() {
 }
 
 /* Dialog: Urlaub beantragen / Krankheit melden / andere Abwesenheit – mit Live-Prüfung */
-async function absenceDialog({ userId, type, onDone }) {
+/* pick = true (nur Partner/Verwaltung): Person im Dialog wählbar; userId vorbelegt oder leer.
+   date: vorbelegter Tag (z. B. Klick im Kalender). */
+async function absenceDialog({ userId, type, onDone, pick = false, date = null }) {
   if (!state.absenceTypes) state.absenceTypes = await api("GET", "/api/absence-types");
   const types = state.absenceTypes;
-  const forOther = userId !== state.me.id;
+  pick = pick && isBoss();
+  const people = pick ? (await api("GET", "/api/people")).filter((p) => p.active || p.id === userId) : [];
+  let uid = pick ? (userId || null) : userId;
+  const forOther = () => uid !== null && uid !== state.me.id;
   const t0 = types.find((t) => t.code === type);
-  const title = forOther ? "Abwesenheit eintragen" : type === "urlaub" ? "Urlaub beantragen"
+  const tl = (t0 ? t0.label : "Abwesenheit");
+  const title = pick ? `${tl} eintragen` : forOther() ? "Abwesenheit eintragen" : type === "urlaub" ? "Urlaub beantragen"
     : type === "krank" ? "Krankheit melden" : "Abwesenheit";
+  const otherInfo = () => forOther() ? `Sie tragen für eine andere Person ein. ${isPartner()
+    ? "Als Partner gilt der Eintrag sofort als genehmigt." : "Genehmigungspflichtige Arten gehen den Partnern zur Entscheidung zu."}` : "";
+  const day = date || todayIso();
   const dlg = openDialog({
     title,
     body: `
-      ${forOther ? `<div class="info">Sie tragen für eine andere Person ein. ${state.me.role === "partner"
-        ? "Als Partner gilt der Eintrag sofort als genehmigt." : "Genehmigungspflichtige Arten gehen den Partnern zur Entscheidung zu."}</div>` : ""}
+      ${pick ? `<label>Für wen?<select name="who" required><option value="">– Person wählen –</option>${people.map((p) =>
+        `<option value="${p.id}" ${p.id === uid ? "selected" : ""}>${esc(p.display_name)}${p.id === state.me.id ? " (ich)" : ""}${p.active ? "" : " (inaktiv)"}</option>`).join("")}</select></label>` : ""}
+      <div class="info" id="otherinfo" ${forOther() ? "" : "hidden"}>${otherInfo()}</div>
       <label>Art<select name="type">${types.map((t) => `<option value="${esc(t.code)}" ${t.code === (t0 ? t0.code : (type || "urlaub")) ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>
       <div class="form-grid">
-        <label>von<input type="date" name="start" value="${todayIso()}" required></label>
-        <label>bis<input type="date" name="end" value="${todayIso()}" required></label>
+        <label>von<input type="date" name="start" value="${day}" required></label>
+        <label>bis<input type="date" name="end" value="${day}" required></label>
       </div>
       <label class="check small" style="margin:0"><input type="checkbox" name="hourly"> nicht ganztägig (Uhrzeit angeben, z. B. halber Tag)</label>
       <div class="form-grid" id="hours" hidden>
@@ -2204,14 +2233,16 @@ async function absenceDialog({ userId, type, onDone }) {
       <p class="muted small" id="hourshint" hidden></p>
       <label style="margin-top:.7rem">Bemerkung (optional)<input name="comment" maxlength="1000"></label>
       <div id="preview" class="muted small">Zeitraum wählen …</div>`,
-    submitLabel: "Absenden",
+    submitLabel: pick ? "Eintragen" : "Absenden",
     onSubmit: async (f) => {
+      if (pick && !uid) throw new Error("Bitte zuerst die Person wählen.");
       const body = { ...readAbs(f), ...readSub(need, subChoices) };
       if (body._incomplete) throw new Error("Bitte bei „nicht ganztägig“ die Uhrzeiten von und bis angeben.");
       delete body._incomplete;
       const r = await api("POST", "/api/absences", body);
       toast(r.waiting_substitute ? "Antrag gestellt – zuerst muss die Vertretung bestätigen, danach geht er an die Partner."
-        : r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt." : "Eingetragen.");
+        : r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt."
+        : forOther() ? `Eingetragen für ${r.user_name}.` : "Eingetragen.");
       state.pendingCount = undefined;
       onDone();
     },
@@ -2225,7 +2256,7 @@ async function absenceDialog({ userId, type, onDone }) {
       // ein Tag: von–bis; mehrere Tage: erster Tag erst ab, letzter Tag nur bis
       start_time: hourly && form.st.value ? form.st.value : null,
       end_time: hourly && form.et.value ? form.et.value : null,
-      comment: form.comment.value.trim() || null, ...(forOther ? { user_id: userId } : {}),
+      comment: form.comment.value.trim() || null, ...(forOther() ? { user_id: uid } : {}),
       ...(single && hourly && (!form.st.value || !form.et.value) ? { _incomplete: true } : {}),
     };
   };
@@ -2244,6 +2275,7 @@ async function absenceDialog({ userId, type, onDone }) {
   let need = null;          // Vertretung nötig? (aus der Prüfung)
   const subChoices = {};    // gewählte Vertretungen je Zeitbereich bleiben beim erneuten Prüfen erhalten
   const check = async () => {
+    if (pick && !uid) { preview.className = "muted small"; preview.textContent = "Bitte die Person wählen …"; need = null; return; }
     if (!f.start.value || !f.end.value) return;
     if (f.end.value < f.start.value) f.end.value = f.start.value;
     syncHours();
@@ -2274,8 +2306,30 @@ async function absenceDialog({ userId, type, onDone }) {
     } catch (e) { if (my === seq) { preview.className = "error"; preview.textContent = e.message; } }
   };
   ["type", "start", "end", "hourly", "st", "et"].forEach((n) => f[n].addEventListener("change", check));
+  if (pick) {
+    f.who.addEventListener("change", () => {
+      uid = f.who.value ? +f.who.value : null;
+      const box = $("#otherinfo", dlg);
+      box.hidden = !forOther();
+      box.textContent = otherInfo();
+      Object.keys(subChoices).forEach((k) => delete subChoices[k]);   // Vertretung hängt an der Person
+      check();
+    });
+    if (!uid) f.who.focus();
+    else f.type.focus();
+  }
   check();
 }
+
+/* Partner/Verwaltung: Knöpfe mit data-enter-abs öffnen überall den Eintragen-Dialog mit Personenauswahl.
+   data-user, data-type, data-date belegen vor. */
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-enter-abs]");
+  if (!b || !state.me || !isBoss()) return;
+  e.preventDefault();
+  absenceDialog({ pick: true, userId: b.dataset.user ? +b.dataset.user : null, type: b.dataset.type || "",
+    date: b.dataset.date || null, onDone: () => route() });
+});
 
 /* Partner: offene Anträge entscheiden */
 async function viewVacPending() {
@@ -2449,6 +2503,7 @@ async function viewVacCalendar() {
   // ohne Monatsangabe: zuletzt angesehener Monat bzw. Monat der letzten Genehmigung
   const month = query().monat || state.calMonth || todayIso().slice(0, 7);
   state.calMonth = month;
+  const boss = isBoss();
   const [cal] = await Promise.all([api("GET", `/api/vacation/calendar?monat=${month}`), refreshPendingCount()]);
   const today = todayIso();
   const link = (m) => `#/urlaub/kalender?monat=${m}`;
@@ -2464,18 +2519,22 @@ async function viewVacCalendar() {
     <div class="card table-wrap"><table class="cal">
       <thead><tr><th>Name</th>${cal.days.map((d) => `<th class="${d.weekday >= 5 || d.holiday ? "we" : ""} ${d.date === today ? "today" : ""}"
         title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}${d.special && !d.holiday ? `<br><span class="cal-cell c-kanzlei" style="min-width:0">★</span>` : ""}</th>`).join("")}</tr></thead>
-      <tbody>${cal.users.map((u) => `<tr><td class="name">${esc(u.display_name)}</td>${cal.days.map((d) => {
+      <tbody>${cal.users.map((u) => `<tr><td class="name">${boss ? `<a href="#/urlaub/person/${u.id}?jahr=${month.slice(0, 4)}">${esc(u.display_name)}</a>` : esc(u.display_name)}</td>${cal.days.map((d) => {
         const c = u.cells[d.date];
         const work = u.workdays.includes(d.date);
         const sp = (u.specials || {})[d.date];
         if (!c && sp) return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell c-kanzlei"
           title="${esc(sp.l)}${sp.h ? " – halber Tag" : " – frei"}">★${sp.h ? "½" : ""}</span></td>`;
-        if (!c) return `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
+        if (!c) return work && boss
+          ? `<td class="add ${d.date === today ? "today" : ""}" data-enter-abs data-user="${u.id}" data-date="${d.date}" data-type="urlaub"
+              title="${esc(u.display_name)}, ${esc(fmtDate(d.date))}: Abwesenheit eintragen"></td>`
+          : `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
         return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
           title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
       }).join("")}</tr>`).join("")}</tbody></table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
-    <p class="muted small">${cal.full ? "Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
+    <p class="muted small">${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
+      ? " Klick auf ein leeres Feld trägt für diese Person an diesem Tag Urlaub, Krankheit o. Ä. ein; Klick auf den Namen öffnet das Urlaubskonto." : ""}`
       : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();

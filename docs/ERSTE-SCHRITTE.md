@@ -62,4 +62,10 @@
   Problempunkten, Resturlaub danach und Links zu Kalender und Urlaubskonto; **Genehmigen** oder
   **Ablehnen** (mit Begründung). **Jahresübersicht**: Anspruch, Übertrag, genommen, geplant,
   beantragt, Rest und Krankheitstage aller Personen. **Kalender**: wer wann abwesend ist.
+- **Für andere eintragen** (Partner und Verwaltung), z. B. wenn jemand telefonisch krank meldet:
+  auf der Startseite in der Karte „Für andere eintragen“ **Urlaub**, **Krankheit** oder
+  **Sonderurlaub** wählen, dann die Person. Dasselbe geht oben rechts auf allen Urlaub-Seiten
+  (**+ Für andere eintragen**) und im **Kalender** per Klick auf das leere Feld der Person am
+  gewünschten Tag. Auch stundenweise („nicht ganztägig“). Einträge eines Partners gelten sofort
+  als genehmigt; die Person bekommt eine Benachrichtigung.
 - Urlaub, Krankheit usw. werden in **Meine Zeiten** als erfüllte Sollzeit gezählt.

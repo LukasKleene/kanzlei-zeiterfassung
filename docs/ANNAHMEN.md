@@ -496,3 +496,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Gruppe übergreifend einsetzbar zu machen. Sie werden nicht Mitglied und zählen – wie
     übergreifende Gruppen – erst nach ihrer Zusage für die Besetzung mit.
 
+
+## Abwesenheit für andere eintragen (0.2.35)
+
+111. **Für andere eintragen leicht auffindbar:** Partner und Verwaltung tragen Urlaub, Krankheit,
+     Sonderurlaub usw. für andere über einen gemeinsamen Dialog mit Personenauswahl ein. Er ist
+     erreichbar über die Startseiten-Karte „Für andere eintragen“, den Knopf „+ Für andere
+     eintragen“ auf allen Urlaub-Seiten, einen Klick auf ein leeres Arbeitstag-Feld im Kalender
+     (Person und Tag vorbelegt), die Knöpfe im Urlaubskonto einer Person und „Urlaub/Krankheit
+     eintragen“ bei der Person in der Verwaltung. Regeln wie bisher: Einträge eines Partners
+     gelten sofort als genehmigt, Einträge der Verwaltung gehen bei genehmigungspflichtigen
+     Arten (ggf. nach Bestätigung der Vertretung) an die Partner; die Person wird benachrichtigt.
+     Im Auswahlfeld stehen nur aktive Personen; die eigene Person ist mit „(ich)“ wählbar.
