@@ -5,6 +5,7 @@ Sondertage werden von den Partnern unter „Urlaub“ gepflegt (api/special_days
 from __future__ import annotations
 
 import json
+import sqlite3
 import unicodedata
 from datetime import date
 
@@ -391,23 +392,35 @@ def delete_user(user_id: int, data: ConfirmIn, user: CurrentUser = Depends(admin
                   "decided_by = ?, decision_note = 'Person gelöscht' WHERE user_id = ? "
                   "AND status = 'beantragt'", (now, user.id, user_id))
         # Offene Vertretungsanfragen an diese Person: aus der Auswahl nehmen
-        for a in c.execute("""SELECT a.id, a.user_id, a.sub_pool, a.start_date, a.end_date
-                              FROM absences a WHERE a.status = 'beantragt'
-                              AND a.sub_status = 'offen'""").fetchall():
-            pool = json.loads(a["sub_pool"] or "[]")
+        c.execute("DELETE FROM org_group_support_users WHERE user_id = ?", (user_id,))
+        touched: dict[int, sqlite3.Row] = {}
+        for sl in c.execute("""SELECT s.id, s.pool, a.id AS absence_id, a.user_id,
+                                      a.start_date, a.end_date
+                               FROM absence_sub_slots s JOIN absences a ON a.id = s.absence_id
+                               WHERE a.status = 'beantragt' AND s.status = 'offen'""").fetchall():
+            pool = json.loads(sl["pool"] or "[]")
             if user_id not in pool:
                 continue
             pool = [u for u in pool if u != user_id]
             if pool:
-                c.execute("UPDATE absences SET sub_pool = ? WHERE id = ?", (json.dumps(pool), a["id"]))
+                c.execute("UPDATE absence_sub_slots SET pool = ?, team = ?, user_id = ? WHERE id = ?",
+                          (json.dumps(pool), int(len(pool) > 1),
+                           pool[0] if len(pool) == 1 else None, sl["id"]))
             else:
-                c.execute("UPDATE absences SET sub_status = 'abgelehnt', sub_pool = '[]', "
-                          "sub_at = ?, sub_note = 'Person gelöscht' WHERE id = ?", (now, a["id"]))
-                notify(c, [a["user_id"]], kind="vertretung_abgelehnt",
-                       title=f"{old['display_name']} kann Sie nicht mehr vertreten "
-                             f"({a['start_date']} – {a['end_date']})",
-                       body="Die Person wurde gelöscht. Bitte eine andere Vertretung anfragen.",
-                       link="#/urlaub")
+                c.execute("UPDATE absence_sub_slots SET status = 'abgelehnt', pool = '[]', "
+                          "user_id = NULL, at = ?, note = 'Person gelöscht' WHERE id = ?",
+                          (now, sl["id"]))
+                touched[sl["absence_id"]] = sl
+        for aid, a in touched.items():
+            st = {r[0] for r in c.execute("SELECT status FROM absence_sub_slots WHERE absence_id = ?",
+                                          (aid,))}
+            c.execute("UPDATE absences SET sub_status = ? WHERE id = ?",
+                      ("offen" if "offen" in st else "abgelehnt", aid))
+            notify(c, [a["user_id"]], kind="vertretung_abgelehnt",
+                   title=f"{old['display_name']} kann Sie nicht mehr vertreten "
+                         f"({a['start_date']} – {a['end_date']})",
+                   body="Die Person wurde gelöscht. Bitte eine andere Vertretung anfragen.",
+                   link="#/urlaub")
         c.execute("UPDATE users SET active = 0, deleted_at = ?, deleted_by = ? WHERE id = ?",
                   (now, user.id, user_id))
         new = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -622,7 +635,8 @@ def put_startsalden(rows: list[StartsaldoRow], user: CurrentUser = Depends(admin
 # Reihenfolge wegen Fremdschlüsseln: abhängige Tabellen zuerst.
 # Werte: Bezeichnung im Änderungsprotokoll.
 MOVEMENT_TABLES = {"notifications": "benachrichtigungen", "correction_requests": "korrekturantraege",
-                   "absences": "abwesenheiten", "day_breaks": "pausen_ohne_uhrzeit",
+                   "absence_sub_slots": "vertretungen", "absences": "abwesenheiten",
+                   "day_breaks": "pausen_ohne_uhrzeit",
                    "time_entries": "zeiteintraege", "vacation_expiry_notices": "resturlaub_hinweise",
                    "export_runs": "exporte", "period_locks": "monatsabschluesse"}
 START_TABLES = {"overtime_bookings": "ueberstunden_buchungen",
@@ -663,7 +677,7 @@ def reset_test_data(data: ResetIn, request: Request, user: CurrentUser = Depends
         c.execute("UPDATE users SET deleted_by = NULL")
         for uid in gone:
             for t in ("sessions", "work_schedules", "check_rules", "org_group_members",
-                      "overtime_bookings", "vacation_adjustments"):
+                      "org_group_support_users", "overtime_bookings", "vacation_adjustments"):
                 c.execute(f"DELETE FROM {t} WHERE user_id = ?", (uid,))
             for t in ("work_schedules", "check_rules", "overtime_bookings", "vacation_adjustments"):
                 c.execute(f"UPDATE {t} SET created_by = NULL WHERE created_by = ?", (uid,))

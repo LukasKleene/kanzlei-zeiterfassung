@@ -22,7 +22,7 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 | Tabelle | Inhalt |
 |---|---|
 | `absence_types` | Arten: Urlaub, Krankheit, Kind krank, Sonderurlaub, Fortbildung, Überstundenabbau – je mit „Soll wird gutgeschrieben“, „braucht Genehmigung“, „zählt als Urlaubstag“ |
-| `absences` | Anträge/Einträge mit Zeitraum, halben Tagen, Status (beantragt/genehmigt/abgelehnt/storniert), Ergebnis der automatischen Prüfung (Problempunkte, Stand Antrag bzw. Entscheidung), Entscheidung von wem/wann/mit welchem Kommentar |
+| `absences` | Anträge/Einträge mit Zeitraum, Uhrzeit am ersten/letzten Tag (`start_time`/`end_time`, stundenweise) bzw. alten halben Tagen, Status (beantragt/genehmigt/abgelehnt/storniert), Ergebnis der automatischen Prüfung (Problempunkte, Stand Antrag bzw. Entscheidung), Entscheidung von wem/wann/mit welchem Kommentar |
 | `vacation_adjustments` | Abweichungen am Urlaubskonto je Jahr: Resturlaub bei Einführung, vor Einführung genommen, Zusatzurlaub, Korrektur |
 | `org_groups`, `org_group_members` | Gruppen mit Grenze „höchstens gleichzeitig abwesend“ (`max_absent`) und/oder „mindestens anwesend“ (`min_present`) |
 | `check_rules` | Weitere Prüfregeln kanzleiweit, je Gruppe oder je Person, Parameter als JSON. Regelart „sperrzeit“ ist eingebaut; neue Regelarten in `zeiterfassung/checks.py` |
@@ -43,3 +43,11 @@ Abwesenheiten am selben Tag vor.
 |---|---|
 | `period_locks` | Abgeschlossene Monate – Korrekturen darin werden abgelehnt (bereits wirksam) |
 | `export_runs` | Protokoll erzeugter Exporte (Format, Zeitraum, Prüfsumme) |
+
+Seit 0.2.31 (Migration 10):
+
+| Tabelle | Inhalt |
+|---|---|
+| `absence_sub_slots` | Vertretung je Zeitbereich eines Antrags: Tag, Uhrzeit von/bis (leer = ganztägig), Stand (offen/bestätigt/abgelehnt), angefragte Personen, wer zugesagt hat. `absences.sub_status` fasst sie zusammen. |
+| `org_group_support_users` | Einzelne Personen, die in einer Gruppe vertreten dürfen, ohne Mitglied zu sein |
+

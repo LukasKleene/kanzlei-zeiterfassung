@@ -26,6 +26,7 @@ from .calc import WEEKDAY_COLS, Calculator
 from .db import get_setting
 from .holidays import holiday_name
 from .timeutil import local_today
+from .zeitfenster import DAY, absence_span, fmt_hm, is_legacy_half, subtract  # noqa: F401 (fmt_hm: Re-Export)
 
 SICK_TYPES = ("krank",)          # Krankheit im Urlaub zählt nicht als Urlaubstag (§ 9 BUrlG)
 ACTIVE_STATUS = ("beantragt", "genehmigt")
@@ -46,11 +47,12 @@ def iter_dates(start: date, end: date):
 
 
 def absence_fraction(a, d: date) -> float:
-    """Anteil eines Abwesenheitstages (halbe Tage am Anfang/Ende)."""
-    iso = d.isoformat()
-    if (a["start_half"] and iso == a["start_date"]) or (a["end_half"] and iso == a["end_date"]):
-        return 0.5
-    return 1.0
+    """Nur grob: Ist die Abwesenheit am Tag d ganz (1) oder teilweise (0,5) bzw. gar nicht (0)?
+    Den genauen Anteil bei stundenweiser Abwesenheit liefert Person.fraction."""
+    span = absence_span(a, d)
+    if span is None:
+        return 0.0
+    return 0.5 if (span != DAY or is_legacy_half(a, d)) else 1.0
 
 
 def fmt_d(d: date | str) -> str:
@@ -60,7 +62,8 @@ def fmt_d(d: date | str) -> str:
 
 
 def fmt_days(x: float) -> str:
-    return (f"{x:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+    """1.0 -> '1', 0.5 -> '0,5', 0.5625 -> '0,56' (stundenweise Abwesenheit)"""
+    return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
 
 
 def fmt_ranges(dates: list[date]) -> str:
@@ -82,10 +85,6 @@ def fmt_ranges(dates: list[date]) -> str:
 def hm_minutes(s: str) -> int:
     """"08:30" -> 510"""
     return int(s[:2]) * 60 + int(s[3:5])
-
-
-def fmt_hm(m: int) -> str:
-    return f"{m // 60:02d}:{m % 60:02d}"
 
 
 def round_up_half(x: float) -> float:
@@ -129,21 +128,45 @@ class Person:
     def window(self, d: date) -> tuple[int, int] | None:
         """Feste Arbeitszeit am Tag d als Minuten seit Mitternacht (von, bis); None = keine
         festen Zeiten (gilt dann als den ganzen Tag da)."""
-        ft = self.fixed_time(d)
-        if ft is None:
-            return None
-        return hm_minutes(ft["von"]), hm_minutes(ft["bis"])
+        return self.calc.fixed_window(d)
+
+    def fraction(self, a, d: date) -> float:
+        """Anteil des Tages d, an dem die Abwesenheit a gilt (stundenweise genau)."""
+        return self.calc.absence_fraction(a, d)
+
+    def day_minutes(self, d: date) -> int:
+        """Sollminuten des Tages (mit Sondertag-Faktor; 0 an freien Tagen)."""
+        return round(self.calc.day_base(d) * self.workday_fraction(d))
+
+    def presence(self, d: date, absences, *, use_window: bool = True) -> list[tuple[int, int]]:
+        """Wann ist die Person am Tag d da? Arbeitszeit (feste Zeiten bzw. ganzer Tag) ohne
+        die Zeiträume der übergebenen Abwesenheiten. Alter „halber Tag“ ohne Uhrzeit zählt als
+        ganztägig abwesend. Leere Liste = nicht da."""
+        if not self.workday_fraction(d):
+            return []
+        win = self.window(d) if use_window else None
+        parts = [win or DAY]
+        for a in absences:
+            if a["user_id"] != self.id:
+                continue
+            span = absence_span(a, d)
+            if span is None:
+                continue
+            if is_legacy_half(a, d):
+                return []
+            parts = subtract(parts, span)
+        return parts
 
     def days_of(self, a, *, exclude_sick: bool = False,
                 sick: list | None = None) -> dict[date, float]:
         """Arbeitstage einer Abwesenheit je Datum (0,5 bei halben Tagen)."""
         out = {}
         for d in iter_dates(date.fromisoformat(a["start_date"]), date.fromisoformat(a["end_date"])):
-            f = min(self.workday_fraction(d), absence_fraction(a, d))
+            f = min(self.workday_fraction(d), self.fraction(a, d))
             if f and exclude_sick:
                 for s in sick if sick is not None else self.sick_absences():
                     if s["start_date"] <= d.isoformat() <= s["end_date"]:
-                        f = max(0.0, f - absence_fraction(s, d))
+                        f = max(0.0, f - self.fraction(s, d))
             if f:
                 out[d] = f
         return out
@@ -335,8 +358,11 @@ class Request:
     start_half: bool = False
     end_half: bool = False
     exclude_id: int | None = None      # beim Neuprüfen eines bestehenden Antrags
+    start_time: str | None = None      # erster Tag erst ab (HH:MM)
+    end_time: str | None = None        # letzter Tag nur bis (HH:MM)
 
     def as_row(self) -> dict:
         return {"start_date": self.start_date.isoformat(), "end_date": self.end_date.isoformat(),
                 "start_half": int(self.start_half), "end_half": int(self.end_half),
-                "type_code": self.type_code}
+                "start_time": self.start_time, "end_time": self.end_time,
+                "type_code": self.type_code, "user_id": self.user_id}

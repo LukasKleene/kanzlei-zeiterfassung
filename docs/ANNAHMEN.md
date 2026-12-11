@@ -433,3 +433,38 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Prüfung (für Mitarbeitende in ihrer eingeschränkten Fassung), Entscheidung und zwei
     Unterschriftenfelder (Mitarbeiter/in, Partner/in) für die Papierakte. Sehen darf ihn nur die
     Person selbst sowie Partner und Verwaltung.
+
+## Stundenweise Abwesenheit und Vertretung je Zeitbereich (0.2.31)
+
+102. **Stundenweise Abwesenheit** (Wunsch vom 11.12.2026, wegen halber Tage): Statt „halber Tag“
+    gibt man im Antrag „nicht ganztägig“ mit Uhrzeit an – bei einem Tag „von–bis“, bei mehreren
+    Tagen „erster Tag erst ab“ und „letzter Tag nur bis“. Angerechnet werden die abwesenden
+    Stunden, höchstens die Sollzeit des Tages: 4 von 8 Sollstunden = 0,5 Urlaubstage, 2 Stunden
+    = 0,25 Tage. Urlaubstage werden deshalb mit bis zu zwei Nachkommastellen angezeigt. Bei
+    festen Arbeitszeiten zählt nur die Zeit innerhalb der Arbeitszeit (eine geplante Pause wird
+    nicht abgezogen). Ohne feste Zeiten gilt für ein offenes Ende („ab 14:30“) die angenommene
+    Arbeitszeit des Tages: ab dem üblichen Arbeitsbeginn (Einstellung, Standard 08:00) für die
+    Sollzeit plus Mindestpause. Alte Einträge „halber Tag“ bleiben gültig (0,5 Tage) und zählen
+    bei der Besetzungsprüfung weiter als ganztägig abwesend, weil die Hälfte nicht bekannt ist.
+    Zwei stundenweise Abwesenheiten am selben Tag sind erlaubt, wenn sie sich zeitlich nicht
+    überschneiden.
+103. **Mindestbesetzung mit Uhrzeit:** Der Problempunkt nennt jetzt immer, wann genau zu wenige
+    da wären („Mindestbesetzung unterschritten: 04.03.2027 12:00–16:00 Uhr“, „ganztägig“,
+    „ab 15:00 Uhr“). Abwesenheiten anderer zählen nur in ihren Zeiten. Ist die antragstellende
+    Person ganztägig weg und hat keine festen Zeiten, gelten die anderen wie bisher als den
+    ganzen Tag da (abzüglich ihrer stundenweisen Abwesenheiten). Kolleginnen und Kollegen,
+    die an dem Tag laut Sollzeit nicht arbeiten (Teilzeit), zählen nicht als anwesend.
+104. **Vertretung je Zeitbereich:** Ist eine Vertretung nötig, zeigt der Antrag die einzelnen
+    Zeitbereiche (je Tag ganztägig oder mit Uhrzeit). Für jeden Zeitbereich fragt man eine
+    Person, mehrere ausgewählte Personen (wer zuerst zusagt) oder alle an, die in dieser Zeit da
+    sind; „für alle Zeitbereiche gleich“ geht auch. Jede Vertretung bestätigt weiterhin selbst
+    (auch einzelne Zeitbereiche). Der Antrag geht an die Partner, sobald alle Zeitbereiche, für
+    die jemand infrage kommt, bestätigt sind; Zeitbereiche ohne mögliche Vertretung stehen als
+    Problempunkt beim Antrag. Bei einer Absage wird nur dieser Zeitbereich neu angefragt,
+    bestätigte bleiben. Ein direktes Eintragen ohne Bestätigung gibt es bewusst nicht
+    (Entscheidung vom 01.12.2026: Vertretung muss immer selbst bestätigen).
+105. **Einzelne Personen vertretungsberechtigt:** In der Gruppe (Urlaub › Gruppen) lassen sich
+    einzelne Personen anderer Gruppen als vertretungsberechtigt ankreuzen, ohne ihre ganze
+    Gruppe übergreifend einsetzbar zu machen. Sie werden nicht Mitglied und zählen – wie
+    übergreifende Gruppen – erst nach ihrer Zusage für die Besetzung mit.
+

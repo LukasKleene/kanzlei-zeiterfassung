@@ -28,6 +28,7 @@ class GroupIn(BaseModel):
     # Vertretung: keine / nur wenn sonst zu wenige da („knapp“) / bei jedem Antrag
     substitute_mode: str = Field("keine", pattern="^(keine|knapp|immer)$")
     support_group_ids: list[int] = []   # übergreifend einsetzbare Gruppen (z. B. Auszubildende)
+    support_user_ids: list[int] = []    # einzelne Personen anderer Gruppen dürfen hier vertreten
     note: str | None = Field(None, max_length=500)
     member_ids: list[int] = []
 
@@ -61,6 +62,9 @@ def _group(c, gid: int) -> dict:
     d["support_groups"] = [dict(r) for r in c.execute(
         """SELECT g.id, g.name FROM org_group_support s JOIN org_groups g ON g.id = s.support_group_id
            WHERE s.group_id = ? ORDER BY g.name""", (gid,))]
+    d["support_users"] = [dict(r) for r in c.execute(
+        """SELECT u.id, u.display_name FROM org_group_support_users s JOIN users u ON u.id = s.user_id
+           WHERE s.group_id = ? AND u.deleted_at IS NULL ORDER BY u.display_name""", (gid,))]
     return d
 
 
@@ -73,6 +77,21 @@ def _save_support(c, gid: int, ids: list[int]) -> None:
     for sid in ids:
         c.execute("INSERT INTO org_group_support (group_id, support_group_id) VALUES (?, ?)",
                   (gid, sid))
+
+
+def _save_support_users(c, gid: int, ids: list[int], member_ids: list[int]) -> None:
+    """Einzelne Personen, die in dieser Gruppe vertreten dürfen, ohne Mitglied zu sein (und
+    ohne dass ihre ganze Gruppe übergreifend einsetzbar ist). Mitglieder selbst entfallen."""
+    ids = sorted(set(ids) - set(member_ids))
+    if ids:
+        found = c.execute(f"SELECT COUNT(*) FROM users WHERE id IN ({','.join('?' * len(ids))}) "
+                          "AND deleted_at IS NULL", ids).fetchone()[0]
+        if found != len(ids):
+            raise HTTPException(400, "Unbekannte Person bei „vertretungsberechtigt“.")
+    c.execute("DELETE FROM org_group_support_users WHERE group_id = ?", (gid,))
+    for uid in ids:
+        c.execute("INSERT INTO org_group_support_users (group_id, user_id) VALUES (?, ?)",
+                  (gid, uid))
 
 
 @router.get("/org-groups")
@@ -98,6 +117,7 @@ def _audit_group(g: dict) -> dict:
             "min_present": g["min_present"], "note": g["note"],
             "vertretung": g["substitute_mode"],
             "uebergreifend": ", ".join(s["name"] for s in g["support_groups"]),
+            "vertretungsberechtigt": ", ".join(s["display_name"] for s in g["support_users"]),
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
 
 
@@ -113,6 +133,7 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
                          SUB_MODES[data.substitute_mode]))
         _save_members(c, cur.lastrowid, data.member_ids)
         _save_support(c, cur.lastrowid, data.support_group_ids)
+        _save_support_users(c, cur.lastrowid, data.support_user_ids, data.member_ids)
         g = _group(c, cur.lastrowid)
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=g["id"],
                   action="angelegt", new=_audit_group(g))
@@ -133,6 +154,7 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
                    SUB_MODES[data.substitute_mode], gid))
         _save_members(c, gid, data.member_ids)
         _save_support(c, gid, data.support_group_ids)
+        _save_support_users(c, gid, data.support_user_ids, data.member_ids)
         new = _group(c, gid)
         if _audit_group(old) != _audit_group(new):
             audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
@@ -149,6 +171,7 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
         c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_support WHERE group_id = ? OR support_group_id = ?",
                   (gid, gid))
+        c.execute("DELETE FROM org_group_support_users WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_groups WHERE id = ?", (gid,))
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
                   action="geloescht", old=_audit_group(old))
