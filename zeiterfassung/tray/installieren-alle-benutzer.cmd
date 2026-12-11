@@ -21,13 +21,14 @@ if not exist "%ZIEL%" mkdir "%ZIEL%"
 copy /Y "%~dp0Zeiterfassung-Tray.ps1" "%ZIEL%\" >nul
 copy /Y "%~dp0Zeiterfassung.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0Zeiterfassung.vbs" "%ZIEL%\" >nul
+copy /Y "%~dp0Zeiterfassung.ico" "%ZIEL%\" >nul
 copy /Y "%~dp0deinstallieren.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0Fehlersuche.cmd" "%ZIEL%\" >nul
 if exist "%~dp0server.txt" copy /Y "%~dp0server.txt" "%ZIEL%\" >nul
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$w=New-Object -ComObject WScript.Shell;" ^
-  "foreach($p in @(([Environment]::GetFolderPath('CommonStartup')+'\Kanzlei-Zeiterfassung.lnk'),([Environment]::GetFolderPath('CommonPrograms')+'\Kanzlei-Zeiterfassung.lnk'))){" ^
-  "$s=$w.CreateShortcut($p); $s.TargetPath=[Environment]::GetFolderPath('System')+'\wscript.exe'; $s.Arguments='\"%ZIEL%\Zeiterfassung.vbs\"'; $s.WorkingDirectory='%ZIEL%'; $s.IconLocation='%SystemRoot%\System32\shell32.dll,265'; $s.Description='Kanzlei-Zeiterfassung';" ^
+  "foreach($p in @(([Environment]::GetFolderPath('CommonStartup')+'\Kanzlei-Zeiterfassung.lnk'),([Environment]::GetFolderPath('CommonPrograms')+'\Kanzlei-Zeiterfassung.lnk'),([Environment]::GetFolderPath('CommonDesktopDirectory')+'\Kanzlei-Zeiterfassung.lnk'))){" ^
+  "$s=$w.CreateShortcut($p); $s.TargetPath=[Environment]::GetFolderPath('System')+'\wscript.exe'; $s.Arguments='\"%ZIEL%\Zeiterfassung.vbs\"'; $s.WorkingDirectory='%ZIEL%'; $s.IconLocation='%ZIEL%\Zeiterfassung.ico,0'; $s.Description='Kanzlei-Zeiterfassung';" ^
   "if($p -like '*Startup*'){$s.Arguments+=' /autostart'}; $s.Save()}"
 echo Die Zeiterfassung wurde fuer alle Benutzer dieses PCs installiert:
 echo   %ZIEL%

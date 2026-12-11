@@ -33,7 +33,7 @@ router = APIRouter(prefix="/api/tray", tags=["Tray-Programm"])
 TRAY_DIR = Path(__file__).resolve().parent.parent / "tray"
 SCRIPT = "Zeiterfassung-Tray.ps1"
 # Dateien, die ausgeliefert werden (feste Liste – kein Zugriff auf andere Dateien)
-FILES = (SCRIPT, "Zeiterfassung.cmd", "Zeiterfassung.vbs", "installieren.cmd", "installieren-alle-benutzer.cmd",
+FILES = (SCRIPT, "Zeiterfassung.cmd", "Zeiterfassung.vbs", "Zeiterfassung.ico", "installieren.cmd", "installieren-alle-benutzer.cmd",
          "deinstallieren.cmd", "Fehlersuche.cmd", "LIESMICH.txt")
 ZIP_FOLDER = "Zeiterfassung-Tray"
 
@@ -59,7 +59,7 @@ def tray_version():
 def tray_file(name: str):
     if name not in FILES:
         raise HTTPException(404, "Datei nicht gefunden.")
-    media = "text/plain; charset=utf-8"
+    media = "image/x-icon" if name.endswith(".ico") else "text/plain; charset=utf-8"
     return Response(_read(name), media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

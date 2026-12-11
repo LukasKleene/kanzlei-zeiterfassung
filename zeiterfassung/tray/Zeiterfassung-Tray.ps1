@@ -109,7 +109,8 @@ function Repair-Shortcuts([string]$vbs) {
             $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
             $s.Arguments = '"' + $vbs + '"' + $(if ($p -like '*Startup*') { ' /autostart' } else { '' })
             $s.WorkingDirectory = Split-Path $vbs
-            $s.IconLocation = "$env:SystemRoot\System32\shell32.dll,265"
+            $ico = Join-Path (Split-Path $vbs) 'Zeiterfassung.ico'
+            $s.IconLocation = if (Test-Path $ico) { "$ico,0" } else { "$env:SystemRoot\System32\shell32.dll,265" }
             $s.Save()
             Write-Log "Verknüpfung auf Start ohne Fenster umgestellt: $p"
         } catch { Write-Log "Verknüpfung nicht umstellbar ($p): $($_.Exception.Message)" }
@@ -362,7 +363,102 @@ function Update-Self {
     } catch { Write-Log "Aktualisierung nicht möglich: $($_.Exception.Message)"; return $false }
 }
 
+# ------------------------------------------------------ Programmsymbol
+# Eigenes Symbol (Zeiterfassung.ico) für Verknüpfungen und Fenster. Fehlt es (ältere
+# Installation), wird es vom Server geholt. Außerdem einmalig eine Verknüpfung auf dem Desktop,
+# damit man das Uhr-Symbol nach dem Beenden leicht wieder starten kann.
+function Get-AppIconPath {
+    foreach ($d in @($Programmordner, $LocalDir)) {
+        if ($d -and (Test-Path (Join-Path $d 'Zeiterfassung.ico'))) { return (Join-Path $d 'Zeiterfassung.ico') }
+    }
+    try {
+        $f = Join-Path $LocalDir 'Zeiterfassung.ico'
+        Invoke-WebRequest -Uri "$($script:Server)/api/tray/datei/Zeiterfassung.ico" -OutFile $f -UseBasicParsing -TimeoutSec 10
+        return $f
+    } catch { return $null }
+}
+
+function Update-AppShortcuts {
+    $ico = Get-AppIconPath
+    $vbs = Get-Launcher
+    if (-not $vbs) { return }
+    $w = New-Object -ComObject WScript.Shell
+    $marker = Join-Path $DataDir 'desktop-verknuepfung.txt'
+    $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Kanzlei-Zeiterfassung.lnk'
+    $common = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Kanzlei-Zeiterfassung.lnk'
+    if (-not (Test-Path $marker)) {
+        # nur einmal anlegen: wer sie löscht, bekommt sie nicht wieder
+        try {
+            if (-not (Test-Path $desk) -and -not (Test-Path $common)) {
+                $s = $w.CreateShortcut($desk)
+                $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
+                $s.Arguments = '"' + $vbs + '"'
+                $s.WorkingDirectory = Split-Path $vbs
+                $s.Description = 'Kanzlei-Zeiterfassung (Uhr-Symbol starten)'
+                if ($ico) { $s.IconLocation = "$ico,0" }
+                $s.Save()
+                Write-Log "Desktop-Verknüpfung angelegt: $desk"
+            }
+            Set-Content -Path $marker -Value (Get-Date).ToString('yyyy-MM-dd')
+        } catch { Write-Log "Desktop-Verknüpfung nicht anlegbar: $($_.Exception.Message)" }
+    }
+    if (-not $ico) { return }
+    foreach ($p in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'Kanzlei-Zeiterfassung.lnk'),
+                     (Join-Path ([Environment]::GetFolderPath('Programs')) 'Kanzlei-Zeiterfassung.lnk'), $desk)) {
+        try {
+            if (-not (Test-Path $p)) { continue }
+            $s = $w.CreateShortcut($p)
+            if ($s.IconLocation -like '*Zeiterfassung.ico*') { continue }
+            $s.IconLocation = "$ico,0"
+            $s.Save()
+        } catch { }
+    }
+}
+
 # ------------------------------------------------------------- Dialoge
+# Farben wie in der Web-Oberfläche (Corporate Design der Kanzlei)
+$Farbe = @{
+    Moos    = [System.Drawing.Color]::FromArgb(47, 74, 61)
+    Moos2   = [System.Drawing.Color]::FromArgb(62, 97, 80)
+    Senf    = [System.Drawing.Color]::FromArgb(236, 185, 0)
+    Grund   = [System.Drawing.Color]::FromArgb(246, 244, 239)
+    Linie   = [System.Drawing.Color]::FromArgb(226, 221, 211)
+    Text    = [System.Drawing.Color]::FromArgb(28, 36, 32)
+    Weiss   = [System.Drawing.Color]::White
+}
+$script:AppIcon = $null
+
+# Alle Steuerelemente eines Fensters einfärben: Hauptknopf moosgrün, weitere Knöpfe weiß mit
+# grünem Rand, fette Überschriften in Moosgrün, oben ein schmaler grüner Streifen.
+function Set-Theme($form) {
+    $form.BackColor = $Farbe.Grund
+    $form.ForeColor = $Farbe.Text
+    if ($script:AppIcon) { $form.Icon = $script:AppIcon }
+    $band = New-Object System.Windows.Forms.Panel
+    $band.Dock = 'Top'; $band.Height = 4; $band.BackColor = $Farbe.Moos
+    $form.Controls.Add($band)
+    foreach ($c in @($form.Controls)) {
+        if ($c -is [System.Windows.Forms.Button]) {
+            $c.FlatStyle = 'Flat'
+            $c.Cursor = [System.Windows.Forms.Cursors]::Hand
+            if ($c -eq $form.AcceptButton) {
+                $c.BackColor = $Farbe.Moos; $c.ForeColor = $Farbe.Weiss
+                $c.FlatAppearance.BorderColor = $Farbe.Moos
+                $c.FlatAppearance.MouseOverBackColor = $Farbe.Moos2
+                $c.Font = New-Object System.Drawing.Font($c.Font, [System.Drawing.FontStyle]::Bold)
+            } else {
+                $c.BackColor = $Farbe.Weiss; $c.ForeColor = $Farbe.Moos
+                $c.FlatAppearance.BorderColor = $Farbe.Moos
+                $c.FlatAppearance.MouseOverBackColor = $Farbe.Linie
+            }
+        } elseif ($c -is [System.Windows.Forms.Label]) {
+            if ($c.Font.Bold) { $c.ForeColor = $Farbe.Moos }
+        } elseif ($c -is [System.Windows.Forms.CheckBox]) {
+            $c.BackColor = $Farbe.Grund
+        }
+    }
+}
+
 function New-Dialog([string]$title, [int]$w, [int]$h) {
     $f = New-Object System.Windows.Forms.Form
     $f.Text = $title
@@ -372,6 +468,7 @@ function New-Dialog([string]$title, [int]$w, [int]$h) {
     $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.TopMost = $true
     $f.ShowInTaskbar = $true
     $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    $f.Add_Load({ try { Set-Theme $this } catch { Write-Log "Farben nicht gesetzt: $($_.Exception.Message)" } })
     return $f
 }
 
@@ -984,6 +1081,9 @@ $script:Server = Get-ServerUrl
 Write-Log "Server: $($script:Server)"
 if (-not $script:Server) { Write-Log 'Keine Serveradresse – beendet.'; $tray.Visible = $false; exit }
 if (Update-Self) { Write-Log 'Neue Fassung geladen – Neustart.'; Restart-Self; exit }
+try { Update-AppShortcuts } catch { Write-Log "Verknüpfungen: $($_.Exception.Message)" }
+$icoPath = Get-AppIconPath
+if ($icoPath) { try { $script:AppIcon = New-Object System.Drawing.Icon($icoPath) } catch { } }
 $script:Token = Load-Token
 Update-OptionChecks
 if (-not $script:Token) { [void](Show-Login) }
