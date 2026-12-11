@@ -588,3 +588,19 @@ def test_week_across_month_counted_once(app, make_user):
     assert first["diff"] == -240
     k = calc(app, uid)
     assert k.balance(date(2026, 12, 6))["days"] == -240
+
+
+def test_week_schedule_change_mid_week_is_prorated(app, make_user, admin_api):
+    """Wechselt das Sollzeit-Modell mitten in der Woche (z. B. zum Monatswechsel auf neue
+    Sollstunden), wird das Wochensoll tageweise aus altem und neuem Modell gerechnet. Nur das
+    allererste Modell gilt für die ganze Woche, in der es beginnt (Wunsch Alexander 11.12.2026)."""
+    from datetime import date
+    from tests.test_calc import calc
+    _, uid = make_user(schedule={"valid_from": "2026-01-01", "mon": 96, "tue": 96, "wed": 96,
+                                 "thu": 96, "fri": 96})            # 8 Std./Woche
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",
+                       {"valid_from": "2026-12-01", "mon": 240, "tue": 240, "wed": 240,
+                        "thu": 240, "fri": 240})                   # ab Di 01.12.: 20 Std./Woche
+    assert r.status_code == 200, r.text
+    wk = calc(app, uid).weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
+    assert wk["start"] == "2026-11-30" and wk["target"] == 96 + 4 * 240   # Mo alt, Di–Fr neu
