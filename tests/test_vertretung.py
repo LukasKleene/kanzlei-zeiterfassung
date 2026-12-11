@@ -53,7 +53,8 @@ def test_full_flow(make_user):
     pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
     assert pend[a["id"]]["waiting_substitute"] and not pend[a["id"]]["can_decide"]
     assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 409
-    assert kinds(paula).count("antrag_neu") == 2          # nur Bert und Carl aus setup()
+    # Bert und Carl aus setup() sind entschieden -> ihre Anträge stehen nicht mehr in der Glocke
+    assert kinds(paula).count("antrag_neu") == 0
 
     # Otto sieht die Anfrage – ohne Begründung; andere sehen nichts und dürfen nicht antworten
     s = otto.get("/api/substitutions").json()
@@ -76,7 +77,8 @@ def test_full_flow(make_user):
     r = anna.post(f"/api/absences/{a['id']}/substitute", {"substitute_team": True}).json()
     assert r["waiting_substitute"] and r["substitute"]["team"]
     assert otto.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 200
-    assert "vertretung_bestaetigt" in kinds(anna) and kinds(paula).count("antrag_neu") == 3
+    assert "vertretung_bestaetigt" in kinds(anna) and kinds(paula).count("antrag_neu") == 1
+    assert "vertretung_anfrage" not in kinds(otto)        # erledigt -> verschwunden
 
     pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
     x = pend[a["id"]]
@@ -84,7 +86,7 @@ def test_full_flow(make_user):
     info = [q for q in x["problems"] if q["code"] == "vertretung_bestaetigt"]
     assert info and "Otto" in info[0]["text"] and info[0]["level"] == "info"
     assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
-    assert "vertretung_steht" in kinds(otto)
+    assert "vertretung_steht" in kinds(otto) and "antrag_neu" not in kinds(paula)
     assert otto.get("/api/substitutions").json()["confirmed"][0]["status"] == "genehmigt"
 
     # Otto plant später selbst Urlaub an einem zugesagten Tag -> Problempunkt

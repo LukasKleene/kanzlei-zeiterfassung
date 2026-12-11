@@ -23,7 +23,7 @@ from ..config import TZ
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db
 from ..merge import merge_adjacent
-from ..notify import notify, partner_ids
+from ..notify import notify, partner_ids, resolve
 from ..timeutil import day_bounds_utc, from_db, now_utc, parse_local, to_db, to_local_str
 from .times import (_audit_view, _check_locked, _get_day_break, _set_day_break, _validate,
                     MAX_ENTRY_HOURS)
@@ -251,7 +251,7 @@ def create(data: CorrectionIn, user: CurrentUser = Depends(current_user),
         _check(c, req)                 # sofortige Rückmeldung bei Überschneidung o. Ä.
         audit.log(c, actor_id=user.id, target_user_id=user.id, entity="korrekturantrag",
                   entity_id=req["id"], action="beantragt", new=_audit_row(req), reason=reason)
-        notify(c, partner_ids(c, exclude=user.id), kind="korrektur_neu",
+        notify(c, partner_ids(c, exclude=user.id), kind="korrektur_neu", ref=f"correction:{req['id']}",
                title=f"Korrekturantrag: {user.display_name} – {_summary(req)}",
                body=reason, link="#/korrekturen")
         return _public(req, _names(c), user)
@@ -299,6 +299,7 @@ def decide(req_id: int, data: DecisionIn, user: CurrentUser = Depends(current_us
         audit.log(c, actor_id=user.id, target_user_id=req["user_id"], entity="korrekturantrag",
                   entity_id=req_id, action=status, old=_audit_row(req), new=_audit_row(new),
                   reason=note)
+        resolve(c, f"correction:{req_id}")
         notify(c, [req["user_id"]], kind=f"korrektur_{status}",
                title=f"Korrekturantrag {status} von {user.display_name}: {_summary(req)}",
                body=note, link="#/korrekturen")
@@ -320,4 +321,5 @@ def withdraw(req_id: int, user: CurrentUser = Depends(current_user),
         audit.log(c, actor_id=user.id, target_user_id=user.id, entity="korrekturantrag",
                   entity_id=req_id, action="zurueckgezogen", old=_audit_row(req),
                   new=_audit_row(new))
+        resolve(c, f"correction:{req_id}")
         return _public(new, _names(c), user)

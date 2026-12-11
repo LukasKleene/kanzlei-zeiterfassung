@@ -433,6 +433,25 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (group_id, user_id)
     );
     """,
+    # Erledigte Anträge verschwinden aus den Benachrichtigungen (11.12.2026).
+    #  - notifications.ref: worauf sich eine „bitte bearbeiten“-Nachricht bezieht
+    #    (z. B. absence:12, correction:5). Ist der Antrag entschieden, zurückgezogen oder
+    #    die Vertretung vergeben, werden diese Nachrichten bei allen Empfängern gelöscht.
+    #  - Altbestand ohne ref: Anfragen löschen, zu denen es für die Person nichts mehr zu
+    #    tun gibt.
+    """
+    ALTER TABLE notifications ADD COLUMN ref TEXT;
+    CREATE INDEX notifications_ref ON notifications(ref);
+    DELETE FROM notifications WHERE kind = 'antrag_neu' AND NOT EXISTS (
+        SELECT 1 FROM absences a WHERE a.status = 'beantragt'
+            AND a.user_id != notifications.user_id);
+    DELETE FROM notifications WHERE kind = 'korrektur_neu' AND NOT EXISTS (
+        SELECT 1 FROM correction_requests r WHERE r.status = 'beantragt'
+            AND r.user_id != notifications.user_id);
+    DELETE FROM notifications WHERE kind = 'vertretung_anfrage' AND NOT EXISTS (
+        SELECT 1 FROM absence_sub_slots s, json_each(s.pool) j
+        WHERE s.status = 'offen' AND json_valid(s.pool) AND j.value = notifications.user_id);
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
