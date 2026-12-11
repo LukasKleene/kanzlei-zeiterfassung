@@ -20,7 +20,7 @@ echo.
 echo Starte das Uhr-Symbol mit sichtbaren Meldungen ...
 echo (Zum Beenden: Rechtsklick auf das Uhr-Symbol, Beenden - oder dieses Fenster schliessen.)
 echo.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%SKRIPT%" -Programmordner "%HIER%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%SKRIPT%" -Programmordner "%HIER%" -Sichtbar
 echo.
 echo Das Programm wurde beendet (Rueckgabewert %ERRORLEVEL%).
 pause

@@ -16,6 +16,7 @@ call :beenden
 if not exist "%ZIEL%" mkdir "%ZIEL%"
 copy /Y "%~dp0Zeiterfassung-Tray.ps1" "%ZIEL%\" >nul
 copy /Y "%~dp0Zeiterfassung.cmd" "%ZIEL%\" >nul
+copy /Y "%~dp0Zeiterfassung.vbs" "%ZIEL%\" >nul
 copy /Y "%~dp0deinstallieren.cmd" "%ZIEL%\" >nul
 copy /Y "%~dp0Fehlersuche.cmd" "%ZIEL%\" >nul
 if exist "%~dp0server.txt" copy /Y "%~dp0server.txt" "%ZIEL%\" >nul
@@ -24,13 +25,13 @@ if exist "%~dp0server.txt" del "%APPDATA%\Kanzlei-Zeiterfassung\server.txt" 2>nu
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$w=New-Object -ComObject WScript.Shell;" ^
   "foreach($p in @(([Environment]::GetFolderPath('Startup')+'\Kanzlei-Zeiterfassung.lnk'),([Environment]::GetFolderPath('Programs')+'\Kanzlei-Zeiterfassung.lnk'))){" ^
-  "$s=$w.CreateShortcut($p); $s.TargetPath='%ZIEL%\Zeiterfassung.cmd'; $s.WorkingDirectory='%ZIEL%'; $s.WindowStyle=7; $s.Description='Kanzlei-Zeiterfassung';" ^
-  "if($p -like '*Startup*'){$s.Arguments='/autostart'}; $s.Save()}"
+  "$s=$w.CreateShortcut($p); $s.TargetPath=[Environment]::GetFolderPath('System')+'\wscript.exe'; $s.Arguments='\"%ZIEL%\Zeiterfassung.vbs\"'; $s.WorkingDirectory='%ZIEL%'; $s.IconLocation='%SystemRoot%\System32\shell32.dll,265'; $s.Description='Kanzlei-Zeiterfassung';" ^
+  "if($p -like '*Startup*'){$s.Arguments+=' /autostart'}; $s.Save()}"
 del "%APPDATA%\Kanzlei-Zeiterfassung\kein-autostart.txt" 2>nul
 echo Die Zeiterfassung wurde installiert und startet ab jetzt automatisch mit Windows.
 echo Das Uhr-Symbol erscheint unten rechts in der Taskleiste (ggf. unter dem Pfeil ^^).
 cd /d "%ZIEL%"
-call "%ZIEL%\Zeiterfassung.cmd"
+start "" wscript.exe "%ZIEL%\Zeiterfassung.vbs"
 if /I not "%~1"=="/still" timeout /t 5 >nul
 exit /b 0
 

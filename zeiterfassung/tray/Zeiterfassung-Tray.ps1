@@ -18,7 +18,9 @@
   Anmeldeschlüssel wird mit der Windows-Datenschutz-API (DPAPI) verschlüsselt im
   Benutzerprofil gespeichert.
 #>
-param([string]$Programmordner = $PSScriptRoot)
+param([string]$Programmordner = $PSScriptRoot,
+      [switch]$Versteckt,   # über Zeiterfassung.vbs gestartet (kein Fenster)
+      [switch]$Sichtbar)    # aus Fehlersuche.cmd: Fenster bewusst offen lassen
 
 $ErrorActionPreference = 'Stop'
 
@@ -47,6 +49,82 @@ trap {
     exit 1
 }
 Write-Log "Start aus $PSCommandPath (PowerShell $($PSVersionTable.PSVersion), Sprachmodus $($ExecutionContext.SessionState.LanguageMode))"
+
+# ---- Ohne Fenster laufen
+# Unter Windows 11 (Windows-Terminal als Standard) bleibt beim Start über "powershell -WindowStyle
+# Hidden" ein PowerShell-Fenster offen. Über Zeiterfassung.vbs (wscript) gestartet, gibt es kein
+# Fenster. Ältere Installationen starten noch über Zeiterfassung.cmd: Dann legt das Programm die
+# .vbs an, stellt die Verknüpfungen um und startet sich einmal ohne Fenster neu.
+$VbsText = @'
+' Startet das Uhr-Symbol der Kanzlei-Zeiterfassung ohne sichtbares Fenster.
+' Mit /autostart (Verknuepfung im Autostart): nichts tun, wenn "Mit Windows starten"
+' im Menue des Symbols ausgeschaltet wurde.
+Option Explicit
+Dim sh, fso, programm, skript, lokal
+Set sh = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+programm = fso.GetParentFolderName(WScript.ScriptFullName)
+If WScript.Arguments.Count > 0 Then
+  If LCase(WScript.Arguments(0)) = "/autostart" Then
+    If fso.FileExists(sh.ExpandEnvironmentStrings("%APPDATA%\Kanzlei-Zeiterfassung\kein-autostart.txt")) Then WScript.Quit 0
+  End If
+End If
+skript = programm & "\Zeiterfassung-Tray.ps1"
+' Vom Server aktualisierte Fassung hat Vorrang (liegt im Benutzerprofil)
+lokal = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Kanzlei-Zeiterfassung\Zeiterfassung-Tray.ps1")
+If fso.FileExists(lokal) Then skript = lokal
+sh.CurrentDirectory = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%")
+' 0 = Fenster verborgen, False = nicht warten
+sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File """ & skript & """ -Programmordner """ & programm & """ -Versteckt", 0, False
+'@
+$LocalDir = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'
+function Get-Launcher {
+    foreach ($d in @($Programmordner, $LocalDir)) {
+        $f = Join-Path $d 'Zeiterfassung.vbs'
+        if ($d -and (Test-Path $f)) { return $f }
+    }
+    # Fehlt noch: im Benutzerprofil anlegen, mit festem Programmordner (dort liegt server.txt)
+    try {
+        New-Item -ItemType Directory -Force -Path $LocalDir | Out-Null
+        $f = Join-Path $LocalDir 'Zeiterfassung.vbs'
+        $t = $VbsText
+        if ($Programmordner -and ($Programmordner.TrimEnd('\') -ne $LocalDir.TrimEnd('\'))) {
+            $t = $t.Replace('programm = fso.GetParentFolderName(WScript.ScriptFullName)',
+                            'programm = "' + $Programmordner.TrimEnd('\') + '"')
+        }
+        [IO.File]::WriteAllText($f, $t.Replace("`r`n", "`n").Replace("`n", "`r`n"), [Text.Encoding]::Default)
+        Write-Log "Zeiterfassung.vbs angelegt: $f"
+        return $f
+    } catch { Write-Log "Zeiterfassung.vbs nicht anlegbar: $($_.Exception.Message)"; return $null }
+}
+function Repair-Shortcuts([string]$vbs) {
+    # Nur die eigenen Verknüpfungen (Autostart, Startmenü) des angemeldeten Benutzers
+    $w = New-Object -ComObject WScript.Shell
+    foreach ($p in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'Kanzlei-Zeiterfassung.lnk'),
+                     (Join-Path ([Environment]::GetFolderPath('Programs')) 'Kanzlei-Zeiterfassung.lnk'))) {
+        try {
+            if (-not (Test-Path $p)) { continue }
+            $s = $w.CreateShortcut($p)
+            if ($s.TargetPath -like '*wscript.exe') { continue }
+            $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
+            $s.Arguments = '"' + $vbs + '"' + $(if ($p -like '*Startup*') { ' /autostart' } else { '' })
+            $s.WorkingDirectory = Split-Path $vbs
+            $s.IconLocation = "$env:SystemRoot\System32\shell32.dll,265"
+            $s.Save()
+            Write-Log "Verknüpfung auf Start ohne Fenster umgestellt: $p"
+        } catch { Write-Log "Verknüpfung nicht umstellbar ($p): $($_.Exception.Message)" }
+    }
+}
+if (-not $Versteckt -and -not $Sichtbar) {
+    $vbs = Get-Launcher
+    if ($vbs) {
+        Repair-Shortcuts $vbs
+        Write-Log 'Mit Fenster gestartet – starte ohne Fenster neu.'
+        Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe') `
+            -ArgumentList @("`"$vbs`"") -WorkingDirectory $env:LOCALAPPDATA
+        exit 0
+    }
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -249,11 +327,12 @@ function Save-Activity {
 
 # ------------------------------------------------------ Selbstaktualisierung
 function Restart-Self {
-    $launcher = Join-Path $Programmordner 'Zeiterfassung.cmd'
+    $launcher = Get-Launcher
     $tray.Visible = $false
     try { $mutex.ReleaseMutex(); $mutex.Dispose() } catch { }
-    if (Test-Path $launcher) {
-        Start-Process -FilePath $launcher -WindowStyle Hidden
+    if ($launcher) {
+        Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe') `
+            -ArgumentList @("`"$launcher`"") -WorkingDirectory $env:LOCALAPPDATA
     } else {
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden',
@@ -757,8 +836,14 @@ $miAuto.Add_Click({
         if (-not (Test-AutostartLink)) {
             try {
                 $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-LinkPaths)[0])
-                $s.TargetPath = Join-Path $Programmordner 'Zeiterfassung.cmd'
-                $s.Arguments = '/autostart'
+                $vbs = Get-Launcher
+                if ($vbs) {
+                    $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
+                    $s.Arguments = '"' + $vbs + '" /autostart'
+                } else {
+                    $s.TargetPath = Join-Path $Programmordner 'Zeiterfassung.cmd'
+                    $s.Arguments = '/autostart'
+                }
                 $s.WorkingDirectory = $Programmordner
                 $s.WindowStyle = 7
                 $s.Description = $AppName
