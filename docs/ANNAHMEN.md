@@ -538,3 +538,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 115. **Alte Aufforderungen nachträglich aufräumen (11.12.2026):** Benachrichtigungen von vor 0.2.41
      tragen keinen Bezug zum Antrag. Beim Update auf 0.2.43 wird über den Namen im Titel erkannt,
      wessen Antrag gemeint ist; hat diese Person nichts mehr offen, verschwindet die Aufforderung.
+117. **Überstunden je Woche (11.12.2026):** In „Meine Zeiten“ und im Arbeitszeitnachweis-PDF steht
+     unter jeder abgeschlossenen Woche eine zweite Zeile: „Überstunden diese Woche“ (Ist minus
+     Wochensoll) und „Überstundenkonto nach Ende der Woche“ (Stand am Sonntag, inkl. Startsaldo
+     und Buchungen bis dahin). Vor dem Start des Überstundenkontos entfällt der Kontostand; bei
+     laufenden Wochen bleibt es bei „noch offen“. Der Wochensaldo stand vorher in der Wochenzeile
+     selbst und ist in die neue Zeile gewandert.

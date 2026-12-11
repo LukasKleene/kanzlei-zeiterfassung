@@ -840,11 +840,15 @@ async function viewMonth() {
   const link = (m, u = uid) => `#/zeiten?monat=${m}${u !== state.me.id ? `&user=${u}` : ""}`;
   const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
   const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
-      · Soll ${fmtMin(w.target)}${w.complete ? ` · <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>`
-        : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
+      · Soll ${fmtMin(w.target)}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
         ? ` · <span class="muted">vor Start Überstundenkonto</span>`
         : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>
-      <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>`;
+      <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>${w.complete ? overtimeRow(w) : ""}`;
+  // Zweite Zeile je abgeschlossener Woche: Überstunden dieser Woche und Kontostand danach
+  const overtimeRow = (w) => `<tr class="weekrow overtime"><td colspan="4">Überstunden diese Woche:
+      <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>${w.account === "teilweise"
+        ? ` <span class="muted">(fürs Konto ${fmtSigned(w.account_diff)})</span>` : ""}${w.balance_after != null
+        ? ` · Überstundenkonto nach Ende der Woche: <span class="${signClass(w.balance_after)}">${fmtSigned(w.balance_after)}</span>` : ""}</td></tr>`;
   const rows = rep.days.map((d, i) => {
     const off = !d.target && !d.worked;
     const lastOfWeek = d.weekday === "So" || i === rep.days.length - 1;

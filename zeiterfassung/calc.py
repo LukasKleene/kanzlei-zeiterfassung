@@ -407,7 +407,8 @@ class Calculator:
         return {"until": until.isoformat(), "days": days_total, "bookings": bookings,
                 "total": days_total + bookings}
 
-    def weeks(self, first: date, last: date, today: date | None = None) -> list[dict]:
+    def weeks(self, first: date, last: date, today: date | None = None,
+              with_balance: bool = False) -> list[dict]:
         """Wochenabrechnung (Mo–So) für alle Wochen, die [first, last] berühren.
 
         Es zählt nur die Summe der Woche: Ist (Arbeit + Gutschriften) gegen Wochensoll.
@@ -415,12 +416,20 @@ class Calculator:
         Überstundenkontos (sonst stünde bei neu angelegten Personen oder später gesetztem
         Überstunden-Start überall 0). Ob die Woche ins Überstundenkonto einfließt, sagt
         `account` ("ja", "teilweise", "nein").
+        Mit `with_balance` kommt je abgeschlossener Woche `balance_after` dazu: Stand des
+        Überstundenkontos nach Ende der Woche (Sonntag), inkl. Buchungen wie Startsaldo.
         """
         today = today or local_today()
         start = first - timedelta(days=first.weekday())
         end = last + timedelta(days=6 - last.weekday())
         days = self.days(start, end)
         out = []
+        running = bookings = None
+        if with_balance:
+            running = self.balance(start - timedelta(days=1))["total"]
+            bookings = self.conn.execute(
+                "SELECT date, minutes FROM overtime_bookings WHERE user_id = ? AND date >= ? "
+                "AND date <= ?", (self.user_id, start.isoformat(), end.isoformat())).fetchall()
         for i in range(0, len(days), 7):
             wk = days[i:i + 7]
             counted = [d for d in wk if d.employed]
@@ -442,6 +451,15 @@ class Calculator:
                 # Beitrag der Woche zum Überstundenkonto (nur Tage ab Kontostart)
                 "account_diff": sum(d.diff for d in counted if d.counts) if complete else None,
             })
+            if with_balance:
+                w = out[-1]
+                if complete and running is not None:
+                    running += w["account_diff"] + sum(
+                        b["minutes"] for b in bookings if w["start"] <= b["date"] <= w["end"])
+                    w["balance_after"] = running if account != "nein" and counted else None
+                else:
+                    running = None      # ab hier nur noch laufende/künftige Wochen
+                    w["balance_after"] = None
         return out
 
     def status(self) -> dict:
