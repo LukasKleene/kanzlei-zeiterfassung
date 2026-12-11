@@ -109,10 +109,10 @@ def test_startsaldo(admin_api, make_user, tmp_path):
     conn = connect(tmp_path / "zeiterfassung.sqlite3")
     try:
         calc = Calculator(conn, uid)
-        # Tage vor dem Stichtag zählen nicht mehr, nur der Startsaldo
-        assert calc.balance(date(2026, 11, 30), bookings_until=date(2026, 12, 1))["total"] == -90
-        # ab Stichtag laufen die Tage dazu (Di 01.12.: 8 Std. Soll, nichts gearbeitet)
-        assert calc.balance(date(2026, 12, 1))["total"] == -90 - 480
+        # Tage vor der Stichtag-Woche zählen nicht mehr, nur der Startsaldo
+        assert calc.balance(date(2026, 11, 29), bookings_until=date(2026, 12, 1))["total"] == -90
+        # ab Montag der Stichtag-Woche laufen die Tage dazu (Mo 30.11. + Di 01.12., nichts gearbeitet)
+        assert calc.balance(date(2026, 12, 1))["total"] == -90 - 2 * 480
     finally:
         conn.close()
 

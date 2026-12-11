@@ -515,14 +515,14 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      abbaut, wählt alle Tage aus und verliert genau 8 Std.; ein Feiertag in der Woche mindert das um
      1/5 (wie beim Wochensoll). Stundenweise: anteilig, höchstens das Tagessoll.
 113. **Woche über den Monatswechsel (11.12.2026):** Abgerechnet wird je Kalenderwoche (Mo–So),
-     auch wenn sie in zwei Monaten liegt. Jeder Tag hat das Soll des Modells, das an dem Tag gilt.
-     Bleiben die Stunden gleich, zählt die Woche damit ganz. Nur bei einem Stundenwechsel – ein
-     neues Modell mitten in der Woche, auch das allererste Modell (Wechsel von 0) – wird die Woche
-     anteilig gerechnet: Modell ab Di 01.12. mit 18:01 Std./Woche → Woche 30.11.–06.12. hat
-     4/5 = 14:25 Soll (Entscheidung Alexander). Monats-Überstunden („diff“ im Monatsbericht,
-     Partner-Übersicht) bestehen aus ganzen, abgeschlossenen Wochen; eine Woche zählt im Monat
-     ihres Sonntags, nie doppelt. Das Überstundenkonto beginnt genau am Stichtag: Tage davor
-     stecken im Startsaldo.
+     auch wenn sie in zwei Monaten liegt. Anteilig wird eine Woche nur bei einem echten
+     Stundenwechsel gerechnet: Gilt vorher ein anderes Modell, zählen die Tage davor nach dem
+     alten Modell. Gab es vorher gar kein Modell, gilt das erste Modell für die ganze Woche, in
+     der es beginnt; ebenso zählen Eintritt und Überstundenkonto-Stichtag ab dem Montag dieser
+     Woche (8 Std./Woche ohne feste Tage, Start Di 01.12., nur Freitag gearbeitet → Soll 8:00,
+     ausgeglichen). Der Startsaldo ist der Stand vor diesem Montag. Wer vorher andere Stunden
+     hatte, trägt das alte Modell mit ein. Monats-Überstunden bestehen aus ganzen, abgeschlossenen
+     Wochen; eine Woche zählt im Monat ihres Sonntags, nie doppelt.
 114. **Erledigte Anträge verschwinden aus den Benachrichtigungen (11.12.2026):** Sobald ein
      Urlaubs-/Abwesenheitsantrag entschieden oder storniert, ein Korrekturantrag entschieden oder
      zurückgezogen oder eine Vertretungsanfrage beantwortet bzw. von jemand anderem übernommen ist,

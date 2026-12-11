@@ -555,10 +555,10 @@ def test_week_totals_before_overtime_start(app, make_user):
         add(app.state.db, uid, f"2026-11-{d}T12:30", f"2026-11-{d}T16:30")
     c = calc(app, uid)
     wk = c.weeks(date(2026, 11, 16), date(2026, 11, 16), today=date(2026, 11, 30))[0]
-    assert wk["target"] == 5 * 480 and wk["worked"] == 5 * 480 and wk["account"] == "teilweise"
+    # Ganze Woche: Stichtag Do zählt fürs Konto ab Montag (Wunsch Alexander 11.12.2026)
+    assert wk["target"] == 5 * 480 and wk["worked"] == 5 * 480 and wk["account"] == "ja"
     wk = c.weeks(date(2026, 11, 9), date(2026, 11, 9), today=date(2026, 11, 30))[0]
     assert wk["target"] == 5 * 480 and wk["worked"] == 0 and wk["account"] == "nein"
-    # Überstundenkonto zählt weiter erst ab Stichtag (Do + Fr), davor gilt der Startsaldo
     assert c.balance(date(2026, 11, 22))["days"] == 0
 
 
@@ -630,14 +630,18 @@ def test_week_schedule_change_mid_week_is_prorated(app, make_user, admin_api):
     assert wk["start"] == "2026-11-30" and wk["target"] == 96 + 4 * 240   # Mo alt, Di–Fr neu
 
 
-def test_first_schedule_mid_week_only_from_valid_from(app, make_user):
-    """Beginnt das (erste) Sollzeit-Modell am Di 01.12., zählt der Montag davor nicht:
-    18:01 Std./Woche → Woche 30.11.–06.12. hat 4/5 = 14:25 Soll (Entscheidung Alexander
-    11.12.2026: anteilig nur bei einem Stundenwechsel, hier von 0 auf 18:01)."""
+def test_first_schedule_mid_week_counts_whole_week(app, make_user):
+    """Gab es vorher kein Modell, gilt das erste ab Di 01.12. für die ganze Woche, Eintritt
+    und Konto ab 01.12. ebenso: 8 Std./Woche ohne feste Tage, nur Freitag gearbeitet → Soll
+    8:00, ausgeglichen (Wunsch Alexander 11.12.2026)."""
     from datetime import date
-    from tests.test_calc import calc
-    sched = {"valid_from": "2026-12-01", "mon": 217, "tue": 216, "wed": 216, "thu": 216,
-             "fri": 216}                                           # 18:01 = 1081 Min.
+    from tests.test_calc import add, calc
+    sched = dict(PART_8H, valid_from="2026-12-01")
     _, uid = make_user(schedule=sched, tracking_start="2026-12-01")
-    wk = calc(app, uid).weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
-    assert wk["target"] == 4 * 216
+    with app.state.db.tx() as c:
+        c.execute("UPDATE users SET entry_date = '2026-12-01' WHERE id = ?", (uid,))
+    add(app.state.db, uid, "2026-12-04T08:00", "2026-12-04T16:00")
+    k = calc(app, uid)
+    wk = k.weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
+    assert wk["target"] == 480 and wk["diff"] == 0 and wk["account"] == "ja"
+    assert k.balance(date(2026, 12, 6))["days"] == 0
