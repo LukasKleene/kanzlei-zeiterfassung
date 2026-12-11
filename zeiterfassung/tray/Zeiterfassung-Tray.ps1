@@ -395,7 +395,7 @@ function Show-StartDialog([bool]$morning) {
 }
 
 # Ausstempeln vergessen: Ende vorschlagen (zuletzt benutzt, sonst Vorschlag des Servers),
-# Pause und Beginn heute ebenfalls vorbelegt und änderbar.
+# Pause nachfragen (leer = keine Pause), Beginn heute vorbelegt und änderbar.
 function Show-ForgottenDialog($v) {
     $day = [datetime]::ParseExact($v.datum, 'yyyy-MM-dd', $null)
     $begin = [datetime]::ParseExact($v.beginn, 'yyyy-MM-ddTHH:mm', $null)
@@ -411,8 +411,8 @@ function Show-ForgottenDialog($v) {
         try { $suggest = [datetime]::ParseExact($v.ende_vorschlag, 'yyyy-MM-ddTHH:mm', $null) } catch { }
     }
     if (-not $suggest) { $suggest = $begin.AddHours(8) }
-    $pause = 0
-    if ((Has-Prop $v 'pause_vorschlag') -and $v.pause_vorschlag) { $pause = [int]$v.pause_vorschlag }
+    $pauseBefore = 0
+    if ((Has-Prop $v 'pause_bisher') -and $v.pause_bisher) { $pauseBefore = [int]$v.pause_bisher }
 
     $de = New-Object System.Globalization.CultureInfo('de-DE')
     $dayText = $day.ToString('dddd, dd.MM.', $de)
@@ -424,8 +424,10 @@ function Show-ForgottenDialog($v) {
     $l2 = New-Label "$why Bitte prüfen und bei Bedarf ändern." 15 44 390
     $l3 = New-Label "Ende am $($day.ToString('dd.MM.'))" 15 112 150
     $end = New-TimePicker 175 108 $suggest
-    $l4 = New-Label 'Pause an dem Tag (Min.)' 15 146 150
-    $num = New-Object System.Windows.Forms.NumericUpDown -Property @{ Location = '175,142'; Width = 80; Minimum = 0; Maximum = 600; Increment = 5; Value = $pause }
+    $l4 = New-Label $(if ($pauseBefore) { 'Weitere Pause (Min.)' } else { 'Pause an dem Tag (Min.)' }) 15 146 150
+    $num = New-Object System.Windows.Forms.TextBox -Property @{ Location = '175,142'; Width = 60; MaxLength = 3 }
+    $l4b = New-Label $(if ($pauseBefore) { "bereits $pauseBefore Min.; leer = keine weitere" } else { 'leer = keine Pause' }) 245 146 160
+    $l4b.ForeColor = [System.Drawing.Color]::DimGray
     $chk = New-Object System.Windows.Forms.CheckBox -Property @{ Location = '15,180'; Width = 160; Text = 'Heute einstempeln ab'; Checked = $true }
     $start = New-TimePicker 175 178 (Get-Date)
     $chk.Add_CheckedChanged({ $start.Enabled = $chk.Checked })
@@ -442,11 +444,13 @@ function Show-ForgottenDialog($v) {
     $ok = New-Button 'Übernehmen' 175 286 110
     $later = New-Button 'Später' 295 286 110
     $later.DialogResult = 'Cancel'
-    $form.Controls.AddRange(@($l1, $l2, $l3, $end, $l4, $num, $chk, $start, $l5, $msg, $ok, $later))
+    $form.Controls.AddRange(@($l1, $l2, $l3, $end, $l4, $num, $l4b, $chk, $start, $l5, $msg, $ok, $later))
     $form.AcceptButton = $ok; $form.CancelButton = $later
     $ok.Add_Click({
+        $pauseMin = Read-PauseMinutes $num.Text
+        if ($null -eq $pauseMin) { $msg.Text = 'Bitte die Pause in Minuten angeben (0–600) oder das Feld leer lassen.'; return }
         $reason = if ($fromPc) { 'Ende nach letzter Benutzung des Rechners (Tray-Programm)' } else { 'Feierabend nachgetragen (Tray-Programm)' }
-        $body = @{ entry_id = [int]$v.entry_id; ende = $end.Value.ToString('HH:mm'); pause = [int]$num.Value;
+        $body = @{ entry_id = [int]$v.entry_id; ende = $end.Value.ToString('HH:mm'); pause = [int]$pauseMin;
                    beginn_heute = $null; begruendung = $reason; source = 'tray' }
         if ($chk.Checked) { $body.beginn_heute = $start.Value.ToString('HH:mm') }
         try {
@@ -458,6 +462,49 @@ function Show-ForgottenDialog($v) {
     })
     $script:DialogOpen = $true
     try { return ($form.ShowDialog() -eq 'OK') } finally { $script:DialogOpen = $false; $form.Dispose() }
+}
+
+# Pause in Minuten aus einem Textfeld: leer = 0 (keine Pause), sonst 0 bis 600. $null = ungültig.
+function Read-PauseMinutes([string]$text) {
+    $t = $text.Trim()
+    if (-not $t) { return 0 }
+    $n = 0
+    if (-not [int]::TryParse($t, [ref]$n) -or $n -lt 0 -or $n -gt 600) { return $null }
+    return $n
+}
+
+# Feierabend ohne erfasste Pause: nachfragen. Rückgabe: Minuten (0 = keine Pause, Feld leer
+# gelassen) oder $null = abgebrochen.
+function Show-PauseDialog {
+    $form = New-Dialog "$AppName – Feierabend" 360 190
+    $l1 = New-Label 'Für heute ist noch keine Pause erfasst.' 15 14 330
+    $l1.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold)
+    $l2 = New-Label 'Wie viele Minuten Pause haben Sie heute gemacht?' 15 44 330
+    $l3 = New-Label 'Pause (Min.)' 15 76 90
+    $box = New-Object System.Windows.Forms.TextBox -Property @{ Location = '110,72'; Width = 60; MaxLength = 3 }
+    $l4 = New-Label 'Keine Pause gemacht? Feld leer lassen und weiterklicken.' 15 104 330
+    $l4.ForeColor = [System.Drawing.Color]::DimGray
+    $msg = New-Label '' 180 76 165 20
+    $msg.ForeColor = [System.Drawing.Color]::Firebrick
+    $ok = New-Button 'Weiter zum Feierabend' 90 146 160
+    $no = New-Button 'Abbrechen' 255 146 90
+    $no.DialogResult = 'Cancel'
+    $form.Controls.AddRange(@($l1, $l2, $l3, $box, $l4, $msg, $ok, $no))
+    $form.AcceptButton = $ok; $form.CancelButton = $no
+    $script:PauseAnswer = $null
+    $ok.Add_Click({
+        $m = Read-PauseMinutes $box.Text
+        if ($null -eq $m) { $msg.Text = 'Bitte Minuten (0–600).'; return }
+        $script:PauseAnswer = $m
+        $form.DialogResult = 'OK'
+        $form.Close()
+    })
+    $form.Add_Shown({ $form.Activate(); $box.Focus() })
+    $script:DialogOpen = $true
+    try {
+        if ($form.ShowDialog() -ne 'OK') { return $null }
+        return [int]$script:PauseAnswer
+    } finally { $script:DialogOpen = $false; $form.Dispose() }
 }
 
 # --------------------------------------------------------------- Symbol
@@ -609,11 +656,23 @@ function Do-Start([string]$at) {
     }
 }
 
+# Feierabend: Ist heute noch keine Pause erfasst, wird vorher nachgefragt (leer = keine Pause).
+# Abbrechen in der Nachfrage bucht nichts.
 function Do-Stop([bool]$feierabend) {
+    $pause = 0
+    if ($feierabend -and $script:Status -and (Has-Prop $script:Status 'pause_fehlt') -and $script:Status.pause_fehlt) {
+        $answer = Show-PauseDialog
+        if ($null -eq $answer) { return $false }
+        $pause = [int]$answer
+    }
     try {
-        $script:Status = Invoke-Api 'POST' '/api/clock/stop' @{ feierabend = $feierabend }
+        $body = @{ feierabend = $feierabend }
+        if ($pause -gt 0) { $body.pause = $pause }
+        $script:Status = Invoke-Api 'POST' '/api/clock/stop' $body
         Update-Ui
-        Show-Balloon $(if ($feierabend) { 'Feierabend gebucht. Schönen Abend!' } else { 'Pause – gute Erholung!' })
+        $text = if ($feierabend) { 'Feierabend gebucht. Schönen Abend!' } else { 'Pause – gute Erholung!' }
+        if ($pause -gt 0) { $text += " (Pause $pause Min. eingetragen)" }
+        Show-Balloon $text
         return $true
     } catch {
         Show-Balloon $_.Exception.Message 'Error'

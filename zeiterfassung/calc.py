@@ -373,6 +373,9 @@ class Calculator:
             "today": day.to_dict(),
             "balance_until_yesterday": bal["total"],
             "balance_including_today": bal["total"] + (day.diff if day.counts else 0),
+            # Beim Feierabend nachfragen, wenn heute noch keine Pause erfasst ist (weder eine
+            # Unterbrechung ab 15 Minuten noch eine Pausendauer ohne Uhrzeit)
+            "pause_fehlt": day.worked > 0 and day.qualifying_breaks == 0,
         }
 
 

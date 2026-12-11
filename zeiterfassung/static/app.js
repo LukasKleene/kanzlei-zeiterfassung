@@ -402,8 +402,11 @@ async function viewClock() {
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
+    const feierabend = b.dataset.end === "1";
+    // Feierabend ohne erfasste Pause: kurz nachfragen, leer lassen = keine Pause
+    if (feierabend && st.pause_fehlt) return feierabendPauseDialog(b.dataset.msg);
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop", { feierabend: b.dataset.end === "1" }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
+    try { await api("POST", "/api/clock/stop", { feierabend }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -726,6 +729,33 @@ function showForgotten(st) {
   }
 }
 
+/** Pause in Minuten aus einem Eingabefeld lesen: leer = 0 (keine Pause). */
+function pauseValue(input) {
+  const raw = (input.value || "").trim();
+  if (!raw) return 0;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error("Bitte die Pause in ganzen Minuten angeben (0 bis 600) oder das Feld leer lassen.");
+  return n;
+}
+
+function feierabendPauseDialog(msg) {
+  openDialog({
+    title: "Feierabend",
+    submitLabel: "Weiter zum Feierabend",
+    cancelLabel: "Abbrechen",
+    body: `
+      <p>Für heute ist noch keine Pause erfasst. Wie viele Minuten Pause haben Sie heute gemacht?</p>
+      <label>Pause heute (Minuten)<input type="number" name="pause" min="0" max="600" step="5" placeholder="keine" inputmode="numeric"></label>
+      <p class="muted small">Keine Pause gemacht? Feld leer lassen und einfach weiterklicken.</p>`,
+    onSubmit: async (f) => {
+      const pause = pauseValue(f.pause);
+      await api("POST", "/api/clock/stop", { feierabend: true, pause });
+      toast(pause ? `${msg} (Pause ${pause} Min. eingetragen)` : msg);
+      viewClock();
+    },
+  });
+}
+
 function forgottenDialog(v, runningToday) {
   const _n = new Date();
   const nowHM = `${String(_n.getHours()).padStart(2, "0")}:${String(_n.getMinutes()).padStart(2, "0")}`;
@@ -741,8 +771,9 @@ function forgottenDialog(v, runningToday) {
         die Partner erhalten aber einen Hinweis.</div>` : ""}
       <div class="form-grid">
         <label>Ende am ${esc(fmtDate(v.datum))}<input type="time" name="ende" value="${esc(timeOf(v.ende_vorschlag))}" required></label>
-        <label>Pause an dem Tag (Minuten, ohne Uhrzeit)<input type="number" name="pause" min="0" max="600" step="5" value="${v.pause_vorschlag}" inputmode="numeric"></label>
+        <label>${v.pause_bisher ? "Weitere Pause an dem Tag (Minuten)" : "Wie viele Minuten Pause haben Sie an dem Tag gemacht?"}<input type="number" name="pause" min="0" max="600" step="5" placeholder="keine" inputmode="numeric"></label>
       </div>
+      <p class="muted small">${v.pause_bisher ? `An dem Tag ist bereits ${fmtMin(v.pause_bisher)} h Pause erfasst. ` : ""}Keine ${v.pause_bisher ? "weitere " : ""}Pause gemacht? Feld leer lassen.</p>
       ${runningToday ? `<p class="muted small">Heute läuft die Erfassung bereits – daran ändert sich nichts.</p>`
         : `<label class="check"><input type="checkbox" name="heute" checked> Heute gleich einstempeln ab
         <input type="time" name="beginn" value="${nowHM}" aria-label="Beginn heute"></label>`}
@@ -751,8 +782,7 @@ function forgottenDialog(v, runningToday) {
         Die Änderung wird protokolliert und ist für die Partner sichtbar.</p>`,
     onSubmit: async (f) => {
       if (!f.ende.value) throw new Error("Bitte das Ende angeben.");
-      const pause = parseInt(f.pause.value || "0", 10);
-      if (Number.isNaN(pause) || pause < 0 || pause > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      const pause = pauseValue(f.pause);
       const heute = !runningToday && f.heute && f.heute.checked && f.beginn.value ? f.beginn.value : null;
       const body = { entry_id: v.entry_id, ende: f.ende.value, pause, begruendung: f.reason.value.trim() || null,
                      beginn_heute: heute };
