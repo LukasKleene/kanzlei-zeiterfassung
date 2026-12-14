@@ -78,7 +78,15 @@ sh.CurrentDirectory = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%")
 sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File """ & skript & """ -Programmordner """ & programm & """ -Versteckt", 0, False
 '@
 $LocalDir = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'
+function Test-WscriptEnabled {
+    foreach ($k in @('HKCU:\Software\Microsoft\Windows Script Host\Settings',
+                     'HKLM:\Software\Microsoft\Windows Script Host\Settings')) {
+        try { if ("$((Get-ItemProperty -Path $k -Name Enabled -ErrorAction Stop).Enabled)" -eq '0') { return $false } } catch { }
+    }
+    return (Test-Path (Join-Path $env:SystemRoot 'System32\wscript.exe'))
+}
 function Get-Launcher {
+    if (-not (Test-WscriptEnabled)) { Write-Log 'wscript abgeschaltet – Start ohne .vbs'; return $null }
     foreach ($d in @($Programmordner, $LocalDir)) {
         $f = Join-Path $d 'Zeiterfassung.vbs'
         if ($d -and (Test-Path $f)) { return $f }
