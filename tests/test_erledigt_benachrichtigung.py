@@ -67,7 +67,7 @@ def test_migration_removes_stale_requests(tmp_path):
     from zeiterfassung.db import MIGRATIONS, connect, migrate
     path = tmp_path / "alt.db"
     conn = connect(path)
-    for i, sql in enumerate(MIGRATIONS[:-1], start=1):
+    for i, sql in enumerate(MIGRATIONS[:12], start=1):   # vor Migration 13 (Aufräumen)
         conn.executescript(sql)
         conn.execute(f"PRAGMA user_version = {i}")
     conn.execute("INSERT INTO users (id, username, display_name, password_hash, role, created_at, "
@@ -88,7 +88,7 @@ def test_migration_matches_old_requests_by_name(tmp_path):
     from zeiterfassung.db import MIGRATIONS, connect, migrate
     path = tmp_path / "alt.db"
     conn = connect(path)
-    for i, sql in enumerate(MIGRATIONS[:-2], start=1):
+    for i, sql in enumerate(MIGRATIONS[:11], start=1):   # vor Migration 12 (ref)
         conn.executescript(sql)
         conn.execute(f"PRAGMA user_version = {i}")
     for uid, name, role in ((1, "Paula", "partner"), (2, "Mia", "employee"), (3, "Otto", "employee")):

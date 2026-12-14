@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field
 
 from .. import audit
 from ..db import Database
-from ..deps import CurrentUser, admin, get_db, partner_or_admin
-from ..krankmail import MailSettings, poll_once, test_connection
+from ..deps import CurrentUser, admin, get_db, partner, partner_or_admin
+from ..krankmail import MailSettings, confirm, dismiss, poll_once, test_connection
 from ..timeutil import from_db, now_utc, to_db, to_local_str
 
 router = APIRouter(prefix="/api/krankmail", tags=["Krankmeldung per E-Mail"])
@@ -104,15 +104,55 @@ def fetch_now(user: CurrentUser = Depends(partner_or_admin), db: Database = Depe
 def mails(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
     with db.conn() as c:
         rows = c.execute("""SELECT m.*, u.display_name AS user_name, a.start_date, a.end_date,
-                                   a.type_code
+                                   a.type_code AS absence_type, su.display_name AS suggested_name
                             FROM sick_mails m LEFT JOIN users u ON u.id = m.user_id
+                            LEFT JOIN users su ON su.id = m.suggested_user_id
                             LEFT JOIN absences a ON a.id = m.absence_id
                             ORDER BY m.received_at DESC, m.id DESC LIMIT 200""").fetchall()
     out = []
     for r in rows:
         d = {k: r[k] for k in ("id", "sender", "subject", "body", "status", "user_id",
                                "user_name", "absence_id", "note", "start_date", "end_date",
-                               "type_code")}
+                               "absence_type", "suggested_user_id", "suggested_name",
+                               "period_start", "period_end", "type_code")}
+        d["offen"] = (r["status"] == "unklar" and bool(r["suggested_user_id"])
+                      and bool(r["period_start"]))
         d["received_at"] = to_local_str(from_db(r["received_at"]))
         out.append(d)
     return out
+
+
+class ConfirmIn(BaseModel):
+    merken: bool = True     # Absender bei der Person hinterlegen
+
+
+def _actor(c, user: CurrentUser):
+    return c.execute("SELECT * FROM users WHERE id = ?", (user.id,)).fetchone()
+
+
+@router.post("/mails/{mail_id}/bestaetigen")
+def confirm_mail(mail_id: int, data: ConfirmIn, user: CurrentUser = Depends(partner),
+                 db: Database = Depends(get_db)):
+    """Signatur-Vorschlag bestätigen: Krankheit eintragen (nur Partner)."""
+    try:
+        with db.tx() as c:
+            out = confirm(c, mail_id, _actor(c, user), data.merken)
+    except LookupError as ex:
+        raise HTTPException(404, str(ex))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return {"ok": True} | out
+
+
+@router.post("/mails/{mail_id}/erledigt")
+def dismiss_mail(mail_id: int, user: CurrentUser = Depends(partner_or_admin),
+                 db: Database = Depends(get_db)):
+    """Vorschlag/Hinweis verwerfen (z. B. von Hand eingetragen oder keine Krankmeldung)."""
+    try:
+        with db.tx() as c:
+            dismiss(c, mail_id, _actor(c, user))
+    except LookupError as ex:
+        raise HTTPException(404, str(ex))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return {"ok": True}
