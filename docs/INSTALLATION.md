@@ -261,6 +261,18 @@ das Programm trägt die Krankheit dann selbst ein. Dafür:
 4. Bei jeder Person unter Verwaltung › Person die dienstliche und ggf. private Adresse
    hinterlegen, von der Krankmeldungen kommen dürfen.
 
+Schlägt der Abruf fehl, steht unter Urlaub › Krank per E-Mail ein „Letzter Fehler“ mit
+Hinweis, was zu prüfen ist. Häufige Ursachen:
+
+- **Anmeldung abgelehnt:** IMAP ist beim Anbieter für das Postfach nicht eingeschaltet
+  (GMX/WEB.DE: Einstellungen › POP3/IMAP Abruf), falsches Passwort, oder der Anbieter verlangt
+  ein App-Passwort (Gmail) bzw. erlaubt keine Passwort-Anmeldung mehr (Microsoft 365/Outlook).
+- **Server nicht gefunden / keine Antwort:** Der Server-PC kommt nicht ins Internet, oder die
+  Firewall sperrt ausgehend Port 993. Test in PowerShell auf dem Server:
+  `Test-NetConnection imap.ionos.de -Port 993` (eigenen IMAP-Server einsetzen) – bei
+  „TcpTestSucceeded : True“ ist die Verbindung frei.
+- **Verschlüsselung passt nicht:** Port 993 (SSL) verwenden; 995 ist POP3.
+
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
 Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im
