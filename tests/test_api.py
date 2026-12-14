@@ -645,3 +645,28 @@ def test_first_schedule_mid_week_counts_whole_week(app, make_user):
     wk = k.weeks(date(2026, 12, 1), date(2026, 12, 1), today=date(2026, 12, 11))[0]
     assert wk["target"] == 480 and wk["diff"] == 0 and wk["account"] == "ja"
     assert k.balance(date(2026, 12, 6))["days"] == 0
+
+
+def test_week_split_on_change_with_fixed_days(app, make_user, admin_api):
+    """Feste Arbeitstage und Wechsel mitten in der Woche: Soll vor und nach dem Wechsel
+    getrennt (Wunsch Alexander 14.12.2026). Nur Wochenstunden: eine Summe."""
+    from datetime import date
+    from tests.test_calc import calc
+    # vorher Mo + Di je 4 Std. (feste Tage), ab Mi 02.12. Mi–Fr je 6 Std.
+    _, uid = make_user(schedule={"valid_from": "2026-01-01", "mon": 240, "tue": 240})
+    r = admin_api.post(f"/api/admin/users/{uid}/schedules",
+                       {"valid_from": "2026-12-02", "wed": 360, "thu": 360, "fri": 360})
+    assert r.status_code == 200, r.text
+    wk = calc(app, uid).weeks(date(2026, 12, 2), date(2026, 12, 2), today=date(2026, 12, 14))[0]
+    assert wk["target"] == 480 + 1080
+    assert wk["target_split"] == [
+        {"from": "2026-11-30", "to": "2026-12-01", "target": 480},
+        {"from": "2026-12-02", "to": "2026-12-06", "target": 1080}]
+    # nur Wochenstunden (gleichmäßig Mo–Fr): kein Split, eine Summe
+    _, uid2 = make_user("ben", schedule={"valid_from": "2026-01-01", "mon": 96, "tue": 96,
+                                         "wed": 96, "thu": 96, "fri": 96})
+    admin_api.post(f"/api/admin/users/{uid2}/schedules",
+                   {"valid_from": "2026-12-02", "mon": 240, "tue": 240, "wed": 240, "thu": 240,
+                    "fri": 240})
+    wk = calc(app, uid2).weeks(date(2026, 12, 2), date(2026, 12, 2), today=date(2026, 12, 14))[0]
+    assert wk["target_split"] is None and wk["target"] == 2 * 96 + 3 * 240

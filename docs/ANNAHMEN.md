@@ -523,6 +523,10 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      ausgeglichen). Der Startsaldo ist der Stand vor diesem Montag. Wer vorher andere Stunden
      hatte, trägt das alte Modell mit ein. Monats-Überstunden bestehen aus ganzen, abgeschlossenen
      Wochen; eine Woche zählt im Monat ihres Sonntags, nie doppelt.
+     Nachtrag 14.12.2026: Bei festen Arbeitstagen (feste Uhrzeiten oder eigene Verteilung auf
+     die Tage) zeigt die Wochenzeile bei einem Modellwechsel in der Woche das Soll vor und nach
+     dem Wechsel getrennt, z. B. „Soll 8:00 bis 01.12. + 18:00 ab 02.12.“. Bei reinen
+     Wochenstunden bleibt es bei einer Summe, die bis Wochenende erreicht sein muss.
 114. **Erledigte Anträge verschwinden aus den Benachrichtigungen (11.12.2026):** Sobald ein
      Urlaubs-/Abwesenheitsantrag entschieden oder storniert, ein Korrekturantrag entschieden oder
      zurückgezogen oder eine Vertretungsanfrage beantwortet bzw. von jemand anderem übernommen ist,
