@@ -117,11 +117,15 @@ legt den Bericht automatisch ab, wenn etwas nicht klappt.
 
 ### Hinweise für die IT
 
-- Gestartet wird über `Zeiterfassung.vbs` (wscript), das `powershell.exe -ExecutionPolicy Bypass -File …Zeiterfassung-Tray.ps1`
-  ohne Fenster aufruft. So bleibt auch unter Windows 11 kein PowerShell-Fenster offen. Ältere
-  Installationen stellen ihre Verknüpfungen beim ersten Start selbst darauf um. Falls
-  ein Virenscanner oder AppLocker PowerShell-Skripte blockiert, den Ordner
-  `%LOCALAPPDATA%\Kanzlei-Zeiterfassung` bzw. `C:\Program Files\Kanzlei-Zeiterfassung` freigeben.
+- Start ohne Fenster: Die Installation probiert die Startwege der Reihe nach aus und merkt sich
+  in `%APPDATA%\Kanzlei-Zeiterfassung\starter.txt` den ersten, bei dem das Programm wirklich
+  läuft: `vbs` (wscript + `Zeiterfassung.vbs`), `conhost` (`conhost.exe --headless powershell …`)
+  und `direkt` (`powershell -WindowStyle Hidden …`). Windows 11 beginnt mit `vbs`, Windows 10 mit
+  `conhost`. Hintergrund: Auf manchen PCs verhindert z. B. der Virenschutz, dass wscript PowerShell
+  startet. Kommt ein Neustart ohne Fenster nicht an, schaltet das Programm beim nächsten Start
+  selbst auf `direkt` um. Falls ein Virenscanner oder AppLocker PowerShell-Skripte blockiert, den
+  Ordner `%LOCALAPPDATA%\Kanzlei-Zeiterfassung` bzw. `C:\Program Files\Kanzlei-Zeiterfassung`
+  freigeben.
 - Beim Start wird ein kleiner Programmteil für die Windows-Meldungen (Herunterfahren, Sperren)
   mit dem in Windows enthaltenen .NET-Compiler übersetzt.
 - Dateien im Benutzerprofil: `%APPDATA%\Kanzlei-Zeiterfassung` (Anmeldung verschlüsselt,

@@ -111,29 +111,75 @@ if (-not $Pruefen -and $fehlt.Count -eq 0) {
     }
     Remove-Item (Join-Path $DataDir 'kein-autostart.txt') -ErrorAction SilentlyContinue
 
-    # Starter: wscript + .vbs (kein Fenster). Ist wscript abgeschaltet: PowerShell direkt,
-    # über conhost --headless (kein Fenster, Windows 10 ab 1809 / Windows 11).
+    # Startwege ohne Fenster. Welcher funktioniert, hängt vom PC ab (auf manchen verhindert z. B.
+    # der Virenschutz, dass wscript PowerShell startet). Darum der Reihe nach ausprobieren und den
+    # ersten, der wirklich läuft, in starter.txt festhalten. Das Programm nutzt ihn dann überall.
     $sys = [Environment]::GetFolderPath('System')
     $ps1 = Join-Path $Ziel 'Zeiterfassung-Tray.ps1'
-    if ($ws) {
-        $target = Join-Path $sys 'wscript.exe'; $args0 = '"' + (Join-Path $Ziel 'Zeiterfassung.vbs') + '"'
-    } else {
-        $psArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$ps1`" -Programmordner `"$Ziel`" -Versteckt"
-        if (Test-Path (Join-Path $sys 'conhost.exe')) {
-            $target = Join-Path $sys 'conhost.exe'; $args0 = "--headless powershell.exe $psArgs"
-        } else {
-            $target = Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe'; $args0 = $psArgs
+    $psArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$ps1`" -Programmordner `"$Ziel`" -Versteckt"
+    function Get-Weg([string]$name, [bool]$auto) {
+        switch ($name) {
+            'vbs'     { return @{ File = (Join-Path $sys 'wscript.exe');
+                                  Args = '"' + (Join-Path $Ziel 'Zeiterfassung.vbs') + '"' + $(if ($auto) { ' /autostart' } else { '' }) } }
+            'conhost' { return @{ File = (Join-Path $sys 'conhost.exe');
+                                  Args = "--headless powershell.exe $psArgs" + $(if ($auto) { ' -Autostart' } else { '' }) } }
+            default   { return @{ File = (Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe');
+                                  Args = $psArgs + $(if ($auto) { ' -Autostart' } else { '' }) } }
         }
-        Log "wscript abgeschaltet – Start über $target"
     }
+    $build = 0; try { $build = [Environment]::OSVersion.Version.Build } catch { }
+    $wege = if ($build -ge 22000) { @('vbs', 'conhost', 'direkt') } else { @('conhost', 'direkt', 'vbs') }
+    $wege = @($wege | Where-Object { ($_ -ne 'vbs' -or $ws) -and ($_ -ne 'conhost' -or (Test-Path (Join-Path $sys 'conhost.exe'))) })
+    $StarterFile = Join-Path $DataDir 'starter.txt'
+    Remove-Item (Join-Path $DataDir 'neustart-versucht.txt') -ErrorAction SilentlyContinue
+
+    $weg = $null
+    if ($AlleBenutzer) {
+        # Für alle Benutzer lässt sich hier nichts ausprobieren: wscript meiden, das ist der
+        # Weg, der auf einzelnen PCs blockiert wird.
+        $weg = if ($wege -contains 'conhost') { 'conhost' } else { 'direkt' }
+        Log "Startweg für alle Benutzer: $weg"
+    } elseif ($kopiert) {
+        foreach ($w in $wege) {
+            foreach ($p in @(Get-TrayProcesses)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+            try { Set-Content -Path $StarterFile -Value $w -Encoding ASCII } catch { }
+            $c = Get-Weg $w $false
+            Log "Probiere Startweg '$w' …"
+            try { Start-Process -FilePath $c.File -ArgumentList $c.Args -WorkingDirectory $env:LOCALAPPDATA }
+            catch { Log "  Start nicht möglich: $($_.Exception.Message)"; continue }
+            $seit = $null
+            for ($i = 0; $i -lt 15; $i++) {
+                Start-Sleep -Seconds 1
+                if (@(Get-TrayProcesses).Count -gt 0) {
+                    if ($null -eq $seit) { $seit = $i } elseif ($i - $seit -ge 3) { break }
+                } else { $seit = $null }
+            }
+            if ($null -ne $seit -and @(Get-TrayProcesses).Count -gt 0) { $weg = $w; break }
+            Log "  Startweg '$w' hat nicht funktioniert."
+        }
+        if ($weg) {
+            Log "Das Uhr-Symbol läuft (Startweg '$weg'; unten rechts, ggf. hinter dem Pfeil ˄)." 'Green'
+        } else {
+            $weg = 'direkt'
+            Problem 'Das Uhr-Symbol hat sich auf keinem Weg starten lassen (oder sich gleich wieder beendet).'
+            $prot = Join-Path $DataDir 'protokoll.txt'
+            if (Test-Path $prot) {
+                Log '--- Letzte Zeilen aus protokoll.txt ---'
+                Get-Content $prot -Tail 15 | ForEach-Object { Log $_ }
+            } else { Log 'Kein Protokoll vorhanden – das Programm ist gar nicht angelaufen (Virenschutz? Richtlinie?).' }
+        }
+        try { Set-Content -Path $StarterFile -Value $weg -Encoding ASCII } catch { }
+    } else { $weg = 'direkt' }
+
     $sh = New-Object -ComObject WScript.Shell
     $links = if ($AlleBenutzer) { @('CommonStartup', 'CommonPrograms', 'CommonDesktopDirectory') } else { @('Startup', 'Programs', 'Desktop') }
     foreach ($ort in $links) {
         try {
             $p = Join-Path ([Environment]::GetFolderPath($ort)) 'Kanzlei-Zeiterfassung.lnk'
+            $c = Get-Weg $weg ($ort -like '*Startup')
             $s = $sh.CreateShortcut($p)
-            $s.TargetPath = $target
-            $s.Arguments = $args0 + $(if ($ws -and $ort -like '*Startup') { ' /autostart' } else { '' })
+            $s.TargetPath = $c.File
+            $s.Arguments = $c.Args
             $s.WorkingDirectory = $Ziel
             $s.IconLocation = (Join-Path $Ziel 'Zeiterfassung.ico') + ',0'
             $s.Description = 'Kanzlei-Zeiterfassung'
@@ -141,26 +187,6 @@ if (-not $Pruefen -and $fehlt.Count -eq 0) {
             $s.Save()
             Log "Verknüpfung: $p"
         } catch { Problem "Verknüpfung ($ort) nicht anlegbar: $($_.Exception.Message)" }
-    }
-
-    if (-not $AlleBenutzer -and $kopiert) {
-        Log 'Starte das Uhr-Symbol …'
-        try { Start-Process -FilePath $target -ArgumentList $args0 -WorkingDirectory $env:LOCALAPPDATA } catch { Problem "Start nicht möglich: $($_.Exception.Message)" }
-        $ok = $false
-        for ($i = 0; $i -lt 15; $i++) {
-            Start-Sleep -Seconds 1
-            if (@(Get-TrayProcesses).Count -gt 0) { $ok = $true; if ($i -ge 4) { break } }
-        }
-        if ($ok -and @(Get-TrayProcesses).Count -gt 0) {
-            Log 'Das Uhr-Symbol läuft (unten rechts, ggf. hinter dem Pfeil ˄).' 'Green'
-        } else {
-            Problem 'Das Uhr-Symbol hat sich nach dem Start gleich wieder beendet oder ist nicht gestartet.'
-            $prot = Join-Path $DataDir 'protokoll.txt'
-            if (Test-Path $prot) {
-                Log '--- Letzte Zeilen aus protokoll.txt ---'
-                Get-Content $prot -Tail 15 | ForEach-Object { Log $_ }
-            } else { Log 'Kein Protokoll vorhanden – das Programm ist gar nicht angelaufen (Virenschutz? Richtlinie?).' }
-        }
     }
 }
 

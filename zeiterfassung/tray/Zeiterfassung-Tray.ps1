@@ -19,7 +19,8 @@
   Benutzerprofil gespeichert.
 #>
 param([string]$Programmordner = $PSScriptRoot,
-      [switch]$Versteckt,   # über Zeiterfassung.vbs gestartet (kein Fenster)
+      [switch]$Versteckt,   # ohne Fenster gestartet (über starter.txt gewählten Weg)
+      [switch]$Autostart,   # aus der Autostart-Verknüpfung
       [switch]$Sichtbar)    # aus Fehlersuche.cmd: Fenster bewusst offen lassen
 
 $ErrorActionPreference = 'Stop'
@@ -85,13 +86,48 @@ function Test-WscriptEnabled {
     }
     return (Test-Path (Join-Path $env:SystemRoot 'System32\wscript.exe'))
 }
+# Startweg ohne Fenster – in %APPDATA%\Kanzlei-Zeiterfassung\starter.txt festgehalten
+# (die Installation probiert die Wege der Reihe nach aus und merkt sich den, der funktioniert):
+#   vbs      wscript + Zeiterfassung.vbs (Windows 11, kein Fenster)
+#   conhost  conhost.exe --headless powershell …  (Windows 10 ab 1809 / 11, kein Fenster)
+#   direkt   powershell -WindowStyle Hidden …  (immer verfügbar; unter Windows 11 evtl. sichtbares Fenster)
+# Auf manchen PCs verhindert z. B. der Virenschutz, dass wscript PowerShell startet. Darum gilt:
+# Schlägt ein Neustart ohne Fenster fehl, fällt das Programm beim nächsten Start auf "direkt" zurück.
+$StarterFile = Join-Path $DataDir 'starter.txt'
+$RelaunchMarker = Join-Path $DataDir 'neustart-versucht.txt'
+function Get-Starter {
+    $t = ''
+    try { if (Test-Path $StarterFile) { $t = ([string](Get-Content $StarterFile -Raw)).Trim() } } catch { }
+    if ($t -in @('vbs', 'conhost', 'direkt')) { return $t }
+    # Ältere Installation ohne starter.txt: ohne Fenster gestartet -> Weg der Verknüpfung übernehmen
+    if ($Versteckt) {
+        try {
+            $w = New-Object -ComObject WScript.Shell
+            foreach ($ort in @('Startup', 'Programs')) {
+                $p = Join-Path ([Environment]::GetFolderPath($ort)) 'Kanzlei-Zeiterfassung.lnk'
+                if (-not (Test-Path $p)) { continue }
+                $z = [IO.Path]::GetFileName($w.CreateShortcut($p).TargetPath).ToLower()
+                if ($z -eq 'wscript.exe') { return 'vbs' }
+                if ($z -eq 'conhost.exe') { return 'conhost' }
+            }
+        } catch { }
+    }
+    return 'direkt'
+}
+function Set-Starter([string]$t) {
+    try { Set-Content -Path $StarterFile -Value $t -Encoding ASCII; Write-Log "Startweg: $t" } catch { }
+}
+function Get-TrayScript {
+    $f = Join-Path $LocalDir 'Zeiterfassung-Tray.ps1'
+    if (Test-Path $f) { return $f }
+    return (Join-Path $Programmordner 'Zeiterfassung-Tray.ps1')
+}
 function Get-Launcher {
-    if (-not (Test-WscriptEnabled)) { Write-Log 'wscript abgeschaltet – Start ohne .vbs'; return $null }
+    if (-not (Test-WscriptEnabled)) { return $null }
     foreach ($d in @($Programmordner, $LocalDir)) {
         $f = Join-Path $d 'Zeiterfassung.vbs'
         if ($d -and (Test-Path $f)) { return $f }
     }
-    # Fehlt noch: im Benutzerprofil anlegen, mit festem Programmordner (dort liegt server.txt)
     try {
         New-Item -ItemType Directory -Force -Path $LocalDir | Out-Null
         $f = Join-Path $LocalDir 'Zeiterfassung.vbs'
@@ -105,32 +141,64 @@ function Get-Launcher {
         return $f
     } catch { Write-Log "Zeiterfassung.vbs nicht anlegbar: $($_.Exception.Message)"; return $null }
 }
-function Repair-Shortcuts([string]$vbs) {
-    # Nur die eigenen Verknüpfungen (Autostart, Startmenü) des angemeldeten Benutzers
+# Programm und Argumente für den gewählten Startweg
+function Get-StartCommand([string]$starter, [bool]$autostart = $false) {
+    $sys = [Environment]::GetFolderPath('System')
+    $ps = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Get-TrayScript)`" -Programmordner `"$($Programmordner.TrimEnd('\'))`" -Versteckt"
+    if ($autostart) { $ps += ' -Autostart' }
+    if ($starter -eq 'vbs') {
+        $vbs = Get-Launcher
+        if ($vbs) { return @{ File = (Join-Path $sys 'wscript.exe'); Args = ('"' + $vbs + '"' + $(if ($autostart) { ' /autostart' } else { '' })) } }
+        $starter = 'conhost'
+    }
+    if ($starter -eq 'conhost' -and (Test-Path (Join-Path $sys 'conhost.exe'))) {
+        return @{ File = (Join-Path $sys 'conhost.exe'); Args = "--headless powershell.exe $ps" }
+    }
+    return @{ File = (Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe'); Args = $ps }
+}
+function Set-ShortcutStart($s, [string]$starter, [bool]$autostart) {
+    $c = Get-StartCommand $starter $autostart
+    $s.TargetPath = $c.File
+    $s.Arguments = $c.Args
+    $s.WorkingDirectory = $LocalDir
+    $s.WindowStyle = 7
+    foreach ($d in @($Programmordner, $LocalDir)) {
+        $ico = Join-Path $d 'Zeiterfassung.ico'
+        if ($d -and (Test-Path $ico)) { $s.IconLocation = "$ico,0"; break }
+    }
+}
+function Repair-Shortcuts([string]$starter) {
+    # Nur die eigenen Verknüpfungen des angemeldeten Benutzers auf den Startweg einstellen
     $w = New-Object -ComObject WScript.Shell
-    foreach ($p in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'Kanzlei-Zeiterfassung.lnk'),
-                     (Join-Path ([Environment]::GetFolderPath('Programs')) 'Kanzlei-Zeiterfassung.lnk'))) {
+    foreach ($ort in @('Startup', 'Programs', 'Desktop')) {
+        $p = Join-Path ([Environment]::GetFolderPath($ort)) 'Kanzlei-Zeiterfassung.lnk'
         try {
             if (-not (Test-Path $p)) { continue }
             $s = $w.CreateShortcut($p)
-            if ($s.TargetPath -like '*wscript.exe') { continue }
-            $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
-            $s.Arguments = '"' + $vbs + '"' + $(if ($p -like '*Startup*') { ' /autostart' } else { '' })
-            $s.WorkingDirectory = Split-Path $vbs
-            $ico = Join-Path (Split-Path $vbs) 'Zeiterfassung.ico'
-            $s.IconLocation = if (Test-Path $ico) { "$ico,0" } else { "$env:SystemRoot\System32\shell32.dll,265" }
-            $s.Save()
-            Write-Log "Verknüpfung auf Start ohne Fenster umgestellt: $p"
+            $old = "$($s.TargetPath) $($s.Arguments)"
+            Set-ShortcutStart $s $starter ($ort -eq 'Startup')
+            if ("$($s.TargetPath) $($s.Arguments)" -ne $old) { $s.Save(); Write-Log "Verknüpfung auf Startweg '$starter' gestellt: $p" }
         } catch { Write-Log "Verknüpfung nicht umstellbar ($p): $($_.Exception.Message)" }
     }
 }
-if (-not $Versteckt -and -not $Sichtbar) {
-    $vbs = Get-Launcher
-    if ($vbs) {
-        Repair-Shortcuts $vbs
-        Write-Log 'Mit Fenster gestartet – starte ohne Fenster neu.'
-        Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe') `
-            -ArgumentList @("`"$vbs`"") -WorkingDirectory $env:LOCALAPPDATA
+
+if ($Autostart -and (Test-Path (Join-Path $DataDir 'kein-autostart.txt'))) { exit 0 }
+if ($Versteckt) {
+    Remove-Item $RelaunchMarker -ErrorAction SilentlyContinue
+} elseif (-not $Sichtbar) {
+    $starter = Get-Starter
+    if (Test-Path $RelaunchMarker) {
+        # Der letzte Neustart ohne Fenster ist nie angekommen (z. B. Virenschutz blockiert wscript)
+        Remove-Item $RelaunchMarker -ErrorAction SilentlyContinue
+        Write-Log "Neustart über '$starter' kam nicht an – künftig direkter Start."
+        Set-Starter 'direkt'
+        Repair-Shortcuts 'direkt'
+    } elseif ($starter -ne 'direkt') {
+        Repair-Shortcuts $starter
+        $c = Get-StartCommand $starter
+        Write-Log "Mit Fenster gestartet – starte ohne Fenster neu ($starter)."
+        Set-Content -Path $RelaunchMarker -Value (Get-Date).ToString('s')
+        Start-Process -FilePath $c.File -ArgumentList $c.Args -WorkingDirectory $env:LOCALAPPDATA
         exit 0
     }
 }
@@ -396,17 +464,10 @@ function Save-Activity {
 
 # ------------------------------------------------------ Selbstaktualisierung
 function Restart-Self {
-    $launcher = Get-Launcher
+    $c = Get-StartCommand (Get-Starter)
     $tray.Visible = $false
     try { $mutex.ReleaseMutex(); $mutex.Dispose() } catch { }
-    if ($launcher) {
-        Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe') `
-            -ArgumentList @("`"$launcher`"") -WorkingDirectory $env:LOCALAPPDATA
-    } else {
-        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden',
-            '-File', "`"$(Join-Path $LocalDir 'Zeiterfassung-Tray.ps1')`"")
-    }
+    Start-Process -FilePath $c.File -ArgumentList $c.Args -WorkingDirectory $env:LOCALAPPDATA
     [System.Windows.Forms.Application]::Exit()
 }
 
@@ -448,8 +509,6 @@ function Get-AppIconPath {
 
 function Update-AppShortcuts {
     $ico = Get-AppIconPath
-    $vbs = Get-Launcher
-    if (-not $vbs) { return }
     $w = New-Object -ComObject WScript.Shell
     $marker = Join-Path $DataDir 'desktop-verknuepfung.txt'
     $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Kanzlei-Zeiterfassung.lnk'
@@ -459,9 +518,7 @@ function Update-AppShortcuts {
         try {
             if (-not (Test-Path $desk) -and -not (Test-Path $common)) {
                 $s = $w.CreateShortcut($desk)
-                $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
-                $s.Arguments = '"' + $vbs + '"'
-                $s.WorkingDirectory = Split-Path $vbs
+                Set-ShortcutStart $s (Get-Starter) $false
                 $s.Description = 'Kanzlei-Zeiterfassung (Uhr-Symbol starten)'
                 if ($ico) { $s.IconLocation = "$ico,0" }
                 $s.Save()
@@ -1003,16 +1060,7 @@ $miAuto.Add_Click({
         if (-not (Test-AutostartLink)) {
             try {
                 $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-LinkPaths)[0])
-                $vbs = Get-Launcher
-                if ($vbs) {
-                    $s.TargetPath = Join-Path ([Environment]::GetFolderPath('System')) 'wscript.exe'
-                    $s.Arguments = '"' + $vbs + '" /autostart'
-                } else {
-                    $s.TargetPath = Join-Path $Programmordner 'Zeiterfassung.cmd'
-                    $s.Arguments = '/autostart'
-                }
-                $s.WorkingDirectory = $Programmordner
-                $s.WindowStyle = 7
+                Set-ShortcutStart $s (Get-Starter) $true
                 $s.Description = $AppName
                 $s.Save()
             } catch { Show-Balloon 'Autostart konnte nicht eingerichtet werden.' 'Error' }
