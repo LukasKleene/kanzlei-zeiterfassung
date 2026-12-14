@@ -449,33 +449,37 @@ class Calculator:
             counted = [d for d in wk if d.employed]
             n_counts = sum(1 for d in counted if d.counts)
             account = "ja" if n_counts == len(counted) else ("nein" if n_counts == 0 else "teilweise")
-            target = sum(d.target for d in counted)
-            worked = sum(d.net + d.credited for d in counted if d.date <= today)
+            # Urlaub, Krankheit u. Ä. mindern das Wochensoll (statt als Arbeitszeit zu zählen;
+            # Wunsch Alexander 14.12.2026). Die Differenz bleibt dieselbe.
+            target = sum(d.target - d.credited for d in counted)
+            worked = sum(d.net for d in counted if d.date <= today)
             complete = wk[-1].date < today
             started = wk[0].date <= today
-            # Wechsel des Sollzeit-Modells in der Woche mit festen Arbeitstagen: Soll vor und
-            # nach dem Wechsel getrennt ausweisen (Wunsch Alexander 14.12.2026). Bei reinen
-            # Wochenstunden bleibt es bei einer Summe, die bis Wochenende erreicht sein muss.
+            # Wechsel des Sollzeit-Modells in der Woche: Soll vor und nach dem Wechsel getrennt
+            # ausweisen (Wunsch Alexander 14.12.2026).
             parts: list[dict] = []
             for d in counted:
                 sc = self.schedule_for(d.date)
                 sid = sc["id"] if sc is not None else None
                 if parts and parts[-1]["_sid"] == sid:
                     parts[-1]["to"] = d.date.isoformat()
-                    parts[-1]["target"] += d.target
+                    parts[-1]["target"] += d.target - d.credited
                 else:
                     parts.append({"_sid": sid, "_fixed": self.has_fixed_days(sc),
                                   "from": d.date.isoformat(), "to": d.date.isoformat(),
-                                  "target": d.target})
+                                  "target": d.target - d.credited})
             split = None
-            if len(parts) > 1 and any(p["_fixed"] for p in parts):
+            # Seit 14.12.2026 bei jedem Modellwechsel in der Woche (auch nur Wochenstunden),
+            # Wunsch Alexander; das Gesamtsoll der Woche bleibt maßgeblich.
+            if len(parts) > 1:
                 split = [{k: p[k] for k in ("from", "to", "target")} for p in parts]
             out.append({
                 "target_split": split,
                 "week": wk[0].date.isocalendar()[1],
                 "start": wk[0].date.isoformat(), "end": wk[-1].date.isoformat(),
                 "target": target, "worked": worked if started else 0,
-                "credited": sum(d.credited for d in counted if d.date <= today),
+                # Minderung des Wochensolls durch Urlaub/Krankheit u. Ä. (ganze Woche)
+                "credited": sum(d.credited for d in counted),
                 "complete": complete, "started": started,
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,

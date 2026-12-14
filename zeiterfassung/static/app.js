@@ -840,7 +840,7 @@ async function viewMonth() {
   const link = (m, u = uid) => `#/zeiten?monat=${m}${u !== state.me.id ? `&user=${u}` : ""}`;
   const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
   const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
-      · Soll ${w.target_split ? w.target_split.map((p, i) => `${fmtMin(p.target)} ${i ? `ab ${esc(fmtDate(p.from).slice(0, 6))}` : `bis ${esc(fmtDate(p.to).slice(0, 6))}`}`).join(" + ")
+      · Soll ${w.target_split ? w.target_split.map((p, i) => `${fmtMin(p.target)} ${i ? `ab ${esc(fmtDate(p.from).slice(0, 6))}` : `bis ${esc(fmtDate(p.to).slice(0, 6))}`}`).join(" + ") + ` (= ${fmtMin(w.target)})`
         : fmtMin(w.target)}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
         ? ` · <span class="muted">vor Start Überstundenkonto</span>`
         : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>
@@ -867,7 +867,7 @@ async function viewMonth() {
           <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
       <td class="num hide-sm">${d.breaks ? fmtMin(d.breaks) : ""}</td>
-      <td class="num">${d.worked || d.credited ? fmtMin(d.net + d.credited) : ""}</td>
+      <td class="num">${d.worked ? fmtMin(d.net) : ""}</td>
     </tr>${lastOfWeek ? weekRow(weekOf(d.date)) : ""}`;
   }).join("");
   app.innerHTML = `
@@ -888,9 +888,9 @@ async function viewMonth() {
       <a class="btn" href="/api/report/month.pdf?monat=${month}${uid !== state.me.id ? `&user_id=${uid}` : ""}" download>PDF herunterladen</a>
     </div>
     <div class="grid">
-      <div class="card stat"><div class="label">Soll im Monat</div><div class="value">${fmtMin(rep.totals.target_full_month)}</div></div>
-      <div class="card stat"><div class="label">Gearbeitet im Monat</div><div class="value">${fmtMin(rep.totals.worked + rep.totals.credited)}</div>
-        ${rep.totals.credited ? `<div class="muted small">davon Urlaub/Krankheit u. Ä.: ${fmtMin(rep.totals.credited)}</div>` : ""}</div>
+      <div class="card stat"><div class="label">Soll im Monat</div><div class="value">${fmtMin(rep.totals.target_full_month)}</div>
+        ${rep.totals.credited_full_month ? `<div class="muted small">gemindert um Urlaub/Krankheit u. Ä.: ${fmtMin(rep.totals.credited_full_month)}</div>` : ""}</div>
+      <div class="card stat"><div class="label">Gearbeitet im Monat</div><div class="value">${fmtMin(rep.totals.worked)}</div></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(rep.balance?.total)}">${rep.balance ? fmtSigned(rep.balance.total) : "–"}</div>
         <div class="muted small">${rep.balance ? `Stand Ende der Woche bis ${fmtDate(rep.balance.until)}` : ""}</div></div>

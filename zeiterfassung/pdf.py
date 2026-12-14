@@ -175,7 +175,7 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
         soll = " + ".join(
             f"{_hm(p['target'])} " + (f"ab {p['from'][8:10]}.{p['from'][5:7]}." if i
                                       else f"bis {p['to'][8:10]}.{p['to'][5:7]}.")
-            for i, p in enumerate(w["target_split"]))
+            for i, p in enumerate(w["target_split"])) + f" (= {_hm(w['target'])})"
     else:
         soll = _hm(w["target"])
     txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
@@ -272,8 +272,8 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                  gray=g)
         if d["breaks"]:
             pdf.text(cols["pause"], y, _hm(d["breaks"]), size, align="right")
-        if d["worked"] or d["credited"]:
-            pdf.text(cols["ist"], y, _hm(d["net"] + d["credited"]), size, align="right")
+        if d["worked"]:
+            pdf.text(cols["ist"], y, _hm(d["net"]), size, align="right")
         info = []
         if d["entries"] and (d["holiday"] or d["special"]):
             info.append(d["holiday"] or d["special"])
@@ -294,9 +294,11 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     t = rep["totals"]
     y -= 4
     pdf.line(x0, y + row_h / 2 + 1, W - MARGIN, y + row_h / 2 + 1, 0.8)
-    pdf.text(cols["tag"], y, f"Monat: Soll {_hm(t['target_full_month'])} · gearbeitet (bis heute)",
+    minder = (f" (gemindert um Urlaub/Krankheit {_hm(t['credited_full_month'])})"
+              if t.get("credited_full_month") else "")
+    pdf.text(cols["tag"], y, f"Monat: Soll {_hm(t['target_full_month'])}{minder} · gearbeitet (bis heute)",
              8.5, bold=True)
-    pdf.text(cols["ist"], y, _hm(t["worked"] + t["credited"]), 8.5, bold=True, align="right")
+    pdf.text(cols["ist"], y, _hm(t["worked"]), 8.5, bold=True, align="right")
     y -= 16
     if rep.get("balance"):
         b = rep["balance"]
