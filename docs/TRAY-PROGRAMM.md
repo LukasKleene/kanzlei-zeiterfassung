@@ -98,6 +98,16 @@ zusätzlich die Installation für alle Benutzer.
 
 ### Wenn kein Uhr-Symbol erscheint
 
+**Prüfbericht:** Im entpackten Paket bzw. im Programmordner `Pruefbericht.cmd` doppelklicken. Das
+prüft den PC (Windows- und PowerShell-Version, Richtlinien, Windows Script Host, Serververbindung,
+laufende Programme, Protokoll) und legt `Zeiterfassung-Pruefbericht.txt` auf den Desktop. Diese Datei
+bitte an die Verwaltung bzw. Entwicklung schicken. `installieren.cmd` macht dieselben Prüfungen und
+legt den Bericht automatisch ab, wenn etwas nicht klappt.
+
+0. Unter Windows 11 versteckt Windows neue Symbole oft hinter dem kleinen Pfeil ˄ unten rechts.
+   Startet man das Programm dann erneut, meldet es „Die Zeiterfassung läuft bereits“. Das Symbol
+   lässt sich aus dem Pfeil-Bereich in die Taskleiste ziehen. Hängt die laufende Instanz, bietet
+   der zweite Start an, sie zu beenden und neu zu starten.
 1. Im Programmordner (`%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, bei Installation für alle
    `C:\Program Files\Kanzlei-Zeiterfassung`) **`Fehlersuche.cmd`** doppelklicken. Das startet das
    Programm mit sichtbarem Fenster und zeigt Fehlermeldungen, die Ausführungsrichtlinien von

@@ -44,7 +44,7 @@ trap {
         Add-Type -AssemblyName System.Windows.Forms
         [void][System.Windows.Forms.MessageBox]::Show(
             "Das Uhr-Symbol der Zeiterfassung konnte nicht starten:`n`n$m`n`nDetails stehen in:`n$LogFile",
-            'Kanzlei-Zeiterfassung', 'OK', 'Error')
+            'Kanzlei-Zeiterfassung', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly')
     } catch { }
     exit 1
 }
@@ -78,7 +78,15 @@ sh.CurrentDirectory = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%")
 sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File """ & skript & """ -Programmordner """ & programm & """ -Versteckt", 0, False
 '@
 $LocalDir = Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung'
+function Test-WscriptEnabled {
+    foreach ($k in @('HKCU:\Software\Microsoft\Windows Script Host\Settings',
+                     'HKLM:\Software\Microsoft\Windows Script Host\Settings')) {
+        try { if ("$((Get-ItemProperty -Path $k -Name Enabled -ErrorAction Stop).Enabled)" -eq '0') { return $false } } catch { }
+    }
+    return (Test-Path (Join-Path $env:SystemRoot 'System32\wscript.exe'))
+}
 function Get-Launcher {
+    if (-not (Test-WscriptEnabled)) { Write-Log 'wscript abgeschaltet – Start ohne .vbs'; return $null }
     foreach ($d in @($Programmordner, $LocalDir)) {
         $f = Join-Path $d 'Zeiterfassung.vbs'
         if ($d -and (Test-Path $f)) { return $f }
@@ -133,9 +141,60 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ---- Nur eine Instanz je Benutzer
+# Läuft das Programm schon (Symbol unter Windows 11 oft unter dem Pfeil ˄ versteckt), meldet sich
+# die laufende Instanz und holt ein offenes Fenster nach vorn. Antwortet sie nicht (hängt), kann
+# man sie beenden und neu starten – statt dass ein zweiter Start stillschweigend endet.
+$PingName = 'Local\KanzleiZeiterfassungTrayZeigen'
+$AckName  = 'Local\KanzleiZeiterfassungTrayDa'
+function Stop-OtherInstances {
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*Zeiterfassung-Tray.ps1*' -and $_.ProcessId -ne $PID } |
+        ForEach-Object { Write-Log "Beende hängende Instanz $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\KanzleiZeiterfassungTray', [ref]$createdNew)
-if (-not $createdNew) { Write-Log 'Läuft bereits – zweiter Start beendet.'; exit }
+if (-not $createdNew) {
+    Write-Log 'Läuft bereits – frage die laufende Instanz.'
+    $ping = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', $PingName)
+    $ack  = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', $AckName)
+    [void]$ack.Reset()
+    [void]$ping.Set()
+    if ($ack.WaitOne(4000)) {
+        Write-Log 'Laufende Instanz hat geantwortet – zweiter Start beendet.'
+        [void][System.Windows.Forms.MessageBox]::Show(
+            "Die Zeiterfassung läuft bereits.`n`nDas Uhr-Symbol finden Sie unten rechts in der Taskleiste – unter Windows 11 eventuell hinter dem kleinen Pfeil ˄.`n`nTipp: Das Symbol mit der Maus aus dem Pfeil-Bereich in die Taskleiste ziehen, dann bleibt es immer sichtbar.",
+            'Kanzlei-Zeiterfassung', 'OK', 'Information', 'Button1', 'DefaultDesktopOnly')
+        exit
+    }
+    Write-Log 'Laufende Instanz antwortet nicht.'
+    $a = [System.Windows.Forms.MessageBox]::Show(
+        "Die Zeiterfassung läuft bereits, reagiert aber nicht.`n`nSoll sie beendet und neu gestartet werden?",
+        'Kanzlei-Zeiterfassung', 'YesNo', 'Question', 'Button1', 'DefaultDesktopOnly')
+    if ($a -ne 'Yes') { exit }
+    Stop-OtherInstances
+    try { $createdNew = $mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $createdNew = $true }
+    if (-not $createdNew) { Write-Log 'Mutex nach Neustart nicht frei – beendet.'; exit }
+    Write-Log 'Hängende Instanz beendet, starte neu.'
+}
+# Auf Nachfrage eines zweiten Starts antworten (läuft auch während offener Fenster)
+$script:CurrentForm = $null
+$script:PingEvent = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', $PingName)
+$script:AckEvent  = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', $AckName)
+$pingTimer = New-Object System.Windows.Forms.Timer
+$pingTimer.Interval = 500
+$pingTimer.Add_Tick({
+    if (-not $script:PingEvent.WaitOne(0)) { return }
+    [void]$script:AckEvent.Set()
+    Write-Log 'Zweiter Start gemeldet.'
+    try {
+        if ($script:CurrentForm) {
+            $script:CurrentForm.WindowState = 'Normal'; $script:CurrentForm.TopMost = $true; $script:CurrentForm.Activate()
+        } elseif (Get-Variable tray -Scope Script -ErrorAction SilentlyContinue) {
+            Show-Balloon 'Die Zeiterfassung läuft – hier ist das Uhr-Symbol.'
+        }
+    } catch { }
+})
+$pingTimer.Start()
 # Arbeitsordner neutral setzen: sonst bleibt z. B. der entpackte Download-Ordner belegt
 try { Set-Location -LiteralPath $env:LOCALAPPDATA; [Environment]::CurrentDirectory = $env:LOCALAPPDATA } catch { }
 
@@ -243,10 +302,19 @@ function Test-ServerReachable([string]$u) {
 
 function Ask-ServerUrl([string]$current) {
     if (-not $current) { $current = 'http://' }
-    $u = [Microsoft.VisualBasic.Interaction]::InputBox(
-        "Bitte die Adresse des Zeiterfassungs-Servers eingeben`n(erhalten Sie von der Verwaltung, z. B. http://PC-148:8080 oder http://zeiterfassung):",
-        $AppName, $current)
-    if (-not $u -or $u.Trim() -eq 'http://') { return $null }
+    # Eigenes Fenster (immer im Vordergrund) statt InputBox, die hinter anderen Fenstern landen kann
+    $form = New-Dialog "$AppName – Serveradresse" 380 150
+    $l1 = New-Label 'Adresse des Zeiterfassungs-Servers (erhalten Sie von der Verwaltung, z. B. http://PC-148:8080):' 15 14 350
+    $box = New-Object System.Windows.Forms.TextBox -Property @{ Location = '15,58'; Width = 350; Text = $current }
+    $ok = New-Button 'Übernehmen' 165 104 100
+    $no = New-Button 'Abbrechen' 270 104 95
+    $no.DialogResult = 'Cancel'
+    $form.Controls.AddRange(@($l1, $box, $ok, $no))
+    $form.AcceptButton = $ok; $form.CancelButton = $no
+    $ok.Add_Click({ $form.DialogResult = 'OK'; $form.Close() })
+    $u = $null
+    try { if ($form.ShowDialog() -eq 'OK') { $u = $box.Text } } finally { $form.Dispose() }
+    if (-not $u -or $u.Trim() -eq 'http://') { Write-Log 'Keine Serveradresse eingegeben.'; return $null }
     $u = $u.Trim().TrimEnd('/')
     if ($u -notmatch '^https?://') { $u = "http://$u" }
     Set-Content -Path $ServerFileUser -Value $u -Encoding UTF8
@@ -469,6 +537,8 @@ function New-Dialog([string]$title, [int]$w, [int]$h) {
     $f.ShowInTaskbar = $true
     $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
     $f.Add_Load({ try { Set-Theme $this } catch { Write-Log "Farben nicht gesetzt: $($_.Exception.Message)" } })
+    $f.Add_Shown({ $script:CurrentForm = $this; $this.Activate() })
+    $f.Add_FormClosed({ if ($script:CurrentForm -eq $this) { $script:CurrentForm = $null } })
     return $f
 }
 
@@ -1068,7 +1138,7 @@ $miExit.Add_Click({
     if ($script:Status -and $script:Status.running) {
         $a = [System.Windows.Forms.MessageBox]::Show(
             "Die Arbeitszeit läuft noch (das Beenden des Symbols hält sie nicht an).`n`nJetzt Feierabend buchen?",
-            $AppName, 'YesNoCancel', 'Question')
+            $AppName, 'YesNoCancel', 'Question', 'Button1', 'DefaultDesktopOnly')
         if ($a -eq 'Cancel') { return }
         if ($a -eq 'Yes') { [void](Do-Stop $true) }
     }

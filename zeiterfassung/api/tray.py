@@ -34,7 +34,7 @@ TRAY_DIR = Path(__file__).resolve().parent.parent / "tray"
 SCRIPT = "Zeiterfassung-Tray.ps1"
 # Dateien, die ausgeliefert werden (feste Liste – kein Zugriff auf andere Dateien)
 FILES = (SCRIPT, "Zeiterfassung.cmd", "Zeiterfassung.vbs", "Zeiterfassung.ico", "installieren.cmd", "installieren-alle-benutzer.cmd",
-         "deinstallieren.cmd", "Fehlersuche.cmd", "LIESMICH.txt")
+         "deinstallieren.cmd", "Fehlersuche.cmd", "installieren.ps1", "Pruefbericht.cmd", "LIESMICH.txt")
 ZIP_FOLDER = "Zeiterfassung-Tray"
 
 
