@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import audit
 from ..db import Database
 from ..deps import CurrentUser, admin, get_db, partner, partner_or_admin
-from ..krankmail import MailSettings, confirm, dismiss, poll_once, test_connection
+from ..krankmail import MailSettings, confirm, dismiss, edit, poll_once, test_connection, withdraw
 from ..timeutil import from_db, now_utc, to_db, to_local_str
 
 router = APIRouter(prefix="/api/krankmail", tags=["Krankmeldung per E-Mail"])
@@ -104,7 +106,7 @@ def fetch_now(user: CurrentUser = Depends(partner_or_admin), db: Database = Depe
 def mails(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
     with db.conn() as c:
         rows = c.execute("""SELECT m.*, u.display_name AS user_name, a.start_date, a.end_date,
-                                   a.type_code AS absence_type, su.display_name AS suggested_name
+                                   a.type_code AS absence_type, a.status AS absence_status, su.display_name AS suggested_name
                             FROM sick_mails m LEFT JOIN users u ON u.id = m.user_id
                             LEFT JOIN users su ON su.id = m.suggested_user_id
                             LEFT JOIN absences a ON a.id = m.absence_id
@@ -113,7 +115,7 @@ def mails(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(
     for r in rows:
         d = {k: r[k] for k in ("id", "sender", "subject", "body", "status", "user_id",
                                "user_name", "absence_id", "note", "start_date", "end_date",
-                               "absence_type", "suggested_user_id", "suggested_name",
+                               "absence_type", "absence_status", "suggested_user_id", "suggested_name",
                                "period_start", "period_end", "type_code")}
         d["offen"] = (r["status"] == "unklar" and bool(r["suggested_user_id"])
                       and bool(r["period_start"]))
@@ -156,3 +158,42 @@ def dismiss_mail(mail_id: int, user: CurrentUser = Depends(partner_or_admin),
     except ValueError as ex:
         raise HTTPException(400, str(ex))
     return {"ok": True}
+
+
+class EditIn(BaseModel):
+    user_id: int
+    type_code: str = Field("krank", pattern="^(krank|kind_krank)$")
+    start_date: date
+    end_date: date
+    merken: bool = False
+
+
+@router.post("/mails/{mail_id}/bearbeiten")
+def edit_mail(mail_id: int, data: EditIn, user: CurrentUser = Depends(partner_or_admin),
+              db: Database = Depends(get_db)):
+    """Verarbeitete Krankmeldung korrigieren oder (Partner) nachträglich eintragen."""
+    try:
+        with db.tx() as c:
+            out = edit(c, mail_id, _actor(c, user), user_id=data.user_id,
+                       type_code=data.type_code, start=data.start_date, end=data.end_date,
+                       remember=data.merken, may_create=user.is_partner)
+    except LookupError as ex:
+        raise HTTPException(404, str(ex))
+    except PermissionError as ex:
+        raise HTTPException(403, str(ex))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return {"ok": True} | out
+
+
+@router.post("/mails/{mail_id}/zuruecknehmen")
+def withdraw_mail(mail_id: int, user: CurrentUser = Depends(partner_or_admin),
+                  db: Database = Depends(get_db)):
+    try:
+        with db.tx() as c:
+            out = withdraw(c, mail_id, _actor(c, user))
+    except LookupError as ex:
+        raise HTTPException(404, str(ex))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return {"ok": True} | out

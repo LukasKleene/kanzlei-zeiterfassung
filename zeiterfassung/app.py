@@ -11,7 +11,8 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
-from .api import absences, admin, backups as backups_api, auth, corrections, krankmail as krankmail_api, org, partner, \
+from .api import absences, admin, backups as backups_api, auth, corrections, \
+    krankmail as krankmail_api, lohn, org, partner, \
     special_days, times, tray
 from .merge import merge_all
 from .backup import BackupManager, BackupThread
@@ -111,7 +112,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
               org.router, special_days.router, corrections.router, backups_api.router, tray.router,
-              krankmail_api.router):
+              krankmail_api.router, lohn.router):
         app.include_router(r)
 
     @app.get("/api/health")

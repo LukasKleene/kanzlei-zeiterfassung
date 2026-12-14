@@ -37,7 +37,7 @@ from . import audit
 from .checks import run_checks
 from .config import TZ
 from .db import Database, get_setting
-from .notify import notify, partner_ids
+from .notify import notify, partner_ids, resolve
 from .timeutil import from_db, now_utc, to_db
 from .vacation import Request, fmt_d
 
@@ -355,13 +355,14 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
 
     def unclear(note: str, *, tell: bool = True) -> dict:
         rec["note"] = note
+        out = _store(conn, rec)
         if tell:
             who = user["display_name"] if user else sender or "unbekannt"
             notify(conn, partners, kind="krankmeldung_pruefen",
                    title=f"Krankmeldung per E-Mail bitte prüfen: {who}",
                    body=f"Nicht eingetragen: {note} {mail_info}: „{_snippet(text)}“",
-                   link="#/urlaub/krankmeldungen")
-        return _store(conn, rec)
+                   link="#/urlaub/krankmeldungen", ref=mail_ref(out["id"]))
+        return out
 
     if sender and user is None and not why:
         names = [n for n, a in getaddresses([str(msg.get("From") or "")]) if n]
@@ -424,9 +425,11 @@ def _suggest(conn, rec: dict, cand, how: str, text: str, ref: date, partners, ma
         rec["note"] = (f"Absender {rec['sender']} unbekannt, laut Signatur {who} ({how}). "
                        f"Vorschlag: {_period_text(start, end)} – bitte bestätigen.{warn}")
         title = f"Krankmeldung bestätigen: {who} {_period_text(start, end)}"
+    out = _store(conn, rec)
     notify(conn, partners, kind="krankmeldung_pruefen", title=title,
-           body=f"{rec['note']} {mail_info}: „{_snippet(text)}“", link="#/urlaub/krankmeldungen")
-    return _store(conn, rec)
+           body=f"{rec['note']} {mail_info}: „{_snippet(text)}“", link="#/urlaub/krankmeldungen",
+           ref=mail_ref(out["id"]))
+    return out
 
 
 def confirm(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row, remember: bool) -> dict:
@@ -456,6 +459,7 @@ def confirm(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row, remember
     conn.execute("UPDATE sick_mails SET status = ?, absence_id = ?, user_id = ?, note = ? "
                  "WHERE id = ?", (out["status"], out["absence_id"], user["id"], out["note"],
                                   mail_id))
+    resolve(conn, mail_ref(mail_id))
     return out
 
 
@@ -467,6 +471,7 @@ def dismiss(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row) -> None:
         raise ValueError("Diese Mail ist schon erledigt.")
     conn.execute("UPDATE sick_mails SET status = 'ignoriert', note = ? WHERE id = ?",
                  (f"{m['note'] or ''} Erledigt von {actor['display_name']}.".strip(), mail_id))
+    resolve(conn, mail_ref(mail_id))
 
 
 def _enter(conn, user, partners, start: date, end: date, type_code: str, sender: str,
@@ -557,11 +562,23 @@ def _tell(conn, user, partners, absence_id, type_code, start, end, mail_info, te
     link = f"#/urlaub/kalender?monat={start:%Y-%m}"
     notify(conn, [p for p in partners if p != user["id"]], kind="krankmeldung",
            title=f"{label} per E-Mail: {user['display_name']} {period}",
-           body=f"{verb[0].upper()}{verb[1:]}. {mail_info}: „{_snippet(text)}“", link=link)
+           body=f"{verb[0].upper()}{verb[1:]}. Bitte an die Lohnbuchhaltung melden. "
+                f"{mail_info}: „{_snippet(text)}“",
+           link="#/urlaub/lohn", ref=lohn_ref(absence_id))
     notify(conn, [user["id"]], kind="krankmeldung",
            title=f"Ihre Krankmeldung per E-Mail ist {verb}: {period}",
            body="Gute Besserung! Stimmt etwas nicht, bitte bei der Verwaltung melden.",
            link=link)
+
+
+def mail_ref(mail_id: int) -> str:
+    """Bezug der Bitte „Krankmeldung prüfen“: verschwindet bei allen, sobald erledigt."""
+    return f"krankmail:{mail_id}"
+
+
+def lohn_ref(absence_id: int) -> str:
+    """Bezug „an die Lohnbuchhaltung melden“: verschwindet, sobald gemeldet."""
+    return f"lohn:{absence_id}"
 
 
 def _store(conn: sqlite3.Connection, rec: dict) -> dict:
@@ -785,3 +802,119 @@ class KrankMailThread(threading.Thread):
                 except Exception:  # noqa: BLE001
                     pass
             self.stop_event.wait(wait)
+
+
+# ----------------------------------------------------------------- Nachbearbeiten
+def _mail_ctx(m) -> tuple[str, str]:
+    received = from_db(m["received_at"])
+    info = f"Mail von {m['sender'] or 'unbekannt'} am {received.astimezone(TZ):%d.%m.%Y %H:%M}"
+    return info, f"{m['subject'] or ''}\n{m['body'] or ''}"
+
+
+def _remember(conn, user, sender: str | None, actor) -> str:
+    if not sender or sender in addresses_of(user):
+        return ""
+    extra = "\n".join(x for x in [user["email_extra"] or "", sender] if x)
+    conn.execute("UPDATE users SET email_extra = ? WHERE id = ?", (extra, user["id"]))
+    audit.log(conn, actor_id=actor["id"], target_user_id=user["id"], entity="benutzer",
+              entity_id=user["id"], action="geaendert", old={"email_extra": user["email_extra"]},
+              new={"email_extra": extra}, reason="Absender aus Krankmeldung gemerkt")
+    return f" Absender {sender} bei {user['display_name']} hinterlegt."
+
+
+def edit(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row, *, user_id: int,
+         type_code: str, start: date, end: date, remember: bool = False,
+         may_create: bool = True) -> dict:
+    """Verarbeitete Krankmeldung korrigieren (Person, Art, Zeitraum) oder – wenn noch nichts
+    eingetragen ist (unklar, verworfen, unbekannter Absender) – jetzt eintragen."""
+    m = conn.execute("SELECT * FROM sick_mails WHERE id = ?", (mail_id,)).fetchone()
+    if m is None:
+        raise LookupError("Mail nicht gefunden.")
+    if type_code not in ("krank", "kind_krank"):
+        raise ValueError("Unbekannte Art.")
+    if end < start:
+        raise ValueError("Das Ende liegt vor dem Beginn.")
+    user = conn.execute("SELECT * FROM users WHERE id = ? AND deleted_at IS NULL",
+                        (user_id,)).fetchone()
+    if user is None:
+        raise ValueError("Unbekannte Person.")
+    a = conn.execute("SELECT * FROM absences WHERE id = ? AND status = 'genehmigt'",
+                     (m["absence_id"],)).fetchone() if m["absence_id"] else None
+    by = actor["display_name"]
+    if a is None:
+        if not may_create:
+            raise PermissionError("Noch nicht eingetragene Krankmeldungen tragen Partner ein.")
+        info, text = _mail_ctx(m)
+        out = _enter(conn, user, partner_ids(conn), start, end, type_code, m["sender"] or "",
+                     info, text, actor=actor)
+        if isinstance(out, str):
+            raise ValueError(out)
+        if remember:
+            out["note"] += _remember(conn, user, m["sender"], actor)
+        conn.execute("UPDATE sick_mails SET status = ?, absence_id = ?, user_id = ?, note = ? "
+                     "WHERE id = ?", (out["status"], out["absence_id"], user["id"], out["note"],
+                                      mail_id))
+        resolve(conn, mail_ref(mail_id))
+        return out
+    old_user = conn.execute("SELECT * FROM users WHERE id = ?", (a["user_id"],)).fetchone()
+    old_s, old_e = date.fromisoformat(a["start_date"]), date.fromisoformat(a["end_date"])
+    for month in sorted({d.strftime("%Y-%m") for d in (start, end, old_s, old_e)}):
+        if conn.execute("SELECT 1 FROM period_locks WHERE month = ?", (month,)).fetchone():
+            raise ValueError(f"Der Monat {month} ist bereits abgeschlossen.")
+    res = run_checks(conn, Request(user_id=user["id"], type_code=type_code, start_date=start,
+                                   end_date=end, exclude_id=a["id"]))
+    if res["errors"]:
+        raise ValueError(" ".join(res["errors"]))
+    conn.execute("""UPDATE absences SET user_id = ?, type_code = ?, start_date = ?, end_date = ?,
+                        start_half = 0, end_half = 0, start_time = NULL, end_time = NULL,
+                        check_result = ? WHERE id = ?""",
+                 (user["id"], type_code, start.isoformat(), end.isoformat(),
+                  json.dumps({"problems": res["problems"]}, ensure_ascii=False), a["id"]))
+    audit.log(conn, actor_id=actor["id"], target_user_id=user["id"], entity="abwesenheit",
+              entity_id=a["id"], action="geaendert",
+              old={"person": old_user["display_name"], "art": a["type_code"],
+                   "von": a["start_date"], "bis": a["end_date"]},
+              new={"person": user["display_name"], "art": type_code, "von": start.isoformat(),
+                   "bis": end.isoformat(), "quelle": SOURCE})
+    period = _period_text(start, end)
+    link = f"#/urlaub/kalender?monat={start:%Y-%m}"
+    notify(conn, [user["id"]], kind="krankmeldung",
+           title=f"Ihre Krankmeldung wurde von {by} angepasst: {period}", link=link)
+    if old_user["id"] != user["id"]:
+        notify(conn, [old_user["id"]], kind="krankmeldung",
+               title=f"{by} hat eine falsch zugeordnete Krankmeldung bei Ihnen entfernt "
+                     f"({_period_text(old_s, old_e)}).")
+    note = f"Geändert von {by}: {user['display_name']}, {period}."
+    if remember:
+        note += _remember(conn, user, m["sender"], actor)
+    conn.execute("UPDATE sick_mails SET user_id = ?, note = ? WHERE absence_id = ?",
+                 (user["id"], note, a["id"]))
+    resolve(conn, mail_ref(mail_id))
+    return {"status": m["status"], "absence_id": a["id"], "note": note}
+
+
+def withdraw(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row) -> dict:
+    """Eingetragene Krankmeldung zurücknehmen (z. B. falsch erkannt)."""
+    m = conn.execute("SELECT * FROM sick_mails WHERE id = ?", (mail_id,)).fetchone()
+    if m is None:
+        raise LookupError("Mail nicht gefunden.")
+    a = conn.execute("SELECT * FROM absences WHERE id = ? AND status = 'genehmigt'",
+                     (m["absence_id"],)).fetchone() if m["absence_id"] else None
+    if a is None:
+        raise ValueError("Zu dieser Mail ist nichts eingetragen.")
+    for month in sorted({a["start_date"][:7], a["end_date"][:7]}):
+        if conn.execute("SELECT 1 FROM period_locks WHERE month = ?", (month,)).fetchone():
+            raise ValueError(f"Der Monat {month} ist bereits abgeschlossen.")
+    conn.execute("UPDATE absences SET status = 'storniert' WHERE id = ?", (a["id"],))
+    audit.log(conn, actor_id=actor["id"], target_user_id=a["user_id"], entity="abwesenheit",
+              entity_id=a["id"], action="storniert",
+              old={"art": a["type_code"], "von": a["start_date"], "bis": a["end_date"]},
+              reason="Krankmeldung per E-Mail zurückgenommen")
+    period = _period_text(date.fromisoformat(a["start_date"]), date.fromisoformat(a["end_date"]))
+    notify(conn, [a["user_id"]], kind="krankmeldung",
+           title=f"{actor['display_name']} hat Ihre Krankmeldung zurückgenommen: {period}")
+    note = f"Zurückgenommen von {actor['display_name']} ({period})."
+    conn.execute("UPDATE sick_mails SET status = 'ignoriert', note = ? WHERE absence_id = ?",
+                 (note, a["id"]))
+    resolve(conn, mail_ref(mail_id))
+    return {"status": "ignoriert", "note": note}

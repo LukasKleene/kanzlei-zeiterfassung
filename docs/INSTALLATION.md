@@ -273,6 +273,15 @@ Hinweis, was zu prüfen ist. Häufige Ursachen:
   „TcpTestSucceeded : True“ ist die Verbindung frei.
 - **Verschlüsselung passt nicht:** Port 993 (SSL) verwenden; 995 ist POP3.
 
+### Meldung an die Lohnbuchhaltung (optional)
+
+Krankmeldungen lassen sich unter Urlaub › Lohnbuchhaltung per Mail an die Lohnbuchhaltung
+schicken. Dafür braucht der Server **ausgehend** Zugang zum Postausgangsserver (SMTP) des
+Mailanbieters, Port 587 (STARTTLS) oder 465 (SSL). Server, Absender und Adresse der
+Lohnbuchhaltung trägt die Verwaltung auf derselben Seite ein; ohne eigenen SMTP-Benutzer wird
+der Zugang des Krankmeldungs-Postfachs verwendet. Test in PowerShell:
+`Test-NetConnection smtp.ionos.de -Port 587`.
+
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
 Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im

@@ -565,3 +565,25 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     an) hinterlegt die Adresse bei der Person, so dass die nächste Mail von dort direkt
     eingetragen wird. Partner und Verwaltung können Vorschläge und Hinweise als erledigt
     markieren. Die gespeicherte Mail enthält jetzt auch die Signatur, damit man sie prüfen kann.
+
+## Lohnbuchhaltung, Nachbearbeiten, Benachrichtigungen (0.2.52)
+
+120. **Meldung an die Lohnbuchhaltung** (Wunsch vom 14.12.2026): Reiter Urlaub ›
+    Lohnbuchhaltung für Partner und Verwaltung. Er listet alle Krankheitstage (Krankheit und
+    Kind krank, auch von Hand eingetragene) mit Stand: noch nicht gemeldet, gemeldet, geändert
+    seit Meldung, storniert (Storno melden). „Mail vorbereiten“ öffnet eine fertige Mail
+    (Name, Personalnummer, Art, Zeitraum, Arbeitstage; bei Änderung der bisher gemeldete
+    Zeitraum), die vor dem Senden angepasst werden kann. Nichts geht automatisch raus. „Ohne Mail
+    als gemeldet vermerken“ für Fälle, die schon anders gemeldet wurden. Keine Diagnosen.
+121. **Versand per SMTP** beim Mailanbieter (nur ausgehend, Port 587 STARTTLS oder 465 SSL).
+    Ohne eigenen SMTP-Benutzer wird der Zugang des Krankmeldungs-Postfachs verwendet.
+    Empfänger, Kopie, Server und Absender pflegt die Verwaltung auf derselben Seite.
+122. **Nachbearbeiten:** Unter Krank per E-Mail lassen sich eingetragene Krankmeldungen ändern
+    (Person, Art, Zeitraum; Partner und Verwaltung) oder zurücknehmen (storniert). Noch nicht
+    eingetragene Mails (unklar, verworfen, unbekannter Absender, zurückgenommen) kann ein
+    Partner von Hand eintragen, wahlweise mit „Absender merken“. Alles im Änderungsprotokoll;
+    betroffene Personen werden benachrichtigt.
+123. **Benachrichtigungen erledigen sich:** „Krankmeldung bitte prüfen/bestätigen“ verschwindet
+    bei allen Partnern, sobald einer die Mail bearbeitet hat (bestätigt, eingetragen,
+    geändert, verworfen). „Krankmeldung … – bitte an die Lohnbuchhaltung melden“ verschwindet,
+    sobald sie gemeldet ist.
