@@ -41,6 +41,15 @@ function Get-TrayProcesses {
         Where-Object { $_.CommandLine -like '*Zeiterfassung-Tray.ps1*' }
 }
 
+function Stop-TrayProcesses {
+    # Alle Prozesse mit Zeiterfassung-Tray.ps1 in der Befehlszeile (powershell, conhost …), außer uns
+    $ps = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*Zeiterfassung-Tray.ps1*' })
+    foreach ($p in $ps) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($p in $ps) { Wait-Process -Id $p.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+    if ($ps.Count) { Start-Sleep -Milliseconds 500 }
+}
+
 # ------------------------------------------------------------------ Prüfungen
 Log '=================================================================='
 Log ("Kanzlei-Zeiterfassung – " + $(if ($Pruefen) { 'Prüfbericht' } else { 'Installation' }) + " $(Get-Date -Format 'dd.MM.yyyy HH:mm')")
@@ -95,14 +104,24 @@ Log "Laufende Uhr-Symbol-Programme: $($laufend.Count)"
 if (-not $Pruefen -and $fehlt.Count -eq 0) {
     $Ziel = if ($AlleBenutzer) { Join-Path $env:ProgramFiles 'Kanzlei-Zeiterfassung' } else { Join-Path $env:LOCALAPPDATA 'Kanzlei-Zeiterfassung' }
     Log "Installiere nach $Ziel"
-    foreach ($p in $laufend) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    # Laufendes Uhr-Symbol beenden und warten, bis es wirklich weg ist – sonst ist
+    # Zeiterfassung-Tray.ps1 noch in Benutzung und lässt sich nicht überschreiben.
+    if ($laufend.Count) { Log 'Beende das laufende Uhr-Symbol für die Installation …' }
+    Stop-TrayProcesses
     New-Item -ItemType Directory -Force -Path $Ziel | Out-Null
     $kopiert = $true
     foreach ($f in $alles + @('server.txt', 'installieren.ps1', 'Pruefbericht.cmd')) {
         $src = Join-Path $Quelle $f
         if (-not (Test-Path $src)) { continue }
-        try { Copy-Item -Force $src $Ziel -ErrorAction Stop }
-        catch { $kopiert = $false; Problem "Konnte $f nicht kopieren: $($_.Exception.Message)" }
+        $fehler = $null
+        for ($versuch = 1; $versuch -le 6; $versuch++) {
+            try { Copy-Item -Force $src $Ziel -ErrorAction Stop; $fehler = $null; break }
+            catch { $fehler = $_.Exception.Message; Stop-TrayProcesses; Start-Sleep -Seconds 1 }
+        }
+        if ($fehler) {
+            $kopiert = $false
+            Problem "Konnte $f nicht kopieren: $fehler Bitte das Uhr-Symbol über Rechtsklick › Beenden schließen (oder den PC neu starten) und die Installation wiederholen."
+        }
     }
     # Aus dem Internet/ZIP stammende Dateien sind von Windows markiert – Markierung entfernen
     Get-ChildItem $Ziel -File | ForEach-Object { try { Unblock-File -LiteralPath $_.FullName } catch { } }
@@ -141,7 +160,7 @@ if (-not $Pruefen -and $fehlt.Count -eq 0) {
         Log "Startweg für alle Benutzer: $weg"
     } elseif ($kopiert) {
         foreach ($w in $wege) {
-            foreach ($p in @(Get-TrayProcesses)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+            Stop-TrayProcesses
             try { Set-Content -Path $StarterFile -Value $w -Encoding ASCII } catch { }
             $c = Get-Weg $w $false
             Log "Probiere Startweg '$w' …"
