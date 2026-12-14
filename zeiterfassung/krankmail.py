@@ -452,24 +452,89 @@ class MailSettings:
         return bool(self.server and self.user and self.password)
 
 
-def _connect(s: MailSettings) -> imaplib.IMAP4:
+class MailError(RuntimeError):
+    """Fehler beim Abruf mit verständlicher Erklärung für die Verwaltung."""
+
+
+def _open(s: MailSettings) -> imaplib.IMAP4:
     if s.port == 143:
         m = imaplib.IMAP4(s.server, s.port, timeout=30)
         m.starttls()
     else:
         m = imaplib.IMAP4_SSL(s.server, s.port, timeout=30)
-    m.login(s.user, s.password)
     return m
+
+
+def _login(m: imaplib.IMAP4, s: MailSettings) -> None:
+    try:
+        s.password.encode("ascii")
+        m.login(s.user, s.password)
+    except UnicodeEncodeError:
+        # Umlaute/Sonderzeichen im Passwort: LOGIN kann nur ASCII, AUTHENTICATE PLAIN mit UTF-8
+        token = b"\0" + s.user.encode("utf-8") + b"\0" + s.password.encode("utf-8")
+        m.authenticate("PLAIN", lambda _: token)
+
+
+def _connect(s: MailSettings) -> imaplib.IMAP4:
+    try:
+        m = _open(s)
+    except Exception as ex:  # noqa: BLE001
+        raise MailError(explain(ex, s, "verbinden")) from ex
+    try:
+        _login(m, s)
+    except Exception as ex:  # noqa: BLE001
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+        raise MailError(explain(ex, s, "anmelden")) from ex
+    return m
+
+
+def explain(ex: BaseException, s: MailSettings, step: str) -> str:
+    """Übersetzt technische Fehler in einen Hinweis, was zu prüfen ist."""
+    import socket
+    import ssl
+    raw = f"{type(ex).__name__}: {ex}"
+    txt = str(ex).lower()
+    if step == "anmelden" and isinstance(ex, imaplib.IMAP4.error):
+        hint = ("Anmeldung abgelehnt. Bitte prüfen: Benutzer (meist die volle Mailadresse) und "
+                "Passwort; beim Mailanbieter muss IMAP für das Postfach eingeschaltet sein (z. B. "
+                "GMX/WEB.DE: Einstellungen › POP3/IMAP Abruf). Gmail und Microsoft/Outlook verlangen "
+                "ein App-Passwort bzw. erlauben die einfache Anmeldung nicht mehr.")
+        if "disabled" in txt or "basicauth" in txt or "not enabled" in txt:
+            hint = ("Der Mailanbieter hat die IMAP-Anmeldung mit Passwort abgeschaltet. IMAP im "
+                    "Postfach einschalten bzw. ein App-Passwort verwenden.")
+        return f"{hint} (Meldung des Servers: {ex})"
+    if isinstance(ex, socket.gaierror) or "getaddrinfo" in txt or "name or service" in txt:
+        return (f"Der Server „{s.server}“ wurde nicht gefunden. Bitte die Schreibweise prüfen "
+                "(z. B. imap.ionos.de) und ob der Server-PC ins Internet kommt bzw. Namen "
+                f"auflösen kann (DNS). ({raw})")
+    if isinstance(ex, (TimeoutError, socket.timeout)) or "timed out" in txt or "10060" in txt:
+        return (f"Keine Antwort von {s.server}:{s.port}. Meist blockiert eine Firewall (Windows "
+                f"oder Router) ausgehende Verbindungen auf Port {s.port}, oder der Server-PC hat "
+                f"keinen Internetzugang. ({raw})")
+    if isinstance(ex, ConnectionRefusedError) or "10061" in txt or "refused" in txt:
+        return (f"{s.server} lehnt Verbindungen auf Port {s.port} ab. Für IMAP mit SSL ist der "
+                f"Port 993 üblich (143 nur mit STARTTLS; 995 ist POP3 und geht nicht). ({raw})")
+    if isinstance(ex, ssl.SSLCertVerificationError) or "certificate" in txt:
+        return ("Das Zertifikat des Mailservers konnte nicht geprüft werden. Bitte den genauen "
+                "Servernamen aus der Anleitung des Anbieters verwenden; ein Virenscanner mit "
+                f"Mail-/SSL-Prüfung kann das ebenfalls auslösen. ({raw})")
+    if isinstance(ex, ssl.SSLError) or "wrong version number" in txt:
+        return (f"Verschlüsselung passt nicht zum Port {s.port}. Port 993 = SSL, Port 143 = "
+                f"STARTTLS. ({raw})")
+    return f"Abruf fehlgeschlagen beim {step.capitalize()}: {raw}"
 
 
 def fetch_new(s: MailSettings, days: int = 7) -> list[bytes]:
     """Holt die Mails der letzten Tage (nur lesen: BODY.PEEK lässt sie ungelesen)."""
     m = _connect(s)
     try:
-        typ, _ = m.select(_quote(s.folder), readonly=True)
-        if typ != "OK":
-            raise RuntimeError(f"Ordner „{s.folder}“ nicht gefunden.")
-        since = (now_utc().astimezone(TZ).date() - timedelta(days=days)).strftime("%d-%b-%Y")
+        _select(m, s)
+        d = now_utc().astimezone(TZ).date() - timedelta(days=days)
+        # Monatsnamen fest englisch (IMAP-Vorgabe) – nicht von der Spracheinstellung abhängig
+        since = f"{d.day:02d}-{IMAP_MONTHS[d.month - 1]}-{d.year}"
         typ, data = m.uid("SEARCH", None, "SINCE", since)
         out = []
         for uid in (data[0] or b"").split():
@@ -485,6 +550,20 @@ def fetch_new(s: MailSettings, days: int = 7) -> list[bytes]:
             pass
 
 
+IMAP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _select(m: imaplib.IMAP4, s: MailSettings) -> list:
+    try:
+        typ, data = m.select(_quote(s.folder), readonly=True)
+    except imaplib.IMAP4.error as ex:
+        typ, data = "NO", [str(ex).encode()]
+    if typ != "OK":
+        raise MailError(f"Ordner „{s.folder}“ nicht gefunden. Für den Posteingang „INBOX“ "
+                        f"eintragen. (Meldung des Servers: {data[0]!r})")
+    return data
+
+
 def _quote(folder: str) -> str:
     return '"' + folder.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -492,9 +571,7 @@ def _quote(folder: str) -> str:
 def test_connection(s: MailSettings) -> str:
     m = _connect(s)
     try:
-        typ, data = m.select(_quote(s.folder), readonly=True)
-        if typ != "OK":
-            raise RuntimeError(f"Ordner „{s.folder}“ nicht gefunden.")
+        data = _select(m, s)
         return f"Verbindung in Ordnung, {int(data[0])} Mail(s) im Ordner „{s.folder}“."
     finally:
         try:
@@ -514,7 +591,13 @@ def poll_once(db: Database) -> list[dict]:
         if not s.complete:
             raise RuntimeError("Zugangsdaten für das Postfach fehlen.")
         results = []
-        for raw in fetch_new(s):
+        try:
+            raws = fetch_new(s)
+        except MailError:
+            raise
+        except Exception as ex:  # noqa: BLE001
+            raise MailError(explain(ex, s, "abrufen")) from ex
+        for raw in raws:
             try:
                 with db.tx() as c:
                     r = process_message(c, raw)
@@ -549,7 +632,8 @@ class KrankMailThread(threading.Thread):
                 if s.active and s.complete:
                     poll_once(self.db)
             except Exception as ex:  # noqa: BLE001 – Abruf darf den Server nie stoppen
-                log.warning("Abruf Krankmeldungen fehlgeschlagen: %s", ex)
+                log.warning("Abruf Krankmeldungen fehlgeschlagen: %s", ex,
+                            exc_info=not isinstance(ex, MailError))
                 try:
                     with self.db.tx() as c:
                         c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES "

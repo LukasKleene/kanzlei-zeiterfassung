@@ -204,3 +204,65 @@ def test_poll_once(setup, admin_api, monkeypatch):
     rows = admin_api.get("/api/krankmail/mails").json()
     assert [m["status"] for m in rows] == ["eingetragen"]
     assert _absences(db, uid)[0]["start_date"] == "2026-12-09"
+
+
+def _settings(**kw):
+    from zeiterfassung.krankmail import MailSettings
+    d = dict(active=True, server="imap.example.de", port=993, user="krank@kanzlei.de",
+             password="geheim", folder="INBOX", minutes=5)
+    d.update(kw)
+    return MailSettings(**d)
+
+
+@pytest.mark.parametrize("exc,expected", [
+    (__import__("socket").gaierror(11001, "getaddrinfo failed"), "nicht gefunden"),
+    (TimeoutError("timed out"), "Firewall"),
+    (ConnectionRefusedError(10061, "refused"), "Port 993"),
+    (__import__("ssl").SSLError("wrong version number"), "Verschlüsselung"),
+])
+def test_connect_errors_are_explained(monkeypatch, exc, expected):
+    import zeiterfassung.krankmail as km
+
+    def boom(s):
+        raise exc
+    monkeypatch.setattr(km, "_open", boom)
+    with pytest.raises(km.MailError, match=expected):
+        km.test_connection(_settings())
+
+
+class LoginImap(FakeImap):
+    def __init__(self, ok=True):
+        super().__init__([])
+        self.ok, self.auth = ok, None
+
+    def login(self, user, pw):
+        pw.encode("ascii")                       # wie imaplib: nur ASCII
+        if not self.ok:
+            raise __import__("imaplib").IMAP4.error("[AUTHENTICATIONFAILED] Invalid credentials")
+        return "OK", []
+
+    def authenticate(self, mech, cb):
+        self.auth = (mech, cb(None))
+        return "OK", []
+
+
+def test_login_errors_and_umlaut_password(monkeypatch):
+    import zeiterfassung.krankmail as km
+    monkeypatch.setattr(km, "_open", lambda s: LoginImap(ok=False))
+    with pytest.raises(km.MailError, match="Anmeldung abgelehnt"):
+        km.test_connection(_settings())
+    fake = LoginImap()
+    monkeypatch.setattr(km, "_open", lambda s: fake)
+    assert "Verbindung in Ordnung" in km.test_connection(_settings(password="Kanzlei§Grün"))
+    assert fake.auth == ("PLAIN", "\0krank@kanzlei.de\0Kanzlei§Grün".encode())
+
+
+def test_wrong_folder(monkeypatch):
+    import zeiterfassung.krankmail as km
+
+    class NoFolder(LoginImap):
+        def select(self, folder, readonly=False):
+            return "NO", [b"Mailbox does not exist"]
+    monkeypatch.setattr(km, "_open", lambda s: NoFolder())
+    with pytest.raises(km.MailError, match="INBOX"):
+        km.test_connection(_settings(folder="Posteingang"))
