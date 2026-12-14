@@ -504,6 +504,14 @@ MIGRATIONS: list[str] = [
     DELETE FROM notifications WHERE kind = 'krankmeldung_pruefen' AND ref IS NULL
         AND NOT EXISTS (SELECT 1 FROM sick_mails WHERE status = 'unklar');
     """,
+    # ------------------------------------------------------------------ 16
+    # Feste Arbeitstage, Wochenstunden frei darauf verteilt (Wunsch Alexander 14.12.2026),
+    # z. B. ["mon", "tue", "thu"] bei 18 Std./Woche. Die Spalten mon … sun enthalten dann nur
+    # die rechnerische Verteilung (Wochenstunden / Anzahl Arbeitstage) – sie bestimmt, um wie
+    # viel Urlaub, Feiertag und Krankheit an einem Arbeitstag das Wochensoll mindern.
+    """
+    ALTER TABLE work_schedules ADD COLUMN workdays TEXT;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

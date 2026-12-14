@@ -76,6 +76,12 @@ class ScheduleIn(BaseModel):
     # sich daraus (bis − von − Pause). Fehlt die Verteilung der übrigen Tage, wird der Rest der
     # Wochenstunden gleichmäßig auf die anderen Tage Mo–Fr verteilt.
     fixed_times: dict[str, FixedTime] | None = None
+    # Freiwillig: feste Arbeitstage ("mon" … "sun"), auf die sich die Wochenstunden frei
+    # verteilen (z. B. Mo/Di/Do, zusammen 18 Std.). Abgerechnet wird weiter je Woche; die
+    # Wochenstunden werden rechnerisch gleichmäßig auf diese Tage verteilt, damit Feiertage,
+    # Urlaub und Krankheit an einem Arbeitstag das Wochensoll anteilig mindern (an anderen
+    # Tagen gar nicht). Nicht zusammen mit einer eigenen Stundenverteilung je Tag.
+    workdays: list[str] | None = None
 
     @model_validator(mode="after")
     def _distribute(self):
@@ -85,6 +91,24 @@ class ScheduleIn(BaseModel):
             raise ValueError(f"Unbekannter Wochentag: {', '.join(unknown)}")
         self.fixed_times = fixed or None
         given = sum(getattr(self, d) for d in DAYS)
+        if self.workdays is not None:
+            wd = set(self.workdays)
+            unknown = [k for k in wd if k not in DAYS]
+            if unknown:
+                raise ValueError(f"Unbekannter Wochentag: {', '.join(unknown)}")
+            if not wd:
+                self.workdays = None
+            else:
+                outside = [DAY_LABELS[k] for k in DAYS if k in fixed and k not in wd]
+                if outside:
+                    raise ValueError(f"{', '.join(outside)}: Feste Zeiten nur an Arbeitstagen "
+                                     "eintragen.")
+                if given:
+                    raise ValueError("Bei festen Arbeitstagen werden die Wochenstunden frei "
+                                     "verteilt – bitte keine Stunden je Tag eintragen.")
+                if self.weekly_minutes is None:
+                    raise ValueError("Bitte die wöchentliche Arbeitszeit angeben.")
+                self.workdays = [k for k in DAYS if k in wd]
         for d, ft in fixed.items():
             cur = getattr(self, d)
             if cur and cur != ft.minutes:
@@ -99,7 +123,8 @@ class ScheduleIn(BaseModel):
                 raise ValueError("Die Stunden der einzelnen Tage ergeben nicht die "
                                  "Wochenarbeitszeit.")
             return self
-        rest_days = [d for d in DAYS[:5] if d not in fixed]
+        pool = self.workdays or DAYS[:5]
+        rest_days = [d for d in pool if d not in fixed]
         remaining = self.weekly_minutes - days
         if remaining < 0:
             raise ValueError(f"Die festen Zeiten ergeben {_fmt(days)} Std. – mehr als die "
@@ -217,12 +242,13 @@ def _insert_schedule(c, user_id: int, s: ScheduleIn, actor: CurrentUser) -> int:
         raise HTTPException(409, "Für dieses Datum gibt es schon ein Sollzeit-Modell.")
     cur = c.execute(
         f"""INSERT INTO work_schedules (user_id, valid_from, {", ".join(DAYS)},
-                vacation_days_per_year, note, created_at, created_by, fixed_times)
-            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?, ?)""",
+                vacation_days_per_year, note, created_at, created_by, fixed_times, workdays)
+            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?, ?, ?)""",
         (user_id, s.valid_from.isoformat(), *[getattr(s, d) for d in DAYS],
          s.vacation_days_per_year, s.note, to_db(now_utc()), actor.id,
          json.dumps({k: v.model_dump() for k, v in s.fixed_times.items()})
-         if s.fixed_times else None),
+         if s.fixed_times else None,
+         json.dumps(s.workdays) if s.workdays else None),
     )
     audit.log(c, actor_id=actor.id, target_user_id=user_id, entity="sollzeit",
               entity_id=cur.lastrowid, action="angelegt", new=s.model_dump(mode="json"))
@@ -487,6 +513,7 @@ def list_schedules(user_id: int, user: CurrentUser = Depends(admin),
 def schedule_dict(row) -> dict:
     d = dict(row)
     d["fixed_times"] = json.loads(d["fixed_times"]) if d.get("fixed_times") else None
+    d["workdays"] = json.loads(d["workdays"]) if d.get("workdays") else None
     return d
 
 
@@ -535,10 +562,12 @@ def update_schedule(schedule_id: int, data: ScheduleIn, user: CurrentUser = Depe
                                      "ab einem späteren Datum anlegen.")
         c.execute(
             f"""UPDATE work_schedules SET valid_from = ?, {", ".join(f"{d} = ?" for d in DAYS)},
-                    vacation_days_per_year = ?, note = ?, fixed_times = ? WHERE id = ?""",
+                    vacation_days_per_year = ?, note = ?, fixed_times = ?, workdays = ?
+                WHERE id = ?""",
             (new_from, *[getattr(data, d) for d in DAYS], data.vacation_days_per_year,
              data.note, json.dumps({k: v.model_dump() for k, v in data.fixed_times.items()})
-             if data.fixed_times else None, schedule_id))
+             if data.fixed_times else None,
+             json.dumps(data.workdays) if data.workdays else None, schedule_id))
         new = c.execute("SELECT * FROM work_schedules WHERE id = ?", (schedule_id,)).fetchone()
         audit.log(c, actor_id=user.id, target_user_id=uid, entity="sollzeit",
                   entity_id=schedule_id, action="geaendert", old=schedule_dict(old),

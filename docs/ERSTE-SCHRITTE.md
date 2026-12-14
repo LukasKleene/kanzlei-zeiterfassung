@@ -11,7 +11,7 @@
    - Rolle „Partner“ für die vier Partner (sehen Übersicht und Protokoll aller Personen).
    - Häkchen „darf verwalten“ für die Person(en), die Benutzer und Sollzeiten pflegen.
    - Sollzeit: wöchentliche Arbeitszeit in Stunden (z. B. 40 oder 19,5). Abgerechnet wird je
-     Woche, egal an welchen Tagen gearbeitet wird. Die Verteilung auf Wochentage ist freiwillig (nur nötig, wenn jemand fest an bestimmten Tagen nicht arbeitet).
+     Woche, egal an welchen Tagen gearbeitet wird. Die Verteilung auf Wochentage ist freiwillig (nur nötig, wenn jemand fest an bestimmten Tagen nicht arbeitet). Kommt jemand nur an festen Tagen, verteilt die Stunden darauf aber frei, unter „Feste Arbeitstage, Stunden frei verteilt“ nur die Tage ankreuzen.
    - „Überstundenkonto ab“: Tag, ab dem das Konto rechnet (z. B. Einführungstag).
    - Nach dem Anlegen wird ein **vorläufiges Passwort** angezeigt – der Person persönlich mitteilen.
 4. Bestehende Überstunden aus der bisherigen Liste: **Verwaltung › Überstunden-Start** – je Person

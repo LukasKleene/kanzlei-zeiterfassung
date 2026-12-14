@@ -587,3 +587,16 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     bei allen Partnern, sobald einer die Mail bearbeitet hat (bestätigt, eingetragen,
     geändert, verworfen). „Krankmeldung … – bitte an die Lohnbuchhaltung melden“ verschwindet,
     sobald sie gemeldet ist.
+
+## Feste Arbeitstage, Stunden frei verteilt (0.2.53)
+
+124. **Feste Arbeitstage ohne feste Tagesstunden** (Wunsch vom 14.12.2026): Im Sollzeit-Modell
+    lassen sich Arbeitstage ankreuzen (z. B. Mo, Di, Do bei 18 Std./Woche). Die Person verteilt
+    die Wochenstunden frei auf diese Tage; abgerechnet wird wie immer nur die ganze Woche.
+    Rechnerisch gilt je Arbeitstag Wochenstunden / Anzahl Arbeitstage (hier 6 Std.): um so viel
+    mindern Feiertag, Urlaub, Krankheit oder Überstundenabbau an einem Arbeitstag das
+    Wochensoll; an den übrigen Tagen mindern sie nichts und es zählt kein Urlaubstag. Für
+    Anwesenheit, Vertretungsprüfung und Mindestbesetzung ist die Person an Arbeitstagen
+    ganztags da, an den übrigen Tagen nicht. Feste Uhrzeiten an einzelnen Arbeitstagen sind
+    zusätzlich möglich; der Rest der Wochenstunden verteilt sich dann auf die übrigen
+    Arbeitstage. Nicht kombinierbar mit einer eigenen Stundenverteilung je Tag.

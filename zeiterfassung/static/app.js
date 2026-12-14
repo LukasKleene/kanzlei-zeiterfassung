@@ -954,7 +954,7 @@ const FIELD_LABELS = {
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
   urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum", korrektur_werktage: "Korrektur rückwirkend (Werktage)",
-  angrenzend: "angrenzender Abschnitt", fixed_times: "feste Zeiten",
+  angrenzend: "angrenzender Abschnitt", fixed_times: "feste Zeiten", workdays: "feste Arbeitstage",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
@@ -962,6 +962,10 @@ function isoDateLike(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.
 function fmtVal(v, k) {
   if (MINUTE_FIELDS.has(k) && typeof v === "number") return fmtMin(v);
   if (k === "role") return v === "partner" ? "Partner" : "Mitarbeitende";
+  if (k === "workdays") {
+    const wd = typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v;
+    return wd && wd.length ? workdaysText(wd) : "–";
+  }
   if (k === "fixed_times") {
     const ft = typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v;
     return ft ? fixedText(ft) : "–";
@@ -1236,21 +1240,31 @@ function fixedText(fixed) {
   return DAYKEYS.map((k, i) => fixed[k] ? `${DAYNAMES[i]} ${fixed[k].von}–${fixed[k].bis}${fixed[k].pause ? ` (${fixed[k].pause} Min. Pause)` : ""}` : "")
     .filter(Boolean).join(" · ");
 }
+/** Feste Arbeitstage als Text, z. B. „Mo · Di · Do“. */
+function workdaysText(wd) { return DAYKEYS.map((k, i) => (wd || []).includes(k) ? DAYNAMES[i] : "").filter(Boolean).join(" · "); }
 function weekInputs(values = {}) {
   const fixed = values.fixed_times || {};
+  const wd = values.workdays || [];
   const days = DAYKEYS.map((k) => values[k] || 0);
   const weekly = days.reduce((a, v) => a + v, 0);
   // Mit festen Zeiten ergeben sich deren Tage von selbst – „verteilt“ ist nur, was davon abweicht
   const restKeys = DAYKEYS.slice(0, 5).filter((k) => !fixed[k]);
   const restSum = weekly - DAYKEYS.filter((k) => fixed[k]).reduce((a, k) => a + (values[k] || 0), 0);
   const restSplit = restKeys.map((k, i) => Math.floor(restSum / restKeys.length) + (i < restSum % restKeys.length ? 1 : 0));
-  const custom = weekly > 0 && (Object.keys(fixed).length
+  const custom = weekly > 0 && !wd.length && (Object.keys(fixed).length
     ? DAYKEYS.some((k) => !fixed[k] && (values[k] || 0) !== (restKeys.includes(k) ? restSplit[restKeys.indexOf(k)] : 0))
     : evenSplit(weekly).some((v, i) => v !== days[i]));
   const hasFixed = Object.keys(fixed).length > 0;
   return `<label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
       value="${esc(hoursText(weekly))}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
     <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>
+    <details class="days" ${wd.length ? "open" : ""}><summary>Feste Arbeitstage, Stunden frei verteilt (freiwillig)</summary>
+      <p class="muted small">Für Personen, die nur an bestimmten Tagen kommen, ihre Wochenstunden aber frei auf diese Tage verteilen
+        (z. B. Mo, Di und Do, zusammen 18 Std.). Abgerechnet wird weiter je Woche. Feiertage, Urlaub und Krankheit mindern das
+        Wochensoll nur an diesen Tagen, jeweils um Wochenstunden geteilt durch die Zahl der Arbeitstage. An den anderen Tagen
+        gilt die Person als nicht da. Leer lassen = keine festen Arbeitstage.</p>
+      <div class="row workdays">${DAYKEYS.map((k, i) => `<label class="check"><input type="checkbox" name="wd_${k}" ${wd.includes(k) ? "checked" : ""}> ${DAYNAMES[i]}</label>`).join("")}</div>
+    </details>
     <details class="days" ${custom ? "open" : ""}><summary>Auf Wochentage verteilen (freiwillig)</summary>
       <p class="muted small">Nur nötig, wenn jemand regelmäßig an bestimmten Tagen nicht arbeitet (z. B. nur Mo–Mi).
         Dann mindern Feiertage und Urlaub nur an diesen Tagen das Wochensoll. Leer lassen = gleichmäßig Mo–Fr.</p>
@@ -1288,6 +1302,14 @@ function readWeek(f) {
   if (weekly !== null && weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
   const fixed = readFixed(f);
   const filled = DAYKEYS.some((k) => f["d_" + k].value.trim());
+  const workdays = DAYKEYS.filter((k) => f["wd_" + k].checked);
+  if (workdays.length) {
+    if (filled) throw new Error("Bitte entweder feste Arbeitstage (Stunden frei verteilt) wählen oder Stunden je Tag eintragen – nicht beides.");
+    if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
+    const outside = DAYKEYS.filter((k, i) => fixed && fixed[k] && !workdays.includes(k)).map((k) => DAYNAMES[DAYKEYS.indexOf(k)]);
+    if (outside.length) throw new Error(`${outside.join(", ")}: Feste Zeiten nur an Arbeitstagen eintragen.`);
+    return { weekly_minutes: weekly, fixed_times: fixed, workdays };
+  }
   if (!filled) {
     if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
     return { weekly_minutes: weekly, fixed_times: fixed };
@@ -1461,6 +1483,7 @@ async function viewAdminPerson(id) {
         <tbody>${schedules.map((s) => `<tr><td>${esc(fmtDate(s.valid_from))}</td>
           <td class="num"><b>${fmtMin(DAYKEYS.reduce((a, k) => a + s[k], 0))}</b>${(() => {
             const d = DAYKEYS.map((k) => s[k]), w = d.reduce((a, v) => a + v, 0);
+            if (s.workdays) return `<div class="muted small">Arbeitstage ${esc(workdaysText(s.workdays))} · Stunden frei verteilt</div>`;
             return w && (s.fixed_times || evenSplit(w).some((v, i) => v !== d[i]))
               ? `<div class="muted small">${DAYKEYS.map((k, i) => d[i] ? `${DAYNAMES[i]} ${hoursText(d[i])}` : "").filter(Boolean).join(" · ")}</div>` : "";
           })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>` : ""}</td>
