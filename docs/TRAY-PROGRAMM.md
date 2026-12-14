@@ -98,6 +98,10 @@ zusätzlich die Installation für alle Benutzer.
 
 ### Wenn kein Uhr-Symbol erscheint
 
+0. Unter Windows 11 versteckt Windows neue Symbole oft hinter dem kleinen Pfeil ˄ unten rechts.
+   Startet man das Programm dann erneut, meldet es „Die Zeiterfassung läuft bereits“. Das Symbol
+   lässt sich aus dem Pfeil-Bereich in die Taskleiste ziehen. Hängt die laufende Instanz, bietet
+   der zweite Start an, sie zu beenden und neu zu starten.
 1. Im Programmordner (`%LOCALAPPDATA%\Kanzlei-Zeiterfassung`, bei Installation für alle
    `C:\Program Files\Kanzlei-Zeiterfassung`) **`Fehlersuche.cmd`** doppelklicken. Das startet das
    Programm mit sichtbarem Fenster und zeigt Fehlermeldungen, die Ausführungsrichtlinien von
