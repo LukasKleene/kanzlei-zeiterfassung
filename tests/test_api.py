@@ -670,3 +670,23 @@ def test_week_split_on_change_with_fixed_days(app, make_user, admin_api):
                     "fri": 240})
     wk = calc(app, uid2).weeks(date(2026, 12, 2), date(2026, 12, 2), today=date(2026, 12, 14))[0]
     assert wk["target_split"] is None and wk["target"] == 2 * 96 + 3 * 240
+
+
+def test_vacation_reduces_week_target(app, make_user):
+    """Urlaub mindert das Soll und zählt nicht als Arbeitszeit (Wunsch Alexander 14.12.2026):
+    8 Std./Woche, Mo 07.12. Urlaub, Fr 6:24 gearbeitet → Soll 6:24, Ist 6:24, ausgeglichen."""
+    from datetime import date
+    from tests.test_calc import add, calc
+    api, uid = make_user(schedule=PART_8H, tracking_start="2026-11-30")
+    with app.state.db.tx() as c:
+        c.execute("INSERT INTO absences (user_id, type_code, start_date, end_date, status,"
+                  " created_at) VALUES (?, 'urlaub', '2026-12-07', '2026-12-07', 'genehmigt', 'x')",
+                  (uid,))
+    add(app.state.db, uid, "2026-12-11T08:00", "2026-12-11T14:24")
+    wk = calc(app, uid).weeks(date(2026, 12, 7), date(2026, 12, 7), today=date(2026, 12, 14))[0]
+    assert wk["target"] == 384 and wk["worked"] == 384 and wk["credited"] == 96 and wk["diff"] == 0
+    rep = api.get("/api/report/month?monat=2026-12").json()
+    mo = next(d for d in rep["days"] if d["date"] == "2026-12-07")
+    assert mo["credited"] == 96 and mo["net"] == 0
+    assert rep["totals"]["credited_full_month"] >= 96
+    assert api.get("/api/report/month.pdf?monat=2026-12").status_code == 200
