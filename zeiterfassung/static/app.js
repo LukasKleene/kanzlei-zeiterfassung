@@ -1835,7 +1835,8 @@ function vacationTabs(active) {
   }
   if (state.subCount || state.subConfirmed) t.splice(2, 0, ["#/urlaub/vertretung", `Vertretung${state.subCount ? ` (${state.subCount})` : ""}`, "vertretung"]);
   if (isPartner()) t.push(["#/urlaub/resturlaub", "Resturlaub", "resturlaub"], ["#/urlaub/sondertage", "Sondertage", "sondertage"]);
-  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"], ["#/urlaub/krankmeldungen", "Krank per E-Mail", "krankmail"]);
+  if (isBoss()) t.push(["#/urlaub/start", "Urlaub-Start", "start"], ["#/urlaub/krankmeldungen", "Krank per E-Mail", "krankmail"],
+    ["#/urlaub/lohn", "Lohnbuchhaltung", "lohn"]);
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}
     ${isBoss() ? `<span class="spacer"></span><button type="button" class="primary small tabs-action" data-enter-abs>+ Für andere eintragen</button>` : ""}</nav>`;
 }
@@ -1859,6 +1860,7 @@ async function viewVacation(parts) {
   if (parts[0] === "start") return viewVacStart(parts[1] ? +parts[1] : null);
   if (parts[0] === "vertretung") return viewVacSubstitutions();
   if (parts[0] === "krankmeldungen") return viewSickMails();
+  if (parts[0] === "lohn") return viewPayroll(parts[1] ? +parts[1] : null);
   if (parts[0] === "person") return viewVacPerson(+parts[1]);
   if (parts[0] === "antrag") return viewVacRequestPrint(+parts[1]);
   return viewVacPerson(state.me.id);
@@ -2701,6 +2703,96 @@ function isoMinusDay(iso) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/* Lohnbuchhaltung: Krankmeldungen per Mail melden (Partner/Verwaltung), Versand-Zugang (Verwaltung) */
+async function viewPayroll(jahr) {
+  if (!isBoss()) { app.innerHTML = `<div class="error">Nur für Partner und Verwaltung.</div>`; return; }
+  jahr = jahr || +todayIso().slice(0, 4);
+  const [list, s] = await Promise.all([api("GET", `/api/lohn/krankmeldungen?jahr=${jahr}`),
+    state.me.is_admin ? api("GET", "/api/lohn/settings") : Promise.resolve(null)]);
+  const ST = { offen: ["warn", "noch nicht gemeldet"], gemeldet: ["ok", "gemeldet"], geaendert: ["warn", "geändert seit Meldung"],
+    storniert: ["bad", "storniert – Storno melden"], erledigt: ["", "Storno gemeldet"] };
+  const todo = list.filter((x) => ["offen", "geaendert", "storniert"].includes(x.state));
+  const row = (x) => {
+    const [cls, label] = ST[x.state];
+    const rep = x.report ? `<div class="muted small">${x.report.kind === "storno" ? "Storno" : "Meldung"} am ${esc(fmtDateTime(x.report.sent_at))}
+      von ${esc(x.report.sent_by_name || "–")} an ${esc(x.report.recipients)}</div>` : "";
+    const btn = ["offen", "geaendert", "storniert"].includes(x.state)
+      ? `<button class="primary" data-lohn="${x.absence_id}">${x.state === "offen" ? "Mail vorbereiten" : x.state === "storniert" ? "Storno vorbereiten" : "Änderung vorbereiten"}</button>`
+      : `<button class="link" data-lohn="${x.absence_id}">erneut senden</button>`;
+    return `<tr class="${x.status === "storniert" ? "off" : ""}"><td><b>${esc(x.user_name)}</b>${x.personnel_number ? `<div class="muted small">Pers.-Nr. ${esc(x.personnel_number)}</div>` : ""}</td>
+      <td>${x.type_code === "kind_krank" ? "Kind krank" : "Krankheit"}</td>
+      <td>${esc(period(x))}</td><td class="num">${fmtDays(x.days)}</td>
+      <td><span class="badge ${cls}">${label}</span>${rep}</td><td>${btn}</td></tr>`;
+  };
+  const settings = s ? `<form class="card" id="lohnset" style="max-width:720px">
+      <h2>Versand an die Lohnbuchhaltung</h2>
+      <div class="form-grid">
+        <label>E-Mail der Lohnbuchhaltung<input name="empfaenger" value="${esc(s.empfaenger)}" placeholder="lohn@steuerbuero.de"></label>
+        <label>Kopie an (optional)<input name="cc" value="${esc(s.cc)}"></label>
+      </div>
+      <p class="muted small">Versand über den Postausgangsserver (SMTP) eures Mailanbieters. Bleiben Benutzer und Passwort leer,
+        wird der Zugang des Krankmeldungs-Postfachs verwendet${s.abruf_benutzer ? ` (${esc(s.abruf_benutzer)})` : ""}.</p>
+      <div class="form-grid">
+        <label>SMTP-Server<input name="server" value="${esc(s.server)}" placeholder="z. B. smtp.ionos.de"></label>
+        <label>Port (587 = STARTTLS, 465 = SSL)<input type="number" name="port" min="1" max="65535" value="${esc(s.port)}"></label>
+        <label>Absender-Adresse<input name="absender" value="${esc(s.absender)}" placeholder="${esc(s.abruf_benutzer || "krank@kanzlei.de")}"></label>
+        <label>Benutzer (leer = wie Abruf)<input name="benutzer" value="${esc(s.benutzer)}" autocomplete="off"></label>
+        <label>Passwort<input type="password" name="passwort" autocomplete="new-password"
+          placeholder="${s.passwort_gesetzt ? "gespeichert – leer lassen = unverändert" : "leer = wie Abruf"}"></label>
+      </div>
+      <div class="error" hidden></div>
+      <div class="row"><button class="primary">Speichern</button><button type="button" id="lohntest">Anmeldung testen</button></div>
+    </form>` : "";
+  app.innerHTML = `
+    <h1>Urlaub &amp; Abwesenheit</h1>${vacationTabs("lohn")}
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Krankmeldungen an die Lohnbuchhaltung</h2><span class="spacer"></span>
+        <button data-y="${jahr - 1}">← ${jahr - 1}</button><b style="padding:0 .6rem">${jahr}</b><button data-y="${jahr + 1}">${jahr + 1} →</button></div>
+      <p class="muted small">Alle eingetragenen Krankheitstage (auch von Hand eingetragene). „Mail vorbereiten“ öffnet eine fertige Mail mit Name,
+        Personalnummer, Art, Zeitraum und Arbeitstagen, die vor dem Senden angepasst werden kann. Ändert sich eine gemeldete Krankmeldung
+        oder wird sie zurückgenommen, erscheint sie hier wieder. ${todo.length ? `<b>${todo.length} offen.</b>` : "Alles gemeldet."}</p>
+      ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Person</th><th>Art</th><th>Zeitraum</th><th class="num">Tage</th><th>Stand</th><th></th></tr></thead>
+        <tbody>${list.map(row).join("")}</tbody></table></div>` : `<p class="muted">Keine Krankmeldungen in ${jahr}.</p>`}
+    </div>${settings}`;
+  app.querySelectorAll("[data-y]").forEach((b) => b.onclick = () => { location.hash = `#/urlaub/lohn/${b.dataset.y}`; });
+  app.querySelectorAll("[data-lohn]").forEach((b) => b.onclick = async () => {
+    const id = +b.dataset.lohn;
+    const d = await api("GET", `/api/lohn/entwurf/${id}`);
+    openDialog({
+      title: d.kind === "storno" ? "Stornierung an die Lohnbuchhaltung" : d.kind === "aenderung" ? "Änderung an die Lohnbuchhaltung" : "Krankmeldung an die Lohnbuchhaltung",
+      body: `<label>An<input name="to" value="${esc(d.to)}" required placeholder="Adresse unter Einstellungen hinterlegen"></label>
+        <label>Kopie an<input name="cc" value="${esc(d.cc)}"></label>
+        <label>Betreff<input name="subject" value="${esc(d.subject)}" required></label>
+        <label>Text<textarea name="body" rows="14" style="font-family:inherit">${esc(d.body)}</textarea></label>
+        <p class="small"><button type="button" class="link" data-mark>ohne Mail als gemeldet vermerken</button></p>`,
+      submitLabel: "Senden",
+      onSubmit: async (f) => {
+        const r = await api("POST", "/api/lohn/senden", { absence_id: id, to: f.to.value, cc: f.cc.value, subject: f.subject.value, body: f.body.value });
+        toast(r.message); viewPayroll(jahr);
+      },
+    });
+    $("#dialog [data-mark]").onclick = async () => {
+      try { await api("POST", "/api/lohn/als-gemeldet", { absence_id: id }); $("#dialog").close(); toast("Als gemeldet vermerkt."); viewPayroll(jahr); }
+      catch (ex) { toast(ex.message, "error"); }
+    };
+  });
+  if (!s) return;
+  const f = $("#lohnset");
+  const save = () => api("PUT", "/api/lohn/settings", { empfaenger: f.empfaenger.value, cc: f.cc.value, server: f.server.value.trim(),
+    port: parseInt(f.port.value || "587", 10), benutzer: f.benutzer.value.trim(), passwort: f.passwort.value ? f.passwort.value : null,
+    absender: f.absender.value.trim() });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await save(); toast("Gespeichert."); viewPayroll(jahr); }
+    catch (ex) { const err = $(".error", f); err.textContent = ex.message; err.hidden = false; }
+  };
+  $("#lohntest").onclick = async () => {
+    const err = $(".error", f); err.hidden = true;
+    try { await save(); const r = await api("POST", "/api/lohn/test"); toast(r.message); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  };
+}
+
 /* Krankmeldung per E-Mail: eingegangene Mails (Partner/Verwaltung), Postfach-Zugang (Verwaltung) */
 async function viewSickMails() {
   if (!isBoss()) { app.innerHTML = `<div class="error">Nur für Partner und Verwaltung.</div>`; return; }
@@ -2721,9 +2813,14 @@ async function viewSickMails() {
           <button class="link" data-km-no="${m.id}">verwerfen</button></div>`
       : (m.status === "unklar" || m.status === "unbekannt") && m.note
         ? `<div style="margin-top:.3rem"><button class="link" data-km-no="${m.id}">erledigt</button></div>` : "";
+    const active = m.absence_id && m.absence_status === "genehmigt";
+    const more = active
+      ? `<div class="row" style="margin-top:.3rem;gap:.8rem"><button class="link" data-km-edit="${m.id}">bearbeiten</button>
+          <button class="link" data-km-back="${m.id}">zurücknehmen</button></div>`
+      : isPartner() ? `<div style="margin-top:.3rem"><button class="link" data-km-edit="${m.id}">von Hand eintragen …</button></div>` : "";
     return `<tr><td>${esc(fmtDateTime(m.received_at))}</td>
       <td>${who}</td>
-      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div>${actions}</td>
+      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div>${actions}${more}</td>
       <td><details><summary>${esc(m.subject || "(ohne Betreff)")}</summary><div class="small" style="white-space:pre-wrap">${esc(m.body || "")}</div></details></td></tr>`;
   }).join("");
   const settings = s ? `<form class="card" id="kmset" style="max-width:720px">
@@ -2767,6 +2864,45 @@ async function viewSickMails() {
         { merken: app.querySelector(`[data-km-merken="${id}"]`).checked });
       toast(r.note || "Eingetragen."); viewSickMails();
     } catch (ex) { toast(ex.message, "error"); }
+  });
+  const byId = Object.fromEntries(mails.map((m) => [String(m.id), m]));
+  app.querySelectorAll("[data-km-edit]").forEach((b) => b.onclick = async () => {
+    const m = byId[b.dataset.kmEdit];
+    const users = await loadUsers();
+    const active = m.absence_id && m.absence_status === "genehmigt";
+    const uid = m.user_id || m.suggested_user_id;
+    const von = (active && m.start_date) || m.period_start || m.received_at.slice(0, 10);
+    const bis = (active && m.end_date) || m.period_end || von;
+    const type = (active && m.absence_type) || m.type_code || "krank";
+    openDialog({
+      title: active ? "Krankmeldung bearbeiten" : "Krankmeldung von Hand eintragen",
+      body: `<p class="muted small">Mail von ${esc(m.sender || "unbekannt")} vom ${esc(fmtDateTime(m.received_at))}.
+          ${active ? "Änderungen gehen ins Änderungsprotokoll; die betroffene Person wird benachrichtigt." : ""}</p>
+        <label>Person<select name="user_id" required><option value="">– bitte wählen –</option>
+          ${users.map((u) => `<option value="${u.id}" ${u.id === uid ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+        <label>Art<select name="type_code"><option value="krank" ${type === "krank" ? "selected" : ""}>Krankheit</option>
+          <option value="kind_krank" ${type === "kind_krank" ? "selected" : ""}>Kind krank</option></select></label>
+        <div class="form-grid"><label>von<input type="date" name="von" value="${esc(von)}" required></label>
+          <label>bis<input type="date" name="bis" value="${esc(bis)}" required></label></div>
+        ${m.sender ? `<label class="check"><input type="checkbox" name="merken" ${active ? "" : "checked"}> Absender ${esc(m.sender)} bei der Person hinterlegen</label>` : ""}`,
+      submitLabel: active ? "Speichern" : "Eintragen",
+      onSubmit: async (f) => {
+        if (!f.user_id.value) throw new Error("Bitte eine Person wählen.");
+        const r = await api("POST", `/api/krankmail/mails/${m.id}/bearbeiten`, { user_id: +f.user_id.value,
+          type_code: f.type_code.value, start_date: f.von.value, end_date: f.bis.value, merken: !!(f.merken && f.merken.checked) });
+        toast(r.note || "Gespeichert."); viewSickMails();
+      },
+    });
+  });
+  app.querySelectorAll("[data-km-back]").forEach((b) => b.onclick = () => {
+    const m = byId[b.dataset.kmBack];
+    openDialog({
+      title: "Krankmeldung zurücknehmen?",
+      body: `<p>Die eingetragene Krankheit von <b>${esc(m.user_name || "")}</b> (${esc(period({ start_date: m.start_date, end_date: m.end_date }))})
+        wird storniert. Die Person wird benachrichtigt. War sie schon an die Lohnbuchhaltung gemeldet, erscheint dort eine Stornierung zum Versenden.</p>`,
+      submitLabel: "Zurücknehmen", danger: true,
+      onSubmit: async () => { const r = await api("POST", `/api/krankmail/mails/${m.id}/zuruecknehmen`); toast(r.note); viewSickMails(); },
+    });
   });
   app.querySelectorAll("[data-km-no]").forEach((b) => b.onclick = async () => {
     try { await api("POST", `/api/krankmail/mails/${b.dataset.kmNo}/erledigt`); viewSickMails(); }

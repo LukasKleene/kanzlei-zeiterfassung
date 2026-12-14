@@ -555,7 +555,8 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
         elif data.type_code == "krank" and not for_other:
             notify(c, partner_ids(c, exclude=uid), kind="krankmeldung",
                    title=f"Krankmeldung: {target['display_name']} {_period(row)}",
-                   link=_cal_link(row))
+                   body="Bitte an die Lohnbuchhaltung melden.",
+                   link="#/urlaub/lohn", ref=f"lohn:{row['id']}")
         if for_other:
             notify(c, [uid], kind="abwesenheit_eingetragen",
                    title=f"{user.display_name} hat für Sie eingetragen: {t['label']} {_period(row)}",

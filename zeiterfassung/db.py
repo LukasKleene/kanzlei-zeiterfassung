@@ -480,6 +480,30 @@ MIGRATIONS: list[str] = [
     ALTER TABLE sick_mails ADD COLUMN period_end TEXT;
     ALTER TABLE sick_mails ADD COLUMN type_code TEXT;
     """,
+    # ------------------------------------------------------------------ 15
+    # Meldung von Krankheit an die Lohnbuchhaltung per E-Mail (zeiterfassung/lohnmail.py).
+    # Jede versandte Mail wird mit dem gemeldeten Stand festgehalten; ändert sich die
+    # Abwesenheit danach, zeigt die Liste „geändert seit Meldung“.
+    """
+    CREATE TABLE payroll_reports (
+        id          INTEGER PRIMARY KEY,
+        absence_id  INTEGER NOT NULL REFERENCES absences(id),
+        kind        TEXT NOT NULL CHECK (kind IN ('meldung','aenderung','storno')),
+        user_id     INTEGER NOT NULL REFERENCES users(id),   -- gemeldete Person
+        type_code   TEXT NOT NULL,
+        start_date  TEXT NOT NULL,
+        end_date    TEXT NOT NULL,
+        recipients  TEXT NOT NULL,
+        subject     TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        sent_at     TEXT NOT NULL,
+        sent_by     INTEGER REFERENCES users(id)
+    );
+    CREATE INDEX payroll_reports_absence ON payroll_reports(absence_id, sent_at);
+    -- Alte „Krankmeldung bitte prüfen“ ohne Bezug: weg, wenn nichts mehr offen ist
+    DELETE FROM notifications WHERE kind = 'krankmeldung_pruefen' AND ref IS NULL
+        AND NOT EXISTS (SELECT 1 FROM sick_mails WHERE status = 'unklar');
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
@@ -513,6 +537,14 @@ DEFAULT_SETTINGS = {
     "krankmail_ordner": "INBOX",
     "krankmail_minuten": "5",
     "krankmail_aktiv_seit": "",
+    # Meldung an die Lohnbuchhaltung (SMTP-Versand); leerer Benutzer = Zugang vom Abruf-Postfach
+    "lohn_empfaenger": "",
+    "lohn_cc": "",
+    "smtp_server": "",
+    "smtp_port": "587",
+    "smtp_benutzer": "",
+    "smtp_passwort": "",
+    "smtp_absender": "",
 }
 
 

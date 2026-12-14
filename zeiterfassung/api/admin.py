@@ -660,7 +660,8 @@ def put_startsalden(rows: list[StartsaldoRow], user: CurrentUser = Depends(admin
 MOVEMENT_TABLES = {"notifications": "benachrichtigungen", "correction_requests": "korrekturantraege",
                    "absence_sub_slots": "vertretungen",
                    # vor absences: sick_mails verweist auf Abwesenheiten
-                   "sick_mails": "krankmeldungs_mails", "absences": "abwesenheiten",
+                   "sick_mails": "krankmeldungs_mails", "payroll_reports": "lohnmeldungen",
+                   "absences": "abwesenheiten",
                    "day_breaks": "pausen_ohne_uhrzeit",
                    "time_entries": "zeiteintraege", "vacation_expiry_notices": "resturlaub_hinweise",
                    "export_runs": "exporte", "period_locks": "monatsabschluesse"}
