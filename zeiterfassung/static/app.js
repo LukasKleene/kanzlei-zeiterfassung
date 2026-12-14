@@ -840,7 +840,7 @@ async function viewMonth() {
   const link = (m, u = uid) => `#/zeiten?monat=${m}${u !== state.me.id ? `&user=${u}` : ""}`;
   const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
   const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
-      · Soll ${w.target_split ? w.target_split.map((p, i) => `${fmtMin(p.target)} ${i ? `ab ${esc(fmtDate(p.from).slice(0, 6))}` : `bis ${esc(fmtDate(p.to).slice(0, 6))}`}`).join(" + ")
+      · Soll ${w.target_split ? w.target_split.map((p, i) => `${fmtMin(p.target)} ${i ? `ab ${esc(fmtDate(p.from).slice(0, 6))}` : `bis ${esc(fmtDate(p.to).slice(0, 6))}`}`).join(" + ") + ` (= ${fmtMin(w.target)})`
         : fmtMin(w.target)}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
         ? ` · <span class="muted">vor Start Überstundenkonto</span>`
         : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>

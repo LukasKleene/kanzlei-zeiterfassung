@@ -175,7 +175,7 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
         soll = " + ".join(
             f"{_hm(p['target'])} " + (f"ab {p['from'][8:10]}.{p['from'][5:7]}." if i
                                       else f"bis {p['to'][8:10]}.{p['to'][5:7]}.")
-            for i, p in enumerate(w["target_split"]))
+            for i, p in enumerate(w["target_split"])) + f" (= {_hm(w['target'])})"
     else:
         soll = _hm(w["target"])
     txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."

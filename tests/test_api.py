@@ -662,14 +662,15 @@ def test_week_split_on_change_with_fixed_days(app, make_user, admin_api):
     assert wk["target_split"] == [
         {"from": "2026-11-30", "to": "2026-12-01", "target": 480},
         {"from": "2026-12-02", "to": "2026-12-06", "target": 1080}]
-    # nur Wochenstunden (gleichmäßig Mo–Fr): kein Split, eine Summe
+    # nur Wochenstunden: ebenfalls getrennt (Rückmeldung Alexander 14.12.: 40 → 18 Std.)
     _, uid2 = make_user("ben", schedule={"valid_from": "2026-01-01", "mon": 96, "tue": 96,
                                          "wed": 96, "thu": 96, "fri": 96})
     admin_api.post(f"/api/admin/users/{uid2}/schedules",
                    {"valid_from": "2026-12-02", "mon": 240, "tue": 240, "wed": 240, "thu": 240,
                     "fri": 240})
     wk = calc(app, uid2).weeks(date(2026, 12, 2), date(2026, 12, 2), today=date(2026, 12, 14))[0]
-    assert wk["target_split"] is None and wk["target"] == 2 * 96 + 3 * 240
+    assert wk["target"] == 2 * 96 + 3 * 240
+    assert [p["target"] for p in wk["target_split"]] == [2 * 96, 3 * 240]
 
 
 def test_vacation_reduces_week_target(app, make_user):

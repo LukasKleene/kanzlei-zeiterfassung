@@ -455,9 +455,8 @@ class Calculator:
             worked = sum(d.net for d in counted if d.date <= today)
             complete = wk[-1].date < today
             started = wk[0].date <= today
-            # Wechsel des Sollzeit-Modells in der Woche mit festen Arbeitstagen: Soll vor und
-            # nach dem Wechsel getrennt ausweisen (Wunsch Alexander 14.12.2026). Bei reinen
-            # Wochenstunden bleibt es bei einer Summe, die bis Wochenende erreicht sein muss.
+            # Wechsel des Sollzeit-Modells in der Woche: Soll vor und nach dem Wechsel getrennt
+            # ausweisen (Wunsch Alexander 14.12.2026).
             parts: list[dict] = []
             for d in counted:
                 sc = self.schedule_for(d.date)
@@ -470,7 +469,9 @@ class Calculator:
                                   "from": d.date.isoformat(), "to": d.date.isoformat(),
                                   "target": d.target - d.credited})
             split = None
-            if len(parts) > 1 and any(p["_fixed"] for p in parts):
+            # Seit 14.12.2026 bei jedem Modellwechsel in der Woche (auch nur Wochenstunden),
+            # Wunsch Alexander; das Gesamtsoll der Woche bleibt maßgeblich.
+            if len(parts) > 1:
                 split = [{k: p[k] for k in ("from", "to", "target")} for p in parts]
             out.append({
                 "target_split": split,
