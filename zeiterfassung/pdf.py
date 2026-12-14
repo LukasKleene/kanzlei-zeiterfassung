@@ -170,8 +170,16 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
     if not w:
         return y
     pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
+    if w.get("target_split"):
+        # Wechsel des Modells mit festen Tagen: Soll vor und nach dem Wechsel getrennt
+        soll = " + ".join(
+            f"{_hm(p['target'])} " + (f"ab {p['from'][8:10]}.{p['from'][5:7]}." if i
+                                      else f"bis {p['to'][8:10]}.{p['to'][5:7]}.")
+            for i, p in enumerate(w["target_split"]))
+    else:
+        soll = _hm(w["target"])
     txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
-           f"{w['end'][5:7]}. · Soll {_hm(w['target'])}")
+           f"{w['end'][5:7]}. · Soll {soll}")
     if w["complete"]:
         pdf.rect(x0, y - row_h / 2 + 3 - row_h, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
     elif w["started"]:

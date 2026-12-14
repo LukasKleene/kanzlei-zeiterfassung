@@ -158,6 +158,20 @@ class Calculator:
                 current = first
         return current
 
+    @staticmethod
+    def has_fixed_days(sched) -> bool:
+        """Feste Arbeitstage: feste Uhrzeiten eingetragen oder eine eigene Verteilung auf die
+        Tage (nicht die gleichmäßige 1/5-Verteilung des Wochensolls auf Mo–Fr)."""
+        if sched is None:
+            return False
+        if "fixed_times" in sched.keys() and sched["fixed_times"] and sched["fixed_times"] != "{}":
+            return True
+        vals = [int(sched[c] or 0) for c in WEEKDAY_COLS]
+        weekly = sum(vals)
+        base, rest = divmod(weekly, 5)
+        even = [base + (1 if i < rest else 0) for i in range(5)] + [0, 0]
+        return vals != even
+
     def account_start(self) -> date:
         """Erster Tag, der ins Überstundenkonto zählt: Montag der Woche des Stichtags.
         Abgerechnet wird je ganze Woche; der Startsaldo ist der Stand vor diesem Montag."""
@@ -439,7 +453,25 @@ class Calculator:
             worked = sum(d.net + d.credited for d in counted if d.date <= today)
             complete = wk[-1].date < today
             started = wk[0].date <= today
+            # Wechsel des Sollzeit-Modells in der Woche mit festen Arbeitstagen: Soll vor und
+            # nach dem Wechsel getrennt ausweisen (Wunsch Alexander 14.12.2026). Bei reinen
+            # Wochenstunden bleibt es bei einer Summe, die bis Wochenende erreicht sein muss.
+            parts: list[dict] = []
+            for d in counted:
+                sc = self.schedule_for(d.date)
+                sid = sc["id"] if sc is not None else None
+                if parts and parts[-1]["_sid"] == sid:
+                    parts[-1]["to"] = d.date.isoformat()
+                    parts[-1]["target"] += d.target
+                else:
+                    parts.append({"_sid": sid, "_fixed": self.has_fixed_days(sc),
+                                  "from": d.date.isoformat(), "to": d.date.isoformat(),
+                                  "target": d.target})
+            split = None
+            if len(parts) > 1 and any(p["_fixed"] for p in parts):
+                split = [{k: p[k] for k in ("from", "to", "target")} for p in parts]
             out.append({
+                "target_split": split,
                 "week": wk[0].date.isocalendar()[1],
                 "start": wk[0].date.isoformat(), "end": wk[-1].date.isoformat(),
                 "target": target, "worked": worked if started else 0,
