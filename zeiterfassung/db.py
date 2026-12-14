@@ -471,6 +471,15 @@ MIGRATIONS: list[str] = [
           AND j.value = notifications.user_id
           AND instr(notifications.title, u.display_name || ' bittet um Vertretung') = 1);
     """,
+    # ------------------------------------------------------------------ 14
+    # Krankmeldung per E-Mail: Absender unbekannt, aber die Signatur nennt eine Person →
+    # Vorschlag, den ein Partner bestätigt (Person, Zeitraum, Art werden hier gemerkt).
+    """
+    ALTER TABLE sick_mails ADD COLUMN suggested_user_id INTEGER REFERENCES users(id);
+    ALTER TABLE sick_mails ADD COLUMN period_start TEXT;
+    ALTER TABLE sick_mails ADD COLUMN period_end TEXT;
+    ALTER TABLE sick_mails ADD COLUMN type_code TEXT;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

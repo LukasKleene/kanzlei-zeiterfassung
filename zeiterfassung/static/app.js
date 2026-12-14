@@ -2709,10 +2709,21 @@ async function viewSickMails() {
   const ST = { eingetragen: ["ok", "eingetragen"], verlaengert: ["ok", "verlängert"], unklar: ["warn", "bitte prüfen"],
     unbekannt: ["bad", "unbekannter Absender"], ignoriert: ["", "keine Krankmeldung"] };
   const rows = mails.map((m) => {
-    const [cls, label] = ST[m.status] || ["", m.status];
+    const [cls, label] = m.offen ? ["warn", "bitte bestätigen"] : ST[m.status] || ["", m.status];
+    const who = m.user_name ? `<b>${esc(m.user_name)}</b><div class="muted small">${esc(m.sender)}</div>`
+      : m.suggested_name && m.status === "unklar" ? `<b>${esc(m.suggested_name)}?</b><div class="muted small">${esc(m.sender)}</div>`
+      : esc(m.sender || "–");
+    const kind = m.type_code === "kind_krank" ? "Kind krank" : "krank";
+    const actions = m.offen && isPartner()
+      ? `<div class="row" style="margin-top:.4rem;gap:.5rem;flex-wrap:wrap">
+          <button class="primary" data-km-ok="${m.id}">${esc(m.suggested_name)} ${kind} eintragen: ${esc(period({ start_date: m.period_start, end_date: m.period_end }))}</button>
+          <label class="check small" style="margin:0"><input type="checkbox" data-km-merken="${m.id}" checked> Absender merken</label>
+          <button class="link" data-km-no="${m.id}">verwerfen</button></div>`
+      : (m.status === "unklar" || m.status === "unbekannt") && m.note
+        ? `<div style="margin-top:.3rem"><button class="link" data-km-no="${m.id}">erledigt</button></div>` : "";
     return `<tr><td>${esc(fmtDateTime(m.received_at))}</td>
-      <td>${m.user_name ? `<b>${esc(m.user_name)}</b><div class="muted small">${esc(m.sender)}</div>` : esc(m.sender || "–")}</td>
-      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div></td>
+      <td>${who}</td>
+      <td><span class="badge ${cls}">${label}</span><div class="small">${esc(m.note || "")}</div>${actions}</td>
       <td><details><summary>${esc(m.subject || "(ohne Betreff)")}</summary><div class="small" style="white-space:pre-wrap">${esc(m.body || "")}</div></details></td></tr>`;
   }).join("");
   const settings = s ? `<form class="card" id="kmset" style="max-width:720px">
@@ -2741,13 +2752,26 @@ async function viewSickMails() {
     <div class="card">
       <h2>Krankmeldungen per E-Mail</h2>
       <p class="muted small">Wer eine Mail an das Krankmeldungs-Postfach schreibt (z. B. „Ich bin bis Freitag krank“), wird
-        automatisch als krank eingetragen; Partner und die Person bekommen eine Benachrichtigung. Erkannt werden Absender, die
-        bei der Person hinterlegt sind (Verwaltung › Person: E-Mail und weitere Absender). Ist der Zeitraum unklar oder der
-        Absender unbekannt, wird nichts eingetragen und die Partner werden gebeten zu prüfen.</p>
+        automatisch als krank eingetragen; Partner und die Person bekommen eine Benachrichtigung. Automatisch eingetragen wird nur
+        bei Absendern, die bei der Person hinterlegt sind (Verwaltung › Person: E-Mail und weitere Absender). Kommt die Mail von
+        einer unbekannten Adresse, nennt die Signatur aber eine Person, legt das Programm sie den Partnern hier zur Bestätigung vor
+        („Absender merken“ hinterlegt die Adresse für das nächste Mal). Ist der Zeitraum unklar, wird nichts eingetragen.</p>
       <div class="row" style="margin-bottom:.6rem"><span class="spacer"></span><button id="kmfetch">Jetzt abrufen</button></div>
       ${mails.length ? `<div class="table-wrap"><table><thead><tr><th>Eingang</th><th>Von</th><th>Ergebnis</th><th>Mail</th></tr></thead>
         <tbody>${rows}</tbody></table></div>` : `<p class="muted">Noch keine Mails eingegangen.</p>`}
     </div>${settings}`;
+  app.querySelectorAll("[data-km-ok]").forEach((b) => b.onclick = async () => {
+    const id = b.dataset.kmOk;
+    try {
+      const r = await api("POST", `/api/krankmail/mails/${id}/bestaetigen`,
+        { merken: app.querySelector(`[data-km-merken="${id}"]`).checked });
+      toast(r.note || "Eingetragen."); viewSickMails();
+    } catch (ex) { toast(ex.message, "error"); }
+  });
+  app.querySelectorAll("[data-km-no]").forEach((b) => b.onclick = async () => {
+    try { await api("POST", `/api/krankmail/mails/${b.dataset.kmNo}/erledigt`); viewSickMails(); }
+    catch (ex) { toast(ex.message, "error"); }
+  });
   $("#kmfetch").onclick = async () => {
     try { const r = await api("POST", "/api/krankmail/abrufen"); toast(r.neu ? `${r.neu} neue Mail(s) verarbeitet.` : "Keine neuen Mails."); viewSickMails(); }
     catch (ex) { toast(ex.message, "error"); }

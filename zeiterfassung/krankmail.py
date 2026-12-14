@@ -74,8 +74,8 @@ UNTIL = re.compile(r"(?:\b(?:bis|einschließlich|einschl\.|inkl\.)|[\s.][-–]|^
 
 
 # ----------------------------------------------------------------- Mailtext
-def mail_text(msg: EmailMessage) -> str:
-    """Nur der neue Text der Mail: ohne zitierte Vorgänger und ohne Signatur-Anhang."""
+def mail_text(msg: EmailMessage, with_signature: bool = False) -> str:
+    """Nur der neue Text der Mail: ohne zitierte Vorgänger und (Standard) ohne Signatur-Anhang."""
     part = msg.get_body(preferencelist=("plain", "html"))
     if part is None:
         return ""
@@ -91,7 +91,8 @@ def mail_text(msg: EmailMessage) -> str:
     for line in text.replace("\r", "").split("\n"):
         s = line.strip()
         if re.match(r"^(-{2,}\s*(original|ursprüngliche)|von:|from:|gesendet:|sent:)", s, re.I) \
-                or re.match(r"^(am|on)\s.+(schrieb|wrote).*:$", s, re.I) or s == "--":
+                or re.match(r"^(am|on)\s.+(schrieb|wrote).*:$", s, re.I) \
+                or (s == "--" and not with_signature):
             break
         if s.startswith(">"):
             continue
@@ -249,6 +250,57 @@ def sender_check_failed(msg: EmailMessage) -> bool:
     return "dmarc=fail" in top or ("spf=fail" in top and "dkim=pass" not in top)
 
 
+# ----------------------------------------------------------------- Signatur
+GREETING = re.compile(r"^\W*(viele\s+|beste\s+|liebe\s+|herzliche\s+|freundliche\s+|schöne\s+)?"
+                      r"(grü(ß|ss)e?|gruss|lg|vg|mfg|bg|danke|beste|ciao|tschüss)\b", re.I)
+
+
+def signature_area(full_text: str) -> str:
+    """Grußformel und alles danach (Name, Signatur). Ohne Grußformel: die letzten 8 Zeilen."""
+    lines = [l.strip() for l in full_text.split("\n") if l.strip()]
+    for i, l in enumerate(lines):
+        if GREETING.match(l) or l == "--":
+            return "\n".join(lines[i:i + 15])
+    return "\n".join(lines[-8:])
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in re.split(r"[\s,]+", name.strip()) if len(w) >= 2]
+
+
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, re.I) is not None
+
+
+def find_by_signature(conn: sqlite3.Connection, area: str,
+                      from_name: str = "") -> tuple[sqlite3.Row | None, str]:
+    """Person anhand des Namens in Signatur/Grußformel oder im Absendernamen.
+
+    Voller Name (alle Namensteile, Reihenfolge egal) zählt überall in diesem Bereich; der
+    Vorname allein nur in einer kurzen Zeile („LG Mia“) und nur, wenn er in der Kanzlei
+    eindeutig ist. Gibt (Person, Erklärung) zurück; Person None, wenn nichts eindeutig ist.
+    """
+    people = conn.execute("SELECT * FROM users WHERE deleted_at IS NULL AND active = 1").fetchall()
+    hay = f"{from_name}\n{area}"
+    full = [p for p in people if len(_words(p["display_name"])) >= 2
+            and all(_has_word(hay, w) for w in _words(p["display_name"]))]
+    if len(full) == 1:
+        return full[0], "voller Name"
+    if len(full) > 1:
+        return None, "mehrere Namen gefunden: " + ", ".join(p["display_name"] for p in full)
+    short = "\n".join(l for l in hay.split("\n") if 0 < len(l.split()) <= 3)
+    firsts: dict[str, list] = {}
+    for p in people:
+        w = _words(p["display_name"])
+        if w:
+            firsts.setdefault(w[0].lower(), []).append(p)
+    hits = [(f, ps) for f, ps in firsts.items() if _has_word(short, f)]
+    if len(hits) == 1 and len(hits[0][1]) == 1:
+        p = hits[0][1][0]
+        return p, "nur Vorname, in der Kanzlei eindeutig"
+    return None, ""
+
+
 # ----------------------------------------------------------------- Verarbeitung
 def message_key(msg: EmailMessage, raw: bytes) -> str:
     mid = (msg.get("Message-ID") or "").strip()
@@ -293,7 +345,8 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
     addrs = [a for _, a in getaddresses([str(msg.get("From") or "")]) if "@" in a]
     sender = addrs[0].lower() if addrs else ""
     rec = {"message_key": key, "received_at": to_db(received), "fetched_at": to_db(now_utc()),
-           "sender": sender, "subject": subject[:300], "body": body[:BODY_KEEP],
+           "sender": sender, "subject": subject[:300],
+           "body": mail_text(msg, with_signature=True)[:BODY_KEEP],   # mit Signatur zum Prüfen
            "status": "unklar", "user_id": None, "absence_id": None, "note": None}
 
     user, why = find_user(conn, sender) if sender else (None, None)
@@ -310,6 +363,13 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
                    link="#/urlaub/krankmeldungen")
         return _store(conn, rec)
 
+    if sender and user is None and not why:
+        names = [n for n, a in getaddresses([str(msg.get("From") or "")]) if n]
+        cand, how = find_by_signature(conn, signature_area(mail_text(msg, with_signature=True)),
+                                      names[0] if names else "")
+        if cand is not None:
+            return _suggest(conn, rec, cand, how, text, ref, partners, mail_info,
+                            sender_check_failed(msg))
     if not sender or user is None:
         rec["status"] = "unbekannt"
         # Werbung/Spam an die Adresse soll die Partner nicht stören: nur melden, wenn es
@@ -332,9 +392,92 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
         return unclear(period)
     start, end = period
     type_code = "kind_krank" if CHILD.search(text) else "krank"
+    out = _enter(conn, user, partners, start, end, type_code, sender, mail_info, text)
+    if isinstance(out, str):
+        return unclear(out)
+    rec.update(out)
+    return _store(conn, rec)
+
+
+def _suggest(conn, rec: dict, cand, how: str, text: str, ref: date, partners, mail_info: str,
+             failed_check: bool) -> dict:
+    """Absender unbekannt, aber Signatur passt zu einer Person: nichts eintragen, sondern den
+    Partnern zur Bestätigung vorlegen (Entscheidung Alexander 14.12.2026)."""
+    rec["status"] = "unklar"
+    rec["suggested_user_id"] = cand["id"]
+    who = cand["display_name"]
+    if not KEYWORDS.search(text):
+        rec["status"] = "ignoriert"
+        rec["note"] = f"Kein Hinweis auf eine Krankmeldung im Text (Signatur: {who})."
+        return _store(conn, rec)
+    period = parse_period(text, ref)
+    warn = (" Achtung: Der Mailanbieter hat die Absenderprüfung als fehlgeschlagen vermerkt."
+            if failed_check else "")
+    if isinstance(period, str):
+        rec["note"] = (f"Absender unbekannt, laut Signatur {who} ({how}). Zeitraum unklar: "
+                       f"{period} Bitte von Hand eintragen.{warn}")
+        title = f"Krankmeldung per E-Mail bitte prüfen: {who}?"
+    else:
+        start, end = period
+        rec["type_code"] = "kind_krank" if CHILD.search(text) else "krank"
+        rec["period_start"], rec["period_end"] = start.isoformat(), end.isoformat()
+        rec["note"] = (f"Absender {rec['sender']} unbekannt, laut Signatur {who} ({how}). "
+                       f"Vorschlag: {_period_text(start, end)} – bitte bestätigen.{warn}")
+        title = f"Krankmeldung bestätigen: {who} {_period_text(start, end)}"
+    notify(conn, partners, kind="krankmeldung_pruefen", title=title,
+           body=f"{rec['note']} {mail_info}: „{_snippet(text)}“", link="#/urlaub/krankmeldungen")
+    return _store(conn, rec)
+
+
+def confirm(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row, remember: bool) -> dict:
+    """Partner bestätigt einen Signatur-Vorschlag: eintragen, optional Absender merken."""
+    m = conn.execute("SELECT * FROM sick_mails WHERE id = ?", (mail_id,)).fetchone()
+    if m is None:
+        raise LookupError("Mail nicht gefunden.")
+    if m["status"] != "unklar" or not m["suggested_user_id"] or not m["period_start"]:
+        raise ValueError("Für diese Mail gibt es keinen offenen Vorschlag.")
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (m["suggested_user_id"],)).fetchone()
+    received = from_db(m["received_at"])
+    mail_info = f"Mail von {m['sender']} am {received.astimezone(TZ):%d.%m.%Y %H:%M}"
+    text = f"{m['subject'] or ''}\n{m['body'] or ''}"
+    out = _enter(conn, user, partner_ids(conn), date.fromisoformat(m["period_start"]),
+                 date.fromisoformat(m["period_end"]), m["type_code"] or "krank", m["sender"],
+                 mail_info, text, actor=actor)
+    if isinstance(out, str):
+        raise ValueError(out)
+    if remember and m["sender"] and m["sender"] not in addresses_of(user):
+        extra = "\n".join(x for x in [user["email_extra"] or "", m["sender"]] if x)
+        conn.execute("UPDATE users SET email_extra = ? WHERE id = ?", (extra, user["id"]))
+        audit.log(conn, actor_id=actor["id"], target_user_id=user["id"], entity="benutzer",
+                  entity_id=user["id"], action="geaendert",
+                  old={"email_extra": user["email_extra"]}, new={"email_extra": extra},
+                  reason="Absender aus Krankmeldung gemerkt")
+        out["note"] += f" Absender {m['sender']} bei {user['display_name']} hinterlegt."
+    conn.execute("UPDATE sick_mails SET status = ?, absence_id = ?, user_id = ?, note = ? "
+                 "WHERE id = ?", (out["status"], out["absence_id"], user["id"], out["note"],
+                                  mail_id))
+    return out
+
+
+def dismiss(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row) -> None:
+    m = conn.execute("SELECT * FROM sick_mails WHERE id = ?", (mail_id,)).fetchone()
+    if m is None:
+        raise LookupError("Mail nicht gefunden.")
+    if m["status"] not in ("unklar", "unbekannt"):
+        raise ValueError("Diese Mail ist schon erledigt.")
+    conn.execute("UPDATE sick_mails SET status = 'ignoriert', note = ? WHERE id = ?",
+                 (f"{m['note'] or ''} Erledigt von {actor['display_name']}.".strip(), mail_id))
+
+
+def _enter(conn, user, partners, start: date, end: date, type_code: str, sender: str,
+           mail_info: str, text: str, actor: sqlite3.Row | None = None) -> dict | str:
+    """Krankheit eintragen oder anschließende verlängern. Gibt die Felder für sick_mails
+    zurück (status, absence_id, note) oder einen Text, warum es nicht geht."""
+    actor_id = actor["id"] if actor else None
+    by = f" (bestätigt von {actor['display_name']})" if actor else ""
     for month in sorted({start.strftime("%Y-%m"), end.strftime("%Y-%m")}):
         if conn.execute("SELECT 1 FROM period_locks WHERE month = ?", (month,)).fetchone():
-            return unclear(f"Der Monat {month} ist bereits abgeschlossen.")
+            return f"Der Monat {month} ist bereits abgeschlossen."
 
     # Verlängerung: schon eingetragene Krankheit gleicher Art, die sich überschneidet oder
     # direkt anschließt (auch über ein Wochenende) → Ende/Beginn erweitern statt neu anlegen.
@@ -349,51 +492,51 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
         new_s = min(start, date.fromisoformat(a["start_date"]))
         new_e = max(end, date.fromisoformat(a["end_date"]))
         if (new_s.isoformat(), new_e.isoformat()) == (a["start_date"], a["end_date"]):
-            rec.update(status="verlaengert", absence_id=a["id"],
-                       note=f"War schon eingetragen ({_period_text(new_s, new_e)}).")
-            return _store(conn, rec)
+            return {"status": "verlaengert", "absence_id": a["id"],
+                    "note": f"War schon eingetragen ({_period_text(new_s, new_e)})."}
         req = Request(user_id=user["id"], type_code=type_code, start_date=new_s, end_date=new_e,
                       start_half=bool(a["start_half"]) and new_s == date.fromisoformat(a["start_date"]),
                       end_half=False, exclude_id=a["id"],
                       start_time=a["start_time"] if new_s == date.fromisoformat(a["start_date"]) else None)
         res = run_checks(conn, req)
         if res["errors"]:
-            return unclear(" ".join(res["errors"]))
+            return " ".join(res["errors"])
         conn.execute("UPDATE absences SET start_date = ?, end_date = ?, end_half = 0, "
                      "start_time = ?, end_time = NULL, check_result = ? WHERE id = ?",
                      (new_s.isoformat(), new_e.isoformat(), req.start_time,
                       json.dumps({"problems": res["problems"]}, ensure_ascii=False), a["id"]))
-        audit.log(conn, actor_id=None, target_user_id=user["id"], entity="abwesenheit",
+        audit.log(conn, actor_id=actor_id, target_user_id=user["id"], entity="abwesenheit",
                   entity_id=a["id"], action="verlaengert",
                   old={"von": a["start_date"], "bis": a["end_date"]},
                   new={"von": new_s.isoformat(), "bis": new_e.isoformat(), "quelle": SOURCE,
                        "absender": sender})
-        rec.update(status="verlaengert", absence_id=a["id"],
-                   note=f"Verlängert auf {_period_text(new_s, new_e)}.")
         _tell(conn, user, partners, a["id"], type_code, new_s, new_e, mail_info, text,
-              verb="verlängert")
-        return _store(conn, rec)
+              verb="verlängert" + by)
+        return {"status": "verlaengert", "absence_id": a["id"],
+                "note": f"Verlängert auf {_period_text(new_s, new_e)}.{by}"}
 
     req = Request(user_id=user["id"], type_code=type_code, start_date=start, end_date=end)
     res = run_checks(conn, req)
     if res["errors"]:
-        return unclear(" ".join(res["errors"]))
+        return " ".join(res["errors"])
     cur = conn.execute(
         """INSERT INTO absences (user_id, type_code, start_date, end_date, start_half, end_half,
                status, comment, check_result, created_at, created_by)
-           VALUES (?, ?, ?, ?, 0, 0, 'genehmigt', ?, ?, ?, NULL)""",
+           VALUES (?, ?, ?, ?, 0, 0, 'genehmigt', ?, ?, ?, ?)""",
         (user["id"], type_code, start.isoformat(), end.isoformat(),
          f"per E-Mail gemeldet ({sender})",
-         json.dumps({"problems": res["problems"]}, ensure_ascii=False), to_db(now_utc())))
+         json.dumps({"problems": res["problems"]}, ensure_ascii=False), to_db(now_utc()), actor_id))
     aid = cur.lastrowid
-    audit.log(conn, actor_id=None, target_user_id=user["id"], entity="abwesenheit",
+    audit.log(conn, actor_id=actor_id, target_user_id=user["id"], entity="abwesenheit",
               entity_id=aid, action="eingetragen",
               new={"art": type_code, "von": start.isoformat(), "bis": end.isoformat(),
                    "quelle": SOURCE, "absender": sender})
-    rec.update(status="eingetragen", absence_id=aid,
-               note=f"Eingetragen: {_period_text(start, end)}.")
-    _tell(conn, user, partners, aid, type_code, start, end, mail_info, text, verb="eingetragen")
-    return _store(conn, rec)
+    _tell(conn, user, partners, aid, type_code, start, end, mail_info, text,
+          verb="eingetragen" + by)
+    return {"status": "eingetragen", "absence_id": aid,
+            "note": f"Eingetragen: {_period_text(start, end)}.{by}"}
+
+
 
 
 def _adjacent(a, start: date, end: date) -> bool:
@@ -414,7 +557,7 @@ def _tell(conn, user, partners, absence_id, type_code, start, end, mail_info, te
     link = f"#/urlaub/kalender?monat={start:%Y-%m}"
     notify(conn, [p for p in partners if p != user["id"]], kind="krankmeldung",
            title=f"{label} per E-Mail: {user['display_name']} {period}",
-           body=f"Automatisch {verb}. {mail_info}: „{_snippet(text)}“", link=link)
+           body=f"{verb[0].upper()}{verb[1:]}. {mail_info}: „{_snippet(text)}“", link=link)
     notify(conn, [user["id"]], kind="krankmeldung",
            title=f"Ihre Krankmeldung per E-Mail ist {verb}: {period}",
            body="Gute Besserung! Stimmt etwas nicht, bitte bei der Verwaltung melden.",

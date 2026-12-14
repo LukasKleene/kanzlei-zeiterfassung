@@ -658,7 +658,9 @@ def put_startsalden(rows: list[StartsaldoRow], user: CurrentUser = Depends(admin
 # Reihenfolge wegen Fremdschlüsseln: abhängige Tabellen zuerst.
 # Werte: Bezeichnung im Änderungsprotokoll.
 MOVEMENT_TABLES = {"notifications": "benachrichtigungen", "correction_requests": "korrekturantraege",
-                   "absence_sub_slots": "vertretungen", "absences": "abwesenheiten",
+                   "absence_sub_slots": "vertretungen",
+                   # vor absences: sick_mails verweist auf Abwesenheiten
+                   "sick_mails": "krankmeldungs_mails", "absences": "abwesenheiten",
                    "day_breaks": "pausen_ohne_uhrzeit",
                    "time_entries": "zeiteintraege", "vacation_expiry_notices": "resturlaub_hinweise",
                    "export_runs": "exporte", "period_locks": "monatsabschluesse"}

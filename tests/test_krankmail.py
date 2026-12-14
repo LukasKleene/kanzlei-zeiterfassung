@@ -266,3 +266,77 @@ def test_wrong_folder(monkeypatch):
     monkeypatch.setattr(km, "_open", lambda s: NoFolder())
     with pytest.raises(km.MailError, match="INBOX"):
         km.test_connection(_settings(folder="Posteingang"))
+
+
+# ------------------------------------------------------------- Signatur (14.12.2026)
+def _pending(db):
+    with db.conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM sick_mails ORDER BY id")]
+
+
+def test_signature_suggests_and_partner_confirms(setup, app, make_user):
+    db, uid, pid, mia_api = setup
+    body = ("Hallo zusammen,\nich bin vom 14.12. bis 16.12. krank.\n\nViele Grüße\nMia\n\n-- \n"
+            "Mia Tester\nRechtsanwaltsfachangestellte\nTel. 0521 123456")
+    with db.tx() as c:
+        c.execute("UPDATE users SET display_name = 'Mia Tester' WHERE id = ?", (uid,))
+        r = process_message(c, _mail("handy123@gmx.de", body, date_hdr="Fri, 11 Dec 2026 07:00:00 +0100"))
+    assert r["status"] == "unklar" and r["suggested_user_id"] == uid
+    assert r["period_start"] == "2026-12-14" and r["period_end"] == "2026-12-16"
+    assert "Tel. 0521" in r["body"]                        # Signatur bleibt zum Prüfen sichtbar
+    assert _absences(db, uid) == []                         # nichts ohne Bestätigung
+    assert any("Krankmeldung bestätigen: Mia Tester" in t for t in _notes(db, pid))
+
+    # Mitarbeitende dürfen nicht bestätigen
+    assert mia_api.post(f"/api/krankmail/mails/{r['id']}/bestaetigen", {"merken": True}).status_code == 403
+    papi, _ = make_user("petra", role="partner")
+    rows = papi.get("/api/krankmail/mails").json()
+    assert rows[0]["offen"] and rows[0]["suggested_name"] == "Mia Tester"
+    res = papi.post(f"/api/krankmail/mails/{r['id']}/bestaetigen", {"merken": True})
+    assert res.status_code == 200, res.text
+    assert _absences(db, uid)[0]["start_date"] == "2026-12-14"
+    assert "bestätigt von Petra" in res.json()["note"]
+    with db.conn() as c:
+        assert "handy123@gmx.de" in c.execute("SELECT email_extra FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    # zweites Mal geht nicht; nächste Mail von der Adresse wird direkt eingetragen
+    assert papi.post(f"/api/krankmail/mails/{r['id']}/bestaetigen", {"merken": True}).status_code == 400
+    with db.tx() as c:
+        assert process_message(c, _mail("handy123@gmx.de", "heute krank", mid="<n2@t>"))["status"] == "eingetragen"
+
+
+def test_signature_first_name_only_if_unique(setup, make_user):
+    db, uid, pid, _ = setup
+    with db.tx() as c:
+        c.execute("UPDATE users SET display_name = 'Mia Tester' WHERE id = ?", (uid,))
+        r = process_message(c, _mail("x@gmx.de", "Bin heute krank.\nLG Mia"))
+    assert r["suggested_user_id"] == uid
+    make_user("mia2")
+    with db.tx() as c:
+        c.execute("UPDATE users SET display_name = 'Mia Zweite' WHERE username = 'mia2'")
+        r = process_message(c, _mail("x@gmx.de", "Bin heute krank.\nLG Mia", mid="<z@t>"))
+    assert r["status"] == "unbekannt" and not r.get("suggested_user_id")
+    # Name mitten im Text (nicht in der Grußzeile) reicht als Vorname nicht
+    with db.tx() as c:
+        r = process_message(c, _mail("y@gmx.de", "Mia hat mir gesagt, sie ist heute krank, sie meldet sich später selbst bei Ihnen.\nGruß", mid="<y@t>"))
+    assert not r.get("suggested_user_id")
+
+
+def test_signature_from_display_name_and_dismiss(setup, admin_api):
+    db, uid, *_ = setup
+    with db.tx() as c:
+        c.execute("UPDATE users SET display_name = 'Mia Tester' WHERE id = ?", (uid,))
+        r = process_message(c, _mail("Tester, Mia <mt@web.de>", "heute krank"))
+    assert r["suggested_user_id"] == uid
+    assert admin_api.post(f"/api/krankmail/mails/{r['id']}/erledigt").status_code == 200
+    assert _pending(db)[-1]["status"] == "ignoriert"
+
+
+def test_testdaten_loeschen_with_sick_mails(setup, make_user):
+    db, uid, *_ = setup
+    papi, _ = make_user("petra", role="partner")
+    with db.tx() as c:
+        process_message(c, _mail("mia@kanzlei.de", "heute krank"))
+    r = papi.post("/api/admin/testdaten-loeschen",
+                       {"confirm": "TESTDATEN LÖSCHEN", "start": "2026-12-07"})
+    assert r.status_code == 200, r.text
+    assert _pending(db) == [] and _absences(db, uid) == []

@@ -551,3 +551,17 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      und Buchungen bis dahin). Vor dem Start des Überstundenkontos entfällt der Kontostand; bei
      laufenden Wochen bleibt es bei „noch offen“. Der Wochensaldo stand vorher in der Wochenzeile
      selbst und ist in die neue Zeile gewandert.
+
+## Krankmeldung: Person an der Signatur erkennen (0.2.51)
+
+118. **Signatur** (Wunsch vom 14.12.2026): Kommt eine Krankmeldung von einer Adresse, die
+    keiner Person zugeordnet ist, sucht das Programm den Namen in Grußformel/Signatur und im
+    Absendernamen. Der volle Name (alle Namensteile, Reihenfolge egal) zählt; der Vorname allein
+    nur in einer kurzen Zeile („LG Mia“) und nur, wenn ihn genau eine Person der Kanzlei trägt.
+    Hinterlegte Absender-Adressen haben Vorrang.
+119. **Nur mit Bestätigung** (Entscheidung Alexander 14.12.2026): Ein Signatur-Treffer wird
+    nicht eingetragen, sondern den Partnern unter Urlaub › Krank per E-Mail mit Person und
+    Zeitraum vorgeschlagen. Ein Partner trägt mit einem Klick ein; „Absender merken“ (Standard
+    an) hinterlegt die Adresse bei der Person, so dass die nächste Mail von dort direkt
+    eingetragen wird. Partner und Verwaltung können Vorschläge und Hinweise als erledigt
+    markieren. Die gespeicherte Mail enthält jetzt auch die Signatur, damit man sie prüfen kann.
