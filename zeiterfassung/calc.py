@@ -131,6 +131,9 @@ class Calculator:
         self.schedules = conn.execute(
             "SELECT * FROM work_schedules WHERE user_id = ? ORDER BY valid_from", (user_id,)
         ).fetchall()
+        # Überstundenkonto automatisch ab der ersten Zeiteintragung (None = noch keine Eintragung)
+        self.auto_start = bool(self.user["tracking_auto"])
+        self.first_entry = first_entry_date(conn, user_id) if self.auto_start else None
         self.specials = {
             r["date"]: r for r in conn.execute("SELECT * FROM special_days").fetchall()
         }
@@ -174,8 +177,24 @@ class Calculator:
 
     def account_start(self) -> date:
         """Erster Tag, der ins Überstundenkonto zählt: Montag der Woche des Stichtags.
-        Abgerechnet wird je ganze Woche; der Startsaldo ist der Stand vor diesem Montag."""
+        Abgerechnet wird je ganze Woche; der Startsaldo ist der Stand vor diesem Montag.
+
+        Beginnt das Konto automatisch mit der ersten Zeiteintragung, zählt es genau ab diesem
+        Tag: Wer am Mittwoch anfängt einzutragen, hat Montag und Dienstag schon gearbeitet und
+        bekommt dafür keine Minusstunden (Wunsch Alexander 23.12.2026). Ohne Eintragung hat das
+        Konto noch nicht begonnen."""
+        if self.auto_start:
+            return self.first_entry or date.max
         return week_start(date.fromisoformat(self.user["tracking_start"]))
+
+    def account_schedule(self, d: date):
+        """Sollzeit-Modell für die Abrechnung. Wurden bei automatischem Beginn Zeiten vor dem
+        ersten Modell nachgetragen, gilt das erste Modell ab der ersten Eintragung – sonst
+        wären diese Tage mangels Soll komplett Überstunden."""
+        sched = self.schedule_for(d)
+        if sched is None and self.schedules and self.first_entry and d >= self.first_entry:
+            return self.schedules[0]
+        return sched
 
     def fixed_window(self, d: date) -> tuple[int, int] | None:
         """Feste Arbeitszeit am Tag d (von, bis) in Minuten seit Mitternacht oder None."""
@@ -305,9 +324,11 @@ class Calculator:
         lo, hi = day_bounds_utc(d)
         r.employed = self._employed(d)
         r.counts = r.employed and d >= self.account_start()
+        if self.first_entry and d < self.first_entry:
+            r.employed = False       # vor der ersten Eintragung: weder Soll noch Minusstunden
 
         # Soll
-        sched = self.schedule_for(d)
+        sched = self.account_schedule(d)
         base = sched[WEEKDAY_COLS[d.weekday()]] if (sched and self._employed(d)) else 0
         r.holiday = holiday_name(d)
         factor = 1.0
@@ -414,9 +435,12 @@ class Calculator:
         days_total = 0
         if until >= start:
             days_total = sum(r.diff for r in self.days(start, until) if r.counts)
+        # Bei automatischem Beginn ist der Startsaldo der Stand vor der ersten Eintragung, egal
+        # welches Datum seine Buchung trägt (der Beginn kann sich durch Nachträge verschieben).
         bookings = self.conn.execute(
-            "SELECT COALESCE(SUM(minutes), 0) FROM overtime_bookings WHERE user_id = ? AND date <= ?",
-            (self.user_id, (bookings_until or until).isoformat()),
+            "SELECT COALESCE(SUM(minutes), 0) FROM overtime_bookings WHERE user_id = ? "
+            "AND (date <= ? OR (? AND kind = 'startsaldo'))",
+            (self.user_id, (bookings_until or until).isoformat(), self.auto_start),
         ).fetchone()[0]
         return {"until": until.isoformat(), "days": days_total, "bookings": bookings,
                 "total": days_total + bookings}
@@ -443,12 +467,19 @@ class Calculator:
             running = self.balance(start - timedelta(days=1))["total"]
             bookings = self.conn.execute(
                 "SELECT date, minutes FROM overtime_bookings WHERE user_id = ? AND date >= ? "
-                "AND date <= ?", (self.user_id, start.isoformat(), end.isoformat())).fetchall()
+                "AND date <= ? AND NOT (? AND kind = 'startsaldo')",   # steckt schon in running
+                (self.user_id, start.isoformat(), end.isoformat(), self.auto_start)).fetchall()
         for i in range(0, len(days), 7):
             wk = days[i:i + 7]
             counted = [d for d in wk if d.employed]
             n_counts = sum(1 for d in counted if d.counts)
             account = "ja" if n_counts == len(counted) else ("nein" if n_counts == 0 else "teilweise")
+            begin = None        # Konto beginnt mitten in dieser Woche mit der ersten Eintragung
+            if self.first_entry:
+                if wk[-1].date < self.first_entry:
+                    account = "nein"
+                elif wk[0].date < self.first_entry:
+                    begin = self.first_entry.isoformat()
             # Urlaub, Krankheit u. Ä. mindern das Wochensoll (statt als Arbeitszeit zu zählen;
             # Wunsch Alexander 14.12.2026). Die Differenz bleibt dieselbe.
             target = sum(d.target - d.credited for d in counted)
@@ -459,7 +490,7 @@ class Calculator:
             # ausweisen (Wunsch Alexander 14.12.2026).
             parts: list[dict] = []
             for d in counted:
-                sc = self.schedule_for(d.date)
+                sc = self.account_schedule(d.date)
                 sid = sc["id"] if sc is not None else None
                 if parts and parts[-1]["_sid"] == sid:
                     parts[-1]["to"] = d.date.isoformat()
@@ -484,6 +515,7 @@ class Calculator:
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,
                 "account": account,
+                "account_begin": begin,
                 # Beitrag der Woche zum Überstundenkonto (nur Tage ab Kontostart)
                 "account_diff": sum(d.diff for d in counted if d.counts) if complete else None,
             })
@@ -525,6 +557,13 @@ class Calculator:
             # „Pause“/„Weiterarbeiten“ gestempelt noch als Pausendauer ohne Uhrzeit)
             "pause_fehlt": day.worked > 0 and day.breaks == 0,
         }
+
+
+def first_entry_date(conn: sqlite3.Connection, user_id: int) -> date | None:
+    """Tag der frühesten (nicht gelöschten) Zeiteintragung."""
+    first = conn.execute("SELECT MIN(start_utc) FROM time_entries WHERE user_id = ? "
+                         "AND deleted_at IS NULL", (user_id,)).fetchone()[0]
+    return from_db(first).astimezone(TZ).date() if first else None
 
 
 def week_start(d: date) -> date:

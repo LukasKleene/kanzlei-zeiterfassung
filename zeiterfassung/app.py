@@ -34,8 +34,8 @@ def ensure_first_admin(db: Database, data_dir: Path, port: int = 8080) -> str | 
         pw = generate_initial_password()
         cur = c.execute(
             """INSERT INTO users (username, display_name, role, is_admin, password_hash,
-                   must_change_password, tracking_start, created_at)
-               VALUES ('admin', 'Verwaltung', 'employee', 1, ?, 1, ?, ?)""",
+                   must_change_password, tracking_start, tracking_auto, created_at)
+               VALUES ('admin', 'Verwaltung', 'employee', 1, ?, 1, ?, 1, ?)""",
             (hash_password(pw), local_today().isoformat(), to_db(now_utc())),
         )
         audit.log(c, actor_id=None, target_user_id=cur.lastrowid, entity="benutzer",

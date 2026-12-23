@@ -357,8 +357,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     nach dem Ausstempeln. Unter „Gelöschte Personen“ lässt sich eine Löschung rückgängig machen
     (die Person bleibt dann inaktiv, Gruppen werden neu zugeordnet). Der Benutzername bleibt für
     die gelöschte Person reserviert. Löschen dürfen Partner und Verwaltung; protokolliert.
-90. **Überstundenkonto ab Stichtag:** Je Person (Verwaltung › Person › „Bestehendes Konto
-    übernehmen“) oder für alle auf einer Seite (Verwaltung › Überstunden-Start) wird ein Stichtag
+90. **Überstundenkonto ab Stichtag:** Je Person (Verwaltung › Person › „Beginn / Startsaldo
+    ändern“) oder für alle auf einer Seite (Verwaltung › Überstunden-Start) wird ein Stichtag
     und der Stand davor eingetragen. Ab dem Stichtag rechnet das Programm, Tage davor zählen nicht;
     der Stand davor wird als Buchung „Startsaldo“ mit dem Datum des Stichtags gespeichert. Erneutes
     Eintragen ersetzt den früheren Startsaldo (es gibt je Person nur einen). Jede Änderung steht
@@ -604,3 +604,22 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     ganztags da, an den übrigen Tagen nicht. Feste Uhrzeiten an einzelnen Arbeitstagen sind
     zusätzlich möglich; der Rest der Wochenstunden verteilt sich dann auf die übrigen
     Arbeitstage. Nicht kombinierbar mit einer eigenen Stundenverteilung je Tag.
+
+## Überstundenkonto automatisch ab der ersten Zeiteintragung (0.2.56)
+
+126. **Automatischer Beginn** (Wunsch Alexander 23.12.2026): Das Überstundenkonto kann je Person am
+    Tag der ersten (nicht gelöschten) Zeiteintragung beginnen. Es zählt **genau ab diesem Tag**:
+    Wer am Mittwoch anfängt einzutragen, hat in dieser Woche nur das Soll von Mittwoch bis
+    Freitag und keine Minusstunden für Montag und Dienstag. Das weicht bewusst vom festen
+    Stichtag ab, bei dem weiterhin die ganze Woche ab Montag zählt (Nr. 113).
+    - Ohne feste Arbeitstage gilt je Werktag 1/5 des Wochensolls. Arbeitet jemand mit wenigen
+      Wochenstunden nur an einem frei gewählten Tag, kann die Startwoche dadurch zu günstig
+      ausfallen; dann einen festen Stichtag wählen oder eine Korrektur buchen.
+    - Wird später eine frühere Zeit nachgetragen, rückt der Beginn auf diesen Tag vor, und alle
+      Tage dazwischen zählen mit. Wird die erste Eintragung gelöscht, rückt er nach hinten.
+    - Der Startsaldo ist der Stand vor dem Beginn und bleibt bei einer Verschiebung erhalten.
+    - Wer noch keine Zeit eingetragen hat, sammelt keine Minusstunden.
+    - Abwesenheiten vor der ersten Eintragung (auch Überstundenabbau) zählen fürs Konto nicht.
+    - Neue Personen beginnen automatisch. Bestehende behalten beim Update ihren Stichtag, bis
+      sie unter Verwaltung › Überstunden-Start umgestellt werden („Alle automatisch“). Das
+      Urlaubskonto ändert sich dadurch nicht.

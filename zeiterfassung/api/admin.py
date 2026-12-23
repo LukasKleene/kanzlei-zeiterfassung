@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import audit
+from ..calc import first_entry_date
 from ..db import AUDIT_TRIGGERS, DEFAULT_SETTINGS, Database
 from ..deps import CurrentUser, admin, get_db, partner
 from ..notify import notify
@@ -162,6 +163,8 @@ class UserCreate(BaseModel):
     is_admin: bool = False
     entry_date: date | None = None
     tracking_start: date | None = None
+    # Überstundenkonto ab der ersten Zeiteintragung; ohne Angabe: ja, wenn kein Stichtag kommt
+    tracking_auto: bool | None = None
     schedule: ScheduleIn | None = None
     # Gruppen (z. B. Empfang). Pflicht für Mitarbeitende, sobald es Gruppen gibt.
     group_ids: list[int] = []
@@ -206,7 +209,7 @@ class SettingsIn(BaseModel):
 
 
 USER_FIELDS = ["id", "username", "display_name", "email", "email_extra", "personnel_number", "role", "is_admin",
-               "active", "entry_date", "exit_date", "tracking_start", "must_change_password",
+               "active", "entry_date", "exit_date", "tracking_start", "tracking_auto", "must_change_password",
                "deleted_at"]
 
 
@@ -214,6 +217,7 @@ def _user_dict(row) -> dict:
     d = {k: row[k] for k in USER_FIELDS}
     d["is_admin"] = bool(d["is_admin"])
     d["active"] = bool(d["active"])
+    d["tracking_auto"] = bool(d["tracking_auto"])
     d["must_change_password"] = bool(d["must_change_password"])
     return d
 
@@ -296,6 +300,7 @@ def list_users(user: CurrentUser = Depends(admin), db: Database = Depends(get_db
             d["weekly_minutes"] = sum(s[x] for x in DAYS) if s else None
             d["groups"] = groups.get(r["id"], [])
             d["startsaldo"] = saldo.get(r["id"])
+            d["first_entry"] = _iso(first_entry_date(c, r["id"]))
             out.append(d)
     return out
 
@@ -306,6 +311,7 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
     pw = generate_initial_password()
     today = local_today()
     tracking = data.tracking_start or max(data.entry_date or today, today)
+    auto = data.tracking_start is None if data.tracking_auto is None else data.tracking_auto
     with db.tx() as c:
         _check_username_free(c, data.username)
         group_ids = sorted(set(data.group_ids))
@@ -321,11 +327,12 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
             raise HTTPException(400, "Bitte mindestens eine Gruppe (Team) auswählen.")
         cur = c.execute(
             """INSERT INTO users (username, display_name, email, personnel_number, role, is_admin,
-                   password_hash, must_change_password, entry_date, tracking_start, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+                   password_hash, must_change_password, entry_date, tracking_start,
+                   tracking_auto, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
             (data.username, data.display_name, data.email, data.personnel_number, data.role,
              int(data.is_admin), hash_password(pw), _iso(data.entry_date), tracking.isoformat(),
-             to_db(now_utc())),
+             int(auto), to_db(now_utc())),
         )
         uid = cur.lastrowid
         if data.email_extra:
@@ -622,10 +629,18 @@ def add_booking(user_id: int, data: BookingIn, user: CurrentUser = Depends(admin
 
 class StartsaldoIn(BaseModel):
     """Überstundenkonto ab Stichtag: Ab diesem Tag rechnet das Programm, der Saldo davor
-    (z. B. aus der bisherigen Liste) wird als Startsaldo übernommen."""
-    stichtag: date
+    (z. B. aus der bisherigen Liste) wird als Startsaldo übernommen. Mit `auto` beginnt das
+    Konto stattdessen am Tag der ersten Zeiteintragung."""
+    stichtag: date | None = None
+    auto: bool = False
     minutes: int = Field(..., ge=-100000, le=100000)
     reason: str | None = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def _need_start(self):
+        if not self.auto and self.stichtag is None:
+            raise ValueError("Bitte einen Stichtag angeben oder „automatisch“ wählen.")
+        return self
 
 
 class StartsaldoRow(StartsaldoIn):
@@ -639,12 +654,18 @@ def _set_startsaldo(c, uid: int, data: StartsaldoIn, actor: CurrentUser) -> bool
         raise HTTPException(404, "Unbekannte Person.")
     old_rows = c.execute("SELECT * FROM overtime_bookings WHERE user_id = ? AND kind = 'startsaldo'"
                          " ORDER BY date", (uid,)).fetchall()
-    new_from = data.stichtag.isoformat()
+    first_day = _iso(first_entry_date(c, uid))
+    old_auto = bool(u["tracking_auto"])
+    # Ohne Eintragung hat ein automatisches Konto noch nicht begonnen: heute als Buchungsdatum
+    new_from = (first_day or local_today().isoformat()) if data.auto else data.stichtag.isoformat()
+    old_from = (first_day or new_from) if old_auto else u["tracking_start"]
     old_minutes = sum(r["minutes"] for r in old_rows)
-    if (u["tracking_start"] == new_from and old_minutes == data.minutes
+    if data.auto and old_auto and old_minutes == data.minutes:
+        return False
+    if (not data.auto and not old_auto and u["tracking_start"] == new_from and old_minutes == data.minutes
             and all(r["date"] == new_from for r in old_rows) and len(old_rows) <= 1):
         return False
-    first = min([u["tracking_start"], new_from] + [r["date"] for r in old_rows])
+    first = min([old_from, new_from] + [r["date"] for r in old_rows])
     locked = [r["month"] for r in c.execute(
         "SELECT month FROM period_locks WHERE month >= ? ORDER BY month", (first[:7],))]
     if locked:
@@ -656,11 +677,21 @@ def _set_startsaldo(c, uid: int, data: StartsaldoIn, actor: CurrentUser) -> bool
         c.execute("""INSERT INTO overtime_bookings (user_id, date, minutes, kind, reason,
                          created_at, created_by) VALUES (?, ?, ?, 'startsaldo', ?, ?, ?)""",
                   (uid, new_from, data.minutes, reason, to_db(now_utc()), actor.id))
-    c.execute("UPDATE users SET tracking_start = ? WHERE id = ?", (new_from, uid))
+    if data.auto:       # tracking_start bleibt: Beginn der Programmnutzung fürs Urlaubskonto
+        c.execute("UPDATE users SET tracking_auto = 1 WHERE id = ?", (uid,))
+    else:
+        c.execute("UPDATE users SET tracking_start = ?, tracking_auto = 0 WHERE id = ?",
+                  (new_from, uid))
+
+    def ab(auto: bool, day: str) -> str:
+        if not auto:
+            return day
+        tag = f"{date.fromisoformat(first_day):%d.%m.%Y}" if first_day else "noch keine"
+        return f"automatisch (erste Eintragung: {tag})"
     audit.log(c, actor_id=actor.id, target_user_id=uid, entity="ueberstundenkonto",
               entity_id=uid, action="startsaldo_gesetzt",
-              old={"ab": u["tracking_start"], "startsaldo_minuten": old_minutes},
-              new={"ab": new_from, "startsaldo_minuten": data.minutes}, reason=reason)
+              old={"ab": ab(old_auto, old_from), "startsaldo_minuten": old_minutes},
+              new={"ab": ab(data.auto, new_from), "startsaldo_minuten": data.minutes}, reason=reason)
     return True
 
 

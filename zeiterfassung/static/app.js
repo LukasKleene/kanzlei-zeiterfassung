@@ -325,6 +325,7 @@ async function viewClock() {
     $("#weekSaldo").innerHTML = !target ? "kein Wochensoll"
       : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
       : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
+    if (target && st.week.account_begin) $("#weekSaldo").innerHTML += ` <span class="muted">(Soll ab ${esc(fmtDate(st.week.account_begin).slice(0, 6))})</span>`;
     $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
   };
   let dayInfo = "";
@@ -856,7 +857,7 @@ async function viewMonth() {
   const weekOf = (iso) => rep.weeks.find((w) => w.start <= iso && iso <= w.end);
   const weekRow = (w) => `<tr class="weekrow"><td colspan="2">Woche ${esc(fmtDate(w.start).slice(0, 6))}–${esc(fmtDate(w.end).slice(0, 6))}
       · Soll ${w.target_split ? w.target_split.map((p, i) => `${fmtMin(p.target)} ${i ? `ab ${esc(fmtDate(p.from).slice(0, 6))}` : `bis ${esc(fmtDate(p.to).slice(0, 6))}`}`).join(" + ") + ` (= ${fmtMin(w.target)})`
-        : fmtMin(w.target)}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
+        : fmtMin(w.target)}${w.account_begin ? ` <span class="muted">ab ${esc(fmtDate(w.account_begin).slice(0, 6))} (Beginn Überstundenkonto)</span>` : ""}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
         ? ` · <span class="muted">vor Start Überstundenkonto</span>`
         : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>
       <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>${w.complete ? overtimeRow(w) : ""}`;
@@ -955,7 +956,7 @@ const FIELD_LABELS = {
   abwesenheiten: "Abwesenheiten", pausen_ohne_uhrzeit: "Pausen (ohne Uhrzeit)", zeiteintraege: "Zeiteinträge",
   resturlaub_hinweise: "Resturlaub-Hinweise", exporte: "Exporte", monatsabschluesse: "Monatsabschlüsse",
   ueberstunden_buchungen: "Überstunden-Buchungen", urlaubskorrekturen: "Urlaubskorrekturen",
-  protokolleintraege: "Protokolleinträge", entfernte_personen: "endgültig entfernte Personen", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab",
+  protokolleintraege: "Protokolleinträge", entfernte_personen: "endgültig entfernte Personen", entry_date: "Eintritt", exit_date: "Austritt", tracking_start: "Überstundenkonto ab", tracking_auto: "Konto ab erster Zeiteintragung",
   must_change_password: "Erstanmeldung offen", valid_from: "gültig ab", mon: "Mo", tue: "Di", wed: "Mi",
   thu: "Do", fri: "Fr", sat: "Sa", sun: "So", vacation_days_per_year: "Urlaubstage/Jahr", note: "Notiz",
   jahr: "Jahr", urlaubstage_jahr: "Urlaubstage/Jahr", uebertrag_vorjahr: "Übertrag Vorjahr",
@@ -1381,7 +1382,7 @@ async function viewAdmin(parts) {
         <td>${esc(u.username)}</td>
         <td>${u.role === "partner" ? "Partner" : "Mitarbeitende"}${u.is_admin ? ` <span class="badge">Verwaltung</span>` : ""}</td>
         <td class="num">${u.weekly_minutes !== null ? fmtMin(u.weekly_minutes) : `<span class="badge warn">fehlt</span>`}</td>
-        <td>${esc(fmtDate(u.tracking_start))}</td>
+        <td>${esc(accountStartText(u))}</td>
         <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`;
   };
   const head = `<thead><tr><th>Name</th><th>Benutzername</th><th>Rolle</th><th class="num">Std./Woche</th><th>Überstunden ab</th><th></th></tr></thead>`;
@@ -1419,6 +1420,7 @@ async function viewAdmin(parts) {
         <label>Eintritt (optional)<input type="date" name="entry_date"></label>
         <label>Überstundenkonto ab<input type="date" name="tracking_start" value="${todayIso()}" required></label>
       </div>
+      <label class="check"><input type="checkbox" name="tracking_auto" checked> Überstundenkonto automatisch ab der ersten Zeiteintragung</label>
       <label class="check"><input type="checkbox" name="is_admin"> darf Personen und Einstellungen verwalten</label>
       ${groups.length ? `<div class="label-like">Gruppe / Team <span id="grpreq">(Pflicht, mehrere möglich)</span></div>
         <div class="checklist">${groups.map((g) => `<label class="check"><input type="checkbox" name="grp" value="${g.id}"> ${esc(g.name)}</label>`).join("")}</div>`
@@ -1435,7 +1437,7 @@ async function viewAdmin(parts) {
         group_ids: groupIds,
         username: f.username.value.trim().normalize("NFC"), display_name: f.display_name.value.trim(), role: f.role.value,
         is_admin: f.is_admin.checked, personnel_number: f.personnel_number.value.trim() || null,
-        entry_date: f.entry_date.value || null, tracking_start: f.tracking_start.value,
+        entry_date: f.entry_date.value || null, tracking_start: f.tracking_start.value, tracking_auto: f.tracking_auto.checked,
         schedule: { valid_from: f.entry_date.value && f.entry_date.value < f.tracking_start.value ? f.entry_date.value : f.tracking_start.value,
           ...week, vacation_days_per_year: f.vacation.value ? parseFloat(f.vacation.value.replace(",", ".")) : null },
       };
@@ -1447,9 +1449,22 @@ async function viewAdmin(parts) {
     },
     });
     const f = $("form", dlg);
+    bindAutoStart(f.tracking_auto, f.tracking_start);
     const req = $("#grpreq", dlg);
     if (req) f.role.onchange = () => { req.textContent = f.role.value === "partner" ? "(optional, mehrere möglich)" : "(Pflicht, mehrere möglich)"; };
   };
+}
+
+// Beginn des Überstundenkontos: fester Stichtag oder automatisch mit der ersten Zeiteintragung
+function accountStartText(u) {
+  if (!u.tracking_auto) return fmtDate(u.tracking_start);
+  return u.first_entry ? `${fmtDate(u.first_entry)} (automatisch)` : "automatisch, noch keine Zeiten";
+}
+// Kästchen „automatisch“ schaltet das Datumsfeld daneben ab
+function bindAutoStart(box, dateInput) {
+  const sync = () => { dateInput.disabled = box.checked; };
+  box.addEventListener("change", sync);
+  sync();
 }
 
 async function viewAdminPerson(id) {
@@ -1478,7 +1493,7 @@ async function viewAdminPerson(id) {
           <label>Personalnummer<input name="personnel_number" value="${esc(u.personnel_number || "")}"></label>
           <label>Eintritt<input type="date" name="entry_date" value="${esc(u.entry_date || "")}"></label>
           <label>Austritt<input type="date" name="exit_date" value="${esc(u.exit_date || "")}"></label>
-          <label>Überstundenkonto ab<input type="date" name="tracking_start" value="${esc(u.tracking_start)}" required></label>
+          <label ${u.tracking_auto ? "hidden" : ""}>Überstundenkonto ab<input type="date" name="tracking_start" value="${esc(u.tracking_start)}" required></label>
         </div>
         <label class="check"><input type="checkbox" name="is_admin" ${u.is_admin ? "checked" : ""}> darf Personen und Einstellungen verwalten</label>
         <label class="check"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> aktiv (darf sich anmelden)</label>
@@ -1510,12 +1525,15 @@ async function viewAdminPerson(id) {
     </div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Überstundenkonto</h2><span class="spacer"></span>
-        <button id="startsaldo">Bestehendes Konto übernehmen …</button><button id="addbook">+ Buchung</button></div>
-      <p class="muted small">Das Programm rechnet ab <b>${esc(fmtDate(u.tracking_start))}</b>${u.startsaldo ? `, Startsaldo
+        <button id="startsaldo">Beginn / Startsaldo ändern …</button><button id="addbook">+ Buchung</button></div>
+      <p class="muted small">${u.tracking_auto
+        ? u.first_entry ? `Das Programm rechnet automatisch ab der ersten Zeiteintragung am <b>${esc(fmtDate(u.first_entry))}</b>`
+          : "Das Programm rechnet automatisch ab der ersten Zeiteintragung (<b>noch keine vorhanden</b>)"
+        : `Das Programm rechnet ab <b>${esc(fmtDate(u.tracking_start))}</b>`}${u.startsaldo ? `, Startsaldo
         <b class="${signClass(u.startsaldo)}">${fmtSigned(u.startsaldo)}</b> Std.` : "."} Die täglichen Plus-/Minusstunden werden
         automatisch gerechnet; Auszahlungen, Verfall oder Korrekturen hier als Buchung eintragen.</p>
       ${bookings.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th class="num">Stunden</th><th>Begründung</th></tr></thead>
-        <tbody>${bookings.map((b) => `<tr><td>${esc(fmtDate(b.date))}</td><td>${esc(KINDS[b.kind])}</td>
+        <tbody>${bookings.map((b) => `<tr><td>${u.tracking_auto && b.kind === "startsaldo" ? "Kontobeginn" : esc(fmtDate(b.date))}</td><td>${esc(KINDS[b.kind])}</td>
           <td class="num ${signClass(b.minutes)}">${fmtSigned(b.minutes)}</td><td>${esc(b.reason)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Keine Buchungen.</p>`}
     </div>`;
@@ -1581,25 +1599,32 @@ async function viewAdminPerson(id) {
     submitLabel: "Entfernen", danger: true,
     onSubmit: async () => { await api("DELETE", `/api/admin/schedules/${b.dataset.delsched}`); reload(); },
   }));
-  $("#startsaldo").onclick = () => openDialog({
-    title: "Bestehendes Überstundenkonto übernehmen",
-    body: `<p>Ab dem Stichtag rechnet das Programm die Plus- und Minusstunden selbst. Der bisherige Stand
-        (z. B. aus Ihrer Liste) wird als Startsaldo übernommen. Abgerechnet wird je ganze Woche: Liegt der Stichtag
-        mitten in der Woche, zählt diese Woche ab Montag mit.</p>
+  $("#startsaldo").onclick = () => {
+    const dlg = openDialog({
+    title: "Beginn des Überstundenkontos",
+    body: `<p>Ab dem Beginn rechnet das Programm die Plus- und Minusstunden selbst. Der bisherige Stand
+        (z. B. aus Ihrer Liste) wird als Startsaldo übernommen.</p>
+      <label class="check"><input type="checkbox" name="auto" ${u.tracking_auto ? "checked" : ""}> automatisch ab der ersten Zeiteintragung
+        (${u.first_entry ? esc(fmtDate(u.first_entry)) : "noch keine vorhanden"})</label>
+      <p class="muted small">Automatisch: Es zählt genau ab diesem Tag, die Tage davor ergeben keine Minusstunden.
+        Fester Stichtag: Liegt er mitten in der Woche, zählt diese Woche ab Montag mit.</p>
       <div class="form-grid">
         <label>Stichtag (rechnet ab diesem Tag)<input type="date" name="stichtag" value="${esc(u.tracking_start)}" required></label>
-        <label>Stand vor dem Stichtag (Std., minus = Minusstunden)<input name="hours" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="z. B. 12:30 oder -4"></label>
+        <label>Stand vor dem Beginn (Std., minus = Minusstunden)<input name="hours" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="z. B. 12:30 oder -4"></label>
       </div>
       <label>Begründung (optional)<input name="reason" placeholder="z. B. Übernahme aus Excel-Liste, Stand 30.11."></label>
       ${u.startsaldo != null ? `<p class="muted small">Ersetzt den bisherigen Startsaldo. Alter und neuer Stand werden protokolliert.</p>` : ""}`,
     onSubmit: async (f) => {
       const minutes = f.hours.value.trim() ? parseHours(f.hours.value) : 0;
       if (Number.isNaN(minutes)) throw new Error("Bitte die Stunden als Zahl angeben, z. B. 12:30 oder -4.");
-      await api("PUT", `/api/admin/users/${id}/startsaldo`, { stichtag: f.stichtag.value, minutes, reason: f.reason.value.trim() || null });
-      toast("Überstundenkonto übernommen.");
+      await api("PUT", `/api/admin/users/${id}/startsaldo`, { auto: f.auto.checked, stichtag: f.auto.checked ? null : f.stichtag.value, minutes, reason: f.reason.value.trim() || null });
+      toast("Überstundenkonto gespeichert.");
       reload();
     },
-  });
+    });
+    const f = $("form", dlg);
+    bindAutoStart(f.auto, f.stichtag);
+  };
   const del = $("#delperson");
   if (del) del.onclick = () => openDialog({
     title: `${u.display_name} löschen?`,
@@ -1691,14 +1716,20 @@ async function viewAdminStartsalden() {
   app.innerHTML = `
     <h1>Verwaltung</h1>${adminTabs("startsalden")}
     <div class="card">
-      <h2>Bestehende Überstundenkonten übernehmen</h2>
-      <p>Je Person: ab welchem Tag das Programm rechnet (Stichtag) und wie hoch das Überstundenkonto davor war, z. B. aus
-        Ihrer bisherigen Liste. Abgerechnet wird je ganze Woche: Liegt der Stichtag mitten in der Woche, zählt diese Woche ab Montag mit. Minusstunden mit Minus eintragen (z. B. -4 oder -2:30).</p>
+      <h2>Beginn der Überstundenkonten</h2>
+      <p>Je Person: ab wann das Programm rechnet und wie hoch das Überstundenkonto davor war, z. B. aus Ihrer bisherigen
+        Liste. Minusstunden mit Minus eintragen (z. B. -4 oder -2:30).</p>
+      <p><b>Automatisch:</b> Das Konto beginnt genau am Tag der ersten Zeiteintragung. Wer am Mittwoch angefangen hat, bekommt
+        für Montag und Dienstag keine Minusstunden. War die erste Eintragung nur ein Test, bitte löschen oder einen
+        festen Stichtag wählen. <b>Fester Stichtag:</b> Liegt er mitten in der Woche, zählt diese Woche ab Montag mit.</p>
       <form id="bulk">
-        <div class="row" style="margin-bottom:.6rem"><label style="margin:0">Stichtag für alle<input type="date" id="all" style="max-width:12rem"></label>
+        <div class="row" style="margin-bottom:.6rem"><button type="button" id="autoall">Alle automatisch</button>
+          <span class="spacer"></span><label style="margin:0">Fester Stichtag für alle<input type="date" id="all" style="max-width:12rem"></label>
           <button type="button" id="applyall">für alle übernehmen</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Stichtag (rechnet ab)</th><th>Stand davor (Std.)</th></tr></thead>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Automatisch ab erster Eintragung</th><th>Fester Stichtag</th><th>Stand davor (Std.)</th></tr></thead>
           <tbody>${users.map((u) => `<tr data-u="${u.id}"><td><b>${esc(u.display_name)}</b></td>
+            <td><label class="check" style="margin:0"><input type="checkbox" name="a" ${u.tracking_auto ? "checked" : ""}>
+              ${u.first_entry ? esc(fmtDate(u.first_entry)) : `<span class="muted">noch keine Zeiten</span>`}</label></td>
             <td><input type="date" name="d" value="${esc(u.tracking_start)}" required></td>
             <td><input name="h" value="${u.startsaldo ? esc(fmtSigned(u.startsaldo)) : ""}" placeholder="0:00" style="max-width:8rem"></td></tr>`).join("")}</tbody></table></div>
         <label>Begründung (für das Änderungsprotokoll, optional)<input name="reason" placeholder="z. B. Übernahme aus Excel-Liste, Stand 30.11."></label>
@@ -1708,7 +1739,10 @@ async function viewAdminStartsalden() {
       <p class="muted small">Gespeichert werden nur geänderte Zeilen; jede Änderung steht mit altem und neuem Stand im Änderungsprotokoll.
         Ein erneutes Speichern ersetzt den früheren Startsaldo.</p>
     </div>`;
-  $("#applyall").onclick = () => { const v = $("#all").value; if (v) $$("tr[data-u] input[name=d]").forEach((i) => { i.value = v; }); };
+  $$("tr[data-u]").forEach((tr) => bindAutoStart($("input[name=a]", tr), $("input[name=d]", tr)));
+  const setAuto = (on) => $$("tr[data-u] input[name=a]").forEach((i) => { i.checked = on; i.dispatchEvent(new Event("change")); });
+  $("#autoall").onclick = () => setAuto(true);
+  $("#applyall").onclick = () => { const v = $("#all").value; if (v) { setAuto(false); $$("tr[data-u] input[name=d]").forEach((i) => { i.value = v; }); } };
   $("#bulk").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target, err = $(".error", f);
@@ -1719,9 +1753,10 @@ async function viewAdminStartsalden() {
         const u = users.find((x) => x.id === +tr.dataset.u);
         let minutes;
         try { minutes = parseHours($("input[name=h]", tr).value); } catch (ex) { throw new Error(`${u.display_name}: ${ex.message}`); }
-        return { u, row: { user_id: u.id, stichtag: $("input[name=d]", tr).value, minutes, reason } };
-      }).filter(({ u, row }) => row.stichtag !== u.tracking_start || row.minutes !== (u.startsaldo || 0)).map((x) => x.row);
-      if (rows.some((r) => !r.stichtag)) throw new Error("Bitte bei jeder Person einen Stichtag eintragen.");
+        const auto = $("input[name=a]", tr).checked;
+        return { u, row: { user_id: u.id, auto, stichtag: auto ? null : $("input[name=d]", tr).value, minutes, reason } };
+      }).filter(({ u, row }) => row.auto !== u.tracking_auto || (!row.auto && row.stichtag !== u.tracking_start) || row.minutes !== (u.startsaldo || 0)).map((x) => x.row);
+      if (rows.some((r) => !r.auto && !r.stichtag)) throw new Error("Bitte bei jeder Person einen Stichtag eintragen.");
       if (!rows.length) { toast("Keine Änderungen."); return; }
       const r = await api("PUT", "/api/admin/startsalden", rows);
       toast(`Gespeichert (${r.changed} ${r.changed === 1 ? "Person" : "Personen"}).`);
@@ -1788,7 +1823,8 @@ async function viewAdminBackups() {
     title: "Testdaten löschen",
     body: `<p><strong>Achtung:</strong> Alle Zeiten, Abwesenheiten, Anträge und das Änderungsprotokoll werden gelöscht.
         Personen, Gruppen, Sollzeiten und Einstellungen bleiben.</p>
-      <label>Überstundenkonto aller Personen rechnet ab<input type="date" name="start" value="${todayIso()}" required></label>
+      <label>Überstundenkonto rechnet ab<input type="date" name="start" value="${todayIso()}" required></label>
+      <p class="muted small">Gilt für Personen mit festem Stichtag. Automatische Konten beginnen mit der nächsten ersten Zeiteintragung.</p>
       <label class="check"><input type="checkbox" name="startwerte" checked> auch Überstunden-Buchungen (z. B. Startsaldo) und
         Urlaubskorrekturen (z. B. Resturlaub) löschen</label>
       <p class="muted small">Bestehende Überstundenkonten danach unter Verwaltung › Überstunden-Start eintragen.</p>

@@ -180,6 +180,8 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
         soll = _hm(w["target"])
     txt = (f"Woche {w['start'][8:10]}.{w['start'][5:7]}.–{w['end'][8:10]}."
            f"{w['end'][5:7]}. · Soll {soll}")
+    if w.get("account_begin"):
+        txt += f" ab {w['account_begin'][8:10]}.{w['account_begin'][5:7]}. (Beginn Überstundenkonto)"
     if w["complete"]:
         pdf.rect(x0, y - row_h / 2 + 3 - row_h, W - 2 * MARGIN, row_h, 0, rgb=BEIGE_LIGHT)
     elif w["started"]:

@@ -512,6 +512,14 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE work_schedules ADD COLUMN workdays TEXT;
     """,
+    # ------------------------------------------------------------------ 17
+    # Überstundenkonto automatisch ab der ersten Zeiteintragung (Wunsch Alexander 23.12.2026).
+    # 1 = Beginn ist der Tag der ersten Eintragung; tracking_start bleibt dann nur als Beginn
+    # der Programmnutzung fürs Urlaubskonto stehen. Bestehende Personen behalten ihren Stichtag,
+    # bis die Verwaltung sie umstellt.
+    """
+    ALTER TABLE users ADD COLUMN tracking_auto INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
