@@ -1205,6 +1205,8 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                         "l": a["label"] if (boss or mine) else public_label(a["type_code"], a["label"]),
                         "s": a["status"], "h": p.fraction(a, d) < 1,
                     }
+                    if mine:   # eigene Einträge lassen sich im Kalender anklicken (Stornieren)
+                        cells[d.isoformat()]["id"] = a["id"]
                     span = absence_span(a, d)
                     if span and span != DAY:
                         cells[d.isoformat()]["z"] = fmt_span(span)
