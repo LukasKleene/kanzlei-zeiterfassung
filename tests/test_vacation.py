@@ -198,6 +198,48 @@ def test_cancel_rules(make_user):
     assert paula.post(f"/api/absences/{past['id']}/cancel", {"reason": "falsch"}).status_code == 200
 
 
+def test_employee_cancels_own_approved_vacation(make_user):
+    """Genehmigten Urlaub vor Beginn selbst stornieren: ohne neue Genehmigung, Tage zurück,
+    Partner informiert, aus dem Kalender verschwunden (Wunsch 23.12.2026)."""
+    mia, mia_id = make_user("mia")
+    otto, _ = make_user("otto")
+    paula, _ = make_user("paula", role="partner")
+    before = mia.get("/api/vacation/account?jahr=2027").json()["available"]
+    a = req(mia, "2027-05-03", "2027-05-04").json()
+    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
+    assert mia.get("/api/vacation/account?jahr=2027").json()["available"] == before - 2
+
+    def cells(api):
+        cal = api.get("/api/vacation/calendar?monat=2027-05").json()
+        return next(u for u in cal["users"] if u["id"] == mia_id)["cells"]
+    # Die Kennung zum Anklicken bekommt nur die Person selbst
+    assert cells(mia)["2027-05-03"]["id"] == a["id"]
+    assert "id" not in cells(otto)["2027-05-03"] and "id" not in cells(paula)["2027-05-03"]
+
+    assert otto.post(f"/api/absences/{a['id']}/cancel", {"reason": "fremd"}).status_code == 403
+    assert mia.post(f"/api/absences/{a['id']}/cancel", {"reason": "Reise fällt aus"}).status_code == 200
+    assert mia.get("/api/vacation/account?jahr=2027").json()["available"] == before
+    assert cells(mia) == {} and cells(otto) == {}
+    assert any("storniert" in n["title"] and n["body"] == "Reise fällt aus"
+               for n in paula.get("/api/notifications").json()["items"])
+
+
+def test_cancel_reason_only_required_for_others(make_user):
+    mia, _ = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    a = req(mia, "2027-05-03", "2027-05-04").json()
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    assert mia.post(f"/api/absences/{a['id']}/cancel", {"reason": None}).status_code == 200
+    n = next(n for n in paula.get("/api/notifications").json()["items"] if "storniert" in n["title"])
+    assert not n["body"]
+    assert any(e["action"] == "storniert" for e in paula.get("/api/audit").json())
+    b = req(mia, "2027-06-07", "2027-06-08").json()
+    assert mia.post(f"/api/absences/{b['id']}/cancel", {}).status_code == 200      # offener Antrag
+    d = req(mia, "2027-06-14", "2027-06-15").json()
+    assert paula.post(f"/api/absences/{d['id']}/cancel", {"reason": " "}).status_code == 422
+    assert paula.post(f"/api/absences/{d['id']}/cancel", {"reason": "Irrtum"}).status_code == 200
+
+
 def test_partner_enters_for_employee_directly_approved(make_user):
     mia, mia_id = make_user("mia")
     otto, _ = make_user("otto")

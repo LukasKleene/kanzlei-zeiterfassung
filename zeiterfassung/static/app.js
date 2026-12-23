@@ -438,9 +438,10 @@ async function loadOverview() {
   const year = todayIso().slice(0, 4);
   const soft = (p) => p.catch(() => null);
   const partner = isPartner();
-  const [acc, absences, corr, subs, pending, pres] = await Promise.all([
+  const [acc, absences, approved, corr, subs, pending, pres] = await Promise.all([
     soft(api("GET", `/api/vacation/account?jahr=${year}`)),
     soft(api("GET", "/api/absences?status=beantragt")),
+    soft(api("GET", "/api/absences?status=genehmigt")),
     soft(api("GET", "/api/korrekturantraege?status=beantragt")),
     soft(api("GET", "/api/substitutions")),
     partner ? soft(api("GET", "/api/absences/pending")) : null,
@@ -476,6 +477,18 @@ async function loadOverview() {
     <div class="card-head"><h2>Meine offenen Anträge</h2><a href="#/urlaub" class="small">Urlaub beantragen</a></div>
     ${own.length ? `<ul class="list">${own.join("")}</ul>` : `<p class="muted empty">Keine offenen Anträge.</p>`}
   </div>`);
+
+  // Eigene genehmigte Abwesenheiten, die noch bevorstehen – direkt stornierbar
+  const coming = (approved || []).filter((a) => a.user_id === state.me.id && a.start_date > todayIso() && canCancel(a)).reverse();
+  if (coming.length) {
+    cards.push(`<div class="card">
+      <div class="card-head"><h2>Mein genehmigter Urlaub</h2><a href="#/urlaub" class="small">Alle anzeigen</a></div>
+      <ul class="list">${coming.slice(0, 5).map((a) => `<li class="with-action">
+        <a href="#/urlaub?jahr=${a.start_date.slice(0, 4)}"><span>${esc(period(a))}<span class="muted small">${esc(a.type_label)}</span></span></a>
+        <button type="button" class="danger small" data-storno="${a.id}">Stornieren</button></li>`).join("")}
+        ${coming.length > 5 ? item("#/urlaub", `… und ${coming.length - 5} weitere`) : ""}</ul>
+    </div>`);
+  }
 
   // Zu erledigen: Vertretungsanfragen an mich; Partner zusätzlich Entscheidungen
   const todo = [];
@@ -534,6 +547,8 @@ async function loadOverview() {
     </div>`);
   }
   box.innerHTML = cards.join("");
+  $$("[data-storno]", box).forEach((b) => b.onclick = () =>
+    cancelDialog(coming.find((a) => a.id === +b.dataset.storno), loadOverview));
 }
 
 /* Dialog: Zeit nachtragen / korrigieren / löschen */
@@ -1935,6 +1950,38 @@ async function viewVacRequestPrint(id) {
   $("#print").onclick = () => window.print();
 }
 
+/* Zurückziehen/Stornieren: Mitarbeitende eigene Einträge, Genehmigtes nur vor Beginn
+   (Krankheit immer); Partner/Verwaltung alles. Der Server prüft dieselben Regeln. */
+function canCancel(a) {
+  if (!["beantragt", "genehmigt"].includes(a.status)) return false;
+  if (isBoss()) return true;
+  if (a.user_id !== state.me.id) return false;
+  return a.status === "beantragt" || a.type_code === "krank" || a.type_code === "kind_krank" || a.start_date > todayIso();
+}
+function cancelDialog(a, onDone) {
+  const own = a.user_id === state.me.id;
+  const open = a.status === "beantragt" && own;
+  const notes = [];
+  if (own && a.status === "genehmigt") {
+    if (a.counts_vacation) notes.push("Die Urlaubstage werden Ihrem Konto wieder gutgeschrieben.");
+    if (!["krank", "kind_krank"].includes(a.type_code)) notes.push("Die Partner werden benachrichtigt, eine Genehmigung ist nicht nötig.");
+  }
+  openDialog({
+    title: open ? "Antrag zurückziehen" : a.type_code === "urlaub" ? "Urlaub stornieren" : "Abwesenheit stornieren",
+    body: `<p><b>${esc(a.type_label)}, ${esc(period(a))}</b>${own ? "" : `<br>${esc(a.user_name)}`}</p>
+      ${notes.length ? `<p class="muted small">${notes.join(" ")}</p>` : ""}
+      <label>Begründung ${own ? "(freiwillig)" : "(wird protokolliert)"}<input name="reason" ${own ? "" : `required minlength="3"`} maxlength="500"></label>`,
+    submitLabel: open ? "Zurückziehen" : "Stornieren", danger: true,
+    onSubmit: async (f) => {
+      const reason = f.reason.value.trim();
+      if (!own && reason.length < 3) throw new Error("Bitte kurz begründen.");
+      await api("POST", `/api/absences/${a.id}/cancel`, { reason: reason || null });
+      toast(open ? "Antrag zurückgezogen." : "Storniert.");
+      onDone();
+    },
+  });
+}
+
 /* Urlaubskonto + Abwesenheiten einer Person (eigene oder – für Partner – fremde) */
 async function viewVacPerson(uid) {
   const q = query();
@@ -1948,12 +1995,6 @@ async function viewVacPerson(uid) {
   const base = own ? "#/urlaub" : `#/urlaub/person/${uid}`;
   const yl = (y) => `${base}?jahr=${y}`;
   const today = todayIso();
-  const canCancel = (a) => {
-    if (!["beantragt", "genehmigt"].includes(a.status)) return false;
-    if (isBoss()) return true;
-    if (!own) return false;
-    return a.status === "beantragt" || a.type_code === "krank" || a.type_code === "kind_krank" || a.start_date > today;
-  };
   const expiry = acc.carryover_expires;
   app.innerHTML = `
     <h1>${own ? "Urlaub & Abwesenheit" : `Urlaub: ${esc(acc.user.display_name)}`}</h1>
@@ -1998,7 +2039,8 @@ async function viewVacPerson(uid) {
           <td style="white-space:nowrap">${["beantragt", "genehmigt"].includes(a.status) ? `<a class="small" href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">im Kalender</a> ` : ""}
             <a class="small" href="#/urlaub/antrag/${a.id}">drucken</a>
             ${a.waiting_substitute && (own || isBoss()) ? `<button class="link" data-resub="${a.id}">${a.substitute.status === "abgelehnt" ? "neue Vertretung anfragen" : "Vertretung ändern"}</button> ` : ""}
-            ${canCancel(a) ? `<button class="link danger" data-cancel="${a.id}">${a.status === "beantragt" && own ? "zurückziehen" : "stornieren"}</button>` : ""}</td>
+            ${canCancel(a) ? `<button class="danger small" data-storno="${a.id}">${a.status === "beantragt" && own ? "Zurückziehen" : "Stornieren"}</button>`
+              : own && a.status === "genehmigt" && a.end_date >= today ? `<div class="muted small">bereits begonnen – Stornieren<br>nur über Partner oder Verwaltung</div>` : ""}</td>
         </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
     </div>
     ${isBoss() ? `<div class="card">
@@ -2013,21 +2055,7 @@ async function viewVacPerson(uid) {
   const reload = () => viewVacPerson(uid);
   $$("[data-resub]").forEach((b) => b.onclick = () => resubDialog(list.find((x) => x.id === +b.dataset.resub), reload));
   $$("[data-new]").forEach((b) => b.onclick = () => absenceDialog({ userId: uid, type: b.dataset.new, onDone: reload }));
-  $$("[data-cancel]").forEach((b) => b.onclick = () => {
-    const a = list.find((x) => x.id === +b.dataset.cancel);
-    openDialog({
-      title: a.status === "beantragt" && own ? "Antrag zurückziehen" : "Abwesenheit stornieren",
-      body: `<p>${esc(a.type_label)}, ${esc(period(a))}</p>
-        <label>Begründung (wird protokolliert)<input name="reason" required minlength="3"></label>`,
-      submitLabel: a.status === "beantragt" && own ? "Zurückziehen" : "Stornieren", danger: true,
-      onSubmit: async (f) => {
-        if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen.");
-        await api("POST", `/api/absences/${a.id}/cancel`, { reason: f.reason.value.trim() });
-        toast("Storniert.");
-        reload();
-      },
-    });
-  });
+  $$("[data-storno]").forEach((b) => b.onclick = () => cancelDialog(list.find((x) => x.id === +b.dataset.storno), reload));
   const addadj = $("#addadj");
   if (addadj) addadj.onclick = () => openDialog({
     title: `Abweichung am Urlaubskonto ${year}`,
@@ -2567,15 +2595,22 @@ async function viewVacCalendar() {
           ? `<td class="add ${d.date === today ? "today" : ""}" data-enter-abs data-user="${u.id}" data-date="${d.date}" data-type="urlaub"
               title="${esc(u.display_name)}, ${esc(fmtDate(d.date))}: Abwesenheit eintragen"></td>`
           : `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
-        return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
-          title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
+        return `<td class="${d.date === today ? "today" : ""} ${c.id ? "own" : ""}" ${c.id ? `data-own-abs="${c.id}"` : ""}><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
+          title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}${c.id ? " – anklicken zum Stornieren" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
       }).join("")}</tr>`).join("")}</tbody></table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
-    <p class="muted small">${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
+    <p class="muted small">Eigenen Urlaub stornieren: auf den Eintrag klicken. ${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
       ? " Klick auf ein leeres Feld trägt für diese Person an diesem Tag Urlaub, Krankheit o. Ä. ein; Klick auf den Namen öffnet das Urlaubskonto." : ""}`
       : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
+  $$("[data-own-abs]").forEach((td) => td.onclick = async () => {
+    try {
+      const a = (await api("GET", "/api/absences")).find((x) => x.id === +td.dataset.ownAbs);
+      if (a && canCancel(a)) cancelDialog(a, refreshVacCalendar);
+      else toast("Bereits begonnen – Stornieren ist nur über Partner oder Verwaltung möglich.");
+    } catch (ex) { toast(ex.message); }
+  });
   // Entscheidungen aus einem anderen Fenster (z. B. Partner genehmigt) ohne Neuladen übernehmen
   startTimer(() => { if (!document.hidden && !$("#dialog")?.open) refreshVacCalendar(); }, 60000);
 }

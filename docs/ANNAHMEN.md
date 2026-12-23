@@ -106,7 +106,11 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Die betroffene Person wird benachrichtigt; alles steht im Änderungsprotokoll.
 35. **Zurückziehen/Stornieren**: Offene Anträge kann die Person jederzeit zurückziehen; genehmigte
     Abwesenheiten selbst stornieren, solange sie noch nicht begonnen haben (die Partner werden
-    informiert). Danach nur durch Partner/Verwaltung. Abgelehnte Anträge bleiben sichtbar.
+    informiert, eine erneute Genehmigung ist nicht nötig; Wunsch vom 23.12.2026). Ab dem ersten
+    Urlaubstag nur durch Partner/Verwaltung. Knopf „Stornieren“ unter Mein Urlaub und auf der
+    Startseite („Mein genehmigter Urlaub“), im Kalender per Klick auf den eigenen Eintrag.
+    Eine Begründung ist bei eigenen Einträgen freiwillig; Pflicht nur, wenn Partner oder
+    Verwaltung den Eintrag einer anderen Person stornieren. Abgelehnte Anträge bleiben sichtbar.
 36. **Nachträge für die Vergangenheit** sind möglich und werden als Hinweis gekennzeichnet.
     In abgeschlossenen Monaten (Etappe 3) sind keine Änderungen möglich.
 
