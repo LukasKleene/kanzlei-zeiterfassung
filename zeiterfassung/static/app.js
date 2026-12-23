@@ -2792,6 +2792,7 @@ async function viewVacCalendar() {
   const [cal] = await Promise.all([api("GET", `/api/vacation/calendar?monat=${month}`), refreshPendingCount()]);
   const today = todayIso();
   const link = (m) => `#/urlaub/kalender?monat=${m}`;
+  const byId = new Map(cal.users.map((u) => [u.id, u]));
   const legend = (cal.full ? ["urlaub", "krank", "sonderurlaub", "fortbildung", "ueberstundenabbau"] : ["urlaub", "abwesend"])
     .map((k) => `<span class="cal-cell ${CAL_CLASS[k]}">${CAL_SHORT[k]}</span> ${k === "abwesend" ? "abwesend" : esc((state.absenceTypes || []).find((t) => t.code === k)?.label || k)}`).join(" &nbsp; ");
   app.innerHTML = `
@@ -2804,7 +2805,9 @@ async function viewVacCalendar() {
     <div class="card table-wrap"><table class="cal">
       <thead><tr><th>Name</th>${cal.days.map((d) => `<th class="${d.weekday >= 5 || d.holiday ? "we" : ""} ${d.date === today ? "today" : ""}"
         title="${esc(d.holiday || d.special || "")}">${WD[(d.weekday + 1) % 7].slice(0, 2)}<br>${+d.date.slice(8)}${d.special && !d.holiday ? `<br><span class="cal-cell c-kanzlei" style="min-width:0">★</span>` : ""}</th>`).join("")}</tr></thead>
-      <tbody>${cal.users.map((u) => `<tr><td class="name">${boss ? `<a href="#/urlaub/person/${u.id}?jahr=${month.slice(0, 4)}">${esc(u.display_name)}</a>` : esc(u.display_name)}</td>${cal.days.map((d) => {
+      ${cal.groups.map((g) => `<tbody class="${g.own ? "own-group" : ""}">
+      <tr class="group"><th colspan="${cal.days.length + 1}" scope="rowgroup"><span>${esc(g.name)}${g.own ? ` <span class="badge">eigene Gruppe</span>` : ""}</span></th></tr>
+      ${g.user_ids.map((id) => byId.get(id)).map((u) => `<tr><td class="name">${boss ? `<a href="#/urlaub/person/${u.id}?jahr=${month.slice(0, 4)}">${esc(u.display_name)}</a>` : esc(u.display_name)}</td>${cal.days.map((d) => {
         const c = u.cells[d.date];
         const work = u.workdays.includes(d.date);
         const sp = (u.specials || {})[d.date];
@@ -2816,9 +2819,10 @@ async function viewVacCalendar() {
           : `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
         return `<td class="${d.date === today ? "today" : ""} ${c.id ? "own" : ""}" ${c.id ? `data-own-abs="${c.id}"` : ""}><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
           title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}${c.id ? " – anklicken zum Stornieren" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
-      }).join("")}</tr>`).join("")}</tbody></table>
+      }).join("")}</tr>`).join("")}</tbody>`).join("")}</table>
     <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
-    <p class="muted small">Eigenen Urlaub stornieren: auf den Eintrag klicken. ${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
+    <p class="muted small">Nach Gruppen gegliedert, die eigene zuerst. Wer in mehreren Gruppen ist, steht in jeder davon.
+      Eigenen Urlaub stornieren: auf den Eintrag klicken. ${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
       ? " Klick auf ein leeres Feld trägt für diese Person an diesem Tag Urlaub, Krankheit o. Ä. ein; Klick auf den Namen öffnet das Urlaubskonto." : ""}`
       : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});

@@ -1221,6 +1221,28 @@ def antrag_pdf(absence_id: int, user: CurrentUser = Depends(current_user),
     return _pdf(absence_request_pdf(d), f"Antrag_{name}_{d['start_date']}.pdf")
 
 
+def _calendar_groups(c, user: CurrentUser, visible_ids: list[int]) -> list[dict]:
+    """Blöcke des Kalenders: eigene Gruppe(n), Partner, übrige Gruppen, ohne Gruppe.
+
+    Wer in mehreren Gruppen ist, steht in jeder davon – sonst wäre die Übersicht einer Gruppe
+    unvollständig. Aus demselben Grund stehen Partner auch in den Gruppen, denen sie angehören.
+    """
+    members: dict[int, set[int]] = {}
+    for r in c.execute("SELECT group_id, user_id FROM org_group_members"):
+        members.setdefault(r["group_id"], set()).add(r["user_id"])
+    partners = {r["id"] for r in c.execute("SELECT id FROM users WHERE role = 'partner'")}
+    blocks = [("Partner", partners, user.id in partners)]
+    for g in c.execute("SELECT id, name FROM org_groups ORDER BY name COLLATE NOCASE"):
+        ids = members.get(g["id"], set())
+        blocks.append((g["name"], ids, user.id in ids))
+    blocks.sort(key=lambda b: not b[2])   # stabil: eigene zuerst, sonst Reihenfolge wie oben
+    grouped = partners.union(*members.values())
+    blocks.append(("Ohne Gruppe", set(visible_ids) - grouped, False))
+    out = [{"name": name, "own": own, "user_ids": [i for i in visible_ids if i in ids]}
+           for name, ids, own in blocks]
+    return [b for b in out if b["user_ids"]]
+
+
 @router.get("/vacation/calendar")
 def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
              user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
@@ -1231,6 +1253,7 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     „Urlaub“ oder „abwesend“ (Krankheit, Sonderurlaub usw. neutral). Urlaubsanspruch und
     Resturlaub anderer stehen hier nie (Alexanders Wunsch, 04.12.2026; ersetzt die
     Beschränkung auf Gruppen mit Untergrenze vom 03.12.2026).
+    „groups“ gliedert die Personen nach Gruppen, die eigene zuerst (Wunsch vom 23.12.2026).
     """
     first, last = month_range(monat)
     boss = user.sees_all
@@ -1293,11 +1316,13 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                 continue
             out_users.append({"id": u["id"], "display_name": u["display_name"], "cells": cells,
                               "workdays": workdays, "specials": special_cells})
+        groups = _calendar_groups(c, user, [u["id"] for u in out_users])
     days = [{"date": d.isoformat(), "weekday": d.weekday(), "holiday": holiday_name(d),
              "special": (specials.get(d.isoformat()) or {}).get("name"),
              "special_factor": (specials.get(d.isoformat()) or {}).get("target_factor")}
             for d in iter_dates(first, last)]
-    return {"month": monat, "days": days, "users": out_users, "full": boss}
+    return {"month": monat, "days": days, "users": out_users, "groups": groups,
+            "full": boss}
 
 
 # ------------------------------------------------------------- PDF-Fassungen

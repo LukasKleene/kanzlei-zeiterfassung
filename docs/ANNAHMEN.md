@@ -664,3 +664,11 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     die Anwesenheits-Ampel bleiben unberührt.
 130. **Anwesenheit:** Eine nach Uhrzeit begrenzte Vertretung zählt auf der Seite „Anwesenheit“ nur
     in dieser Zeit in der vertretenen Gruppe, in der Mittagspause gelten alle des Tages.
+
+## Kalender nach Gruppen (0.2.59)
+
+131. **Abwesenheitskalender nach Gruppen** (Wunsch vom 23.12.2026), am Bildschirm, im Ausdruck und
+    im PDF: zuerst die eigene(n) Gruppe(n), dann Partner, die übrigen Gruppen alphabetisch,
+    zuletzt „Ohne Gruppe“. Wer in mehreren Gruppen ist, steht in jeder davon; Partner stehen im
+    Block „Partner“ und zusätzlich in Gruppen, denen sie angehören. Alle sehen weiterhin alle
+    Personen; was bei anderen angezeigt wird (nur Genehmigtes, ohne Grund), bleibt unverändert.

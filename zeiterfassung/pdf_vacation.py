@@ -202,7 +202,8 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
     bottom = MARGIN + 26 + 22 + 10 * note_lines
     # Zeilenhöhe so wählen, dass möglichst alle Personen auf eine Seite passen
     avail = pdf.h - MARGIN - 62 - head_h - 2 - bottom
-    row_h = max(10.0, min(15.0, avail / (len(cal["users"]) + 1)))
+    n_rows = sum(len(g["user_ids"]) + 1 for g in cal["groups"])   # +1: Zeile mit Gruppenname
+    row_h = max(10.0, min(15.0, avail / (n_rows + 1)))
 
     def cell(x: float, y: float, code: str, label: str, pending: bool = False) -> None:
         bg, fg = CAL_COLORS.get(code, CAL_COLORS["abwesend"])
@@ -226,14 +227,27 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
                      7, bold=True, align="center", gray=g)
         return y - head_h - 2
 
+    def group_head(y: float, g: dict, continued: bool = False) -> float:
+        top_y = y + row_h / 2 + 1
+        pdf.rect(x0, top_y - row_h, x1 - x0, row_h, 0, rgb=BEIGE_LIGHT)
+        label = g["name"] + (" (Fortsetzung)" if continued else "")
+        pdf.text_rgb(x0 + 4, y, fit(label, 8, x1 - x0 - 8), 8, MOSS, bold=True)
+        return y - row_h
+
     page = 1
     y = table_head(_header(pdf, title, sub, kanzlei))
-    for u in cal["users"]:
-        if y - row_h < bottom:
+    users = {u["id"]: u for u in cal["users"]}
+    rows = [(g, i, users[uid]) for g in cal["groups"] for i, uid in enumerate(g["user_ids"])]
+    for g, i_in_group, u in rows:
+        # Gruppenname nie allein am Seitenende: Platz für ihn und die erste Person verlangen
+        if y - row_h * (2 if i_in_group == 0 else 1) < bottom:
             _footer(pdf)
             pdf.new_page()
             page += 1
             y = table_head(_header(pdf, title, sub, kanzlei, page))
+            y = group_head(y, g, continued=i_in_group > 0)
+        elif i_in_group == 0:
+            y = group_head(y, g)
         top_y = y + row_h / 2 + 1
         pdf.text(x0 + 4, y, fit(u["display_name"], 8, name_w - 8), 8)
         workdays = set(u.get("workdays") or [])

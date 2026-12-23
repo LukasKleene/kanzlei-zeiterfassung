@@ -58,7 +58,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Urlaub wird nicht als Urlaub gezählt (§ 9 BUrlG).
 - Urlaub, Krankheit usw. **erfüllen die Sollzeit** im Überstundenkonto; Überstundenabbau mindert das Konto.
 - **Partner-Ansichten**: offene Anträge, Jahresübersicht aller Personen (Anspruch, Übertrag,
-  genommen, geplant, beantragt, Rest, Krankheitstage), Abwesenheitskalender je Monat.
+  genommen, geplant, beantragt, Rest, Krankheitstage), Abwesenheitskalender je Monat, nach Gruppen gegliedert.
 - Feiertage NRW und Sondertage zählen nicht als Urlaubstage (Heiligabend als halber Tag = ½ Urlaubstag).
 
 Vorbereitet für Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL.md](docs/DATENMODELL.md).

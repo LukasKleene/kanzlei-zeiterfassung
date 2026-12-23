@@ -436,7 +436,8 @@ def test_vacation_pdfs_break_onto_more_pages(app, make_user):
     paula, _ = make_user("paula", role="partner")
     cal = paula.get("/api/vacation/calendar?monat=2027-01").json()
     rows = paula.get("/api/vacation/overview?jahr=2027").json()
-    cal["users"] = cal["users"] * 40
+    for g in cal["groups"]:
+        g["user_ids"] = g["user_ids"] * 40
     rows = rows * 60
     assert vacation_calendar_pdf(cal, "K", {}).count(b"/Type /Page ") >= 2
     assert vacation_overview_pdf(rows, 2027, "K", {}).count(b"/Type /Page ") >= 2
