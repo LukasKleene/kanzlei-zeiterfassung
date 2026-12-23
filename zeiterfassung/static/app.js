@@ -944,7 +944,7 @@ const ACTIONS = {
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
-  gruppe: "Gruppe", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
+  gruppe: "Gruppe", urlaubsvertretung: "Urlaubsvertretung", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
   datensicherung: "Datensicherung", ueberstundenkonto: "Überstundenkonto", datenbestand: "Datenbestand",
 };
 const FIELD_LABELS = {
@@ -970,7 +970,7 @@ const FIELD_LABELS = {
   kommentar: "Bemerkung", year: "Jahr", days: "Tage", mitglieder: "Mitglieder", max_absent: "höchstens abwesend",
   min_present: "mindestens anwesend", weekly_minutes: "Std./Woche", rule_type: "Regel", group_id: "Gruppe", text: "Text",
   urlaub_verfall_stichtag: "Verfall Resturlaub (MM-TT)", datum: "Datum", korrektur_werktage: "Korrektur rückwirkend (Werktage)",
-  angrenzend: "angrenzender Abschnitt", fixed_times: "feste Zeiten", workdays: "feste Arbeitstage",
+  angrenzend: "angrenzender Abschnitt", vertretung_noetig: "Vertretung nötig", vertretungsberechtigt: "vertretungsberechtigt", fixed_times: "feste Zeiten", workdays: "feste Arbeitstage",
 };
 const MINUTE_FIELDS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "minutes", "weekly_minutes"]);
 const HIDDEN_FIELDS = new Set(["id", "created_at", "created_by", "user_id", "password_hash"]);
@@ -1520,14 +1520,15 @@ function bindAutoStart(box, dateInput) {
 }
 
 async function viewAdminPerson(id) {
-  const [users, schedules, bookings] = await Promise.all([
+  const [users, schedules, bookings, personSubs] = await Promise.all([
     api("GET", "/api/admin/users"), api("GET", `/api/admin/users/${id}/schedules`),
-    api("GET", `/api/admin/users/${id}/bookings`)]);
+    api("GET", `/api/admin/users/${id}/bookings`), api("GET", "/api/person-substitutions")]);
   const u = users.find((x) => x.id === id);
   if (!u) throw new Error("Person nicht gefunden.");
   if (u.deleted_at) { app.innerHTML = `<p><a href="#/verwaltung">← Personen</a></p><div class="info">${esc(u.display_name)} ist gelöscht.
     Wiederherstellen unter Verwaltung › Personen › Gelöschte Personen.</div>`; return; }
   const KINDS = { startsaldo: "Startsaldo", auszahlung: "Auszahlung", verfall: "Verfall", korrektur: "Korrektur" };
+  const psub = personSubs.find((s) => s.user_id === id) || null;
   app.innerHTML = `
     <p><a href="#/verwaltung">← Personen</a></p>
     <h1>${esc(u.display_name)}</h1>
@@ -1557,6 +1558,12 @@ async function viewAdminPerson(id) {
           <button type="button" data-enter-abs data-user="${u.id}" data-type="urlaub">Urlaub/Krankheit eintragen</button>
           ${u.id !== state.me.id ? `<button type="button" class="danger" id="delperson">Person löschen …</button>` : ""}</div>
       </form>
+    </div>
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Urlaubsvertretung</h2><span class="spacer"></span>
+        <button id="psub">${psub ? "Ändern …" : "Vertretung eintragen …"}</button></div>
+      ${psub ? `<p style="margin-bottom:0">Braucht bei jedem Antrag eine Vertretung. Vertreten dürfen: <b>${personSubText(psub)}</b></p>`
+        : `<p class="muted" style="margin-bottom:0">Braucht keine eigene Vertretung. Es gelten nur die Einstellungen der Gruppen.</p>`}
     </div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Sollzeit-Modelle</h2><span class="spacer"></span><button id="addsched">+ Neues Modell ab Datum</button></div>
@@ -1590,6 +1597,7 @@ async function viewAdminPerson(id) {
         : `<p class="muted">Keine Buchungen.</p>`}
     </div>`;
   const reload = () => viewAdminPerson(id);
+  $("#psub").onclick = () => personSubDialog({ person: u, current: psub, people: users.filter((x) => !x.deleted_at), reload });
   $("#stamm").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -2262,7 +2270,7 @@ function substituteChoiceHtml(need, choices) {
 function substituteBoxHtml(need, choices) {
   const todo = need.slots.filter((sl) => sl.status !== "bestaetigt" && sl.people.length);
   if (!todo.length && !need.slots.some((sl) => sl.status || (sl.parts || []).length)) {
-    return `<div class="hint" style="margin-top:.5rem">Für diesen Antrag ist eine Vertretung aus „${esc(need.group)}“ nötig, aber in den betroffenen
+    return `<div class="hint" style="margin-top:.5rem">Für diesen Antrag ist eine Vertretung nötig (${esc(need.group)}), aber in den betroffenen
       Zeiten (${esc(need.days_text)}) ist niemand da, der vertreten könnte. Der Antrag geht mit diesem Hinweis direkt an die Partner.</div>`;
   }
   const rows = need.slots.map((sl, i) => {
@@ -2292,7 +2300,7 @@ function substituteBoxHtml(need, choices) {
   const many = todo.length > 1;
   return `<div class="card" style="margin:.6rem 0 0;padding:.7rem">
     <b>Vertretung nötig</b>
-    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss eine Vertretung bestätigen, dass sie da ist: eine Person für die ganze Zeit
+    <p class="small" style="margin:.2rem 0 .5rem">Für „${esc(need.group)}“ muss eine Vertretung bestätigen, dass sie da ist: eine Person für die ganze Zeit
       oder nach Uhrzeit aufgeteilt, z. B. vormittags und nachmittags verschiedene. Leeres „von“ heißt ab Arbeitsbeginn, leeres „bis“ bis Arbeitsende.
       Für die Mittagspause (${esc(need.lunch.join("–"))} Uhr) ist keine Vertretung nötig.
       Der Antrag geht erst an die Partner, wenn alle Angefragten selbst bestätigt haben.</p>
@@ -3249,11 +3257,53 @@ async function viewVacSpecialDays() {
   });
 }
 
+/* Urlaubsvertretung direkt bei der Person (Personenseite und Gruppen & Regeln).
+   current: Eintrag aus /api/person-substitutions oder null; person fest oder (null) auszuwählen. */
+function personSubDialog({ person, current, people, taken = [], reload }) {
+  const active = people.filter((p) => p.active);
+  const on = new Set((current?.substitutes || []).map((s) => s.id));
+  const shown = people.filter((p) => p.active || on.has(p.id));
+  const dlg = openDialog({
+    title: person ? `Urlaubsvertretung: ${person.display_name}` : "Urlaubsvertretung für eine Person",
+    body: `${person ? "" : `<label>Person<select name="person" required><option value="">– bitte wählen –</option>
+        ${active.filter((p) => !taken.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.display_name)}</option>`).join("")}</select></label>`}
+      <p class="muted small" style="margin-top:0">Bei jedem genehmigungspflichtigen Antrag dieser Person (z. B. Urlaub) muss eine der hier
+        angekreuzten Personen die Vertretung selbst bestätigen. Erst dann geht der Antrag an die Partner. Die Gruppen spielen dafür keine Rolle.</p>
+      <div class="label-like">Wer darf vertreten?</div>
+      <div class="checklist">${shown.map((p) => `<label class="check" data-psub="${p.id}" ${person?.id === p.id ? "hidden" : ""}><input type="checkbox" name="ps" value="${p.id}"
+        ${on.has(p.id) ? "checked" : ""}> ${esc(p.display_name)}${p.active ? "" : " (inaktiv)"}</label>`).join("")}</div>
+      ${current?.required ? `<p><button type="button" class="link danger" data-nosub>Keine Vertretung mehr nötig</button></p>` : ""}`,
+    onSubmit: async (f) => {
+      const uid = person ? person.id : +f.person.value;
+      if (!uid) throw new Error("Bitte eine Person auswählen.");
+      const ids = $$("input[name=ps]:checked", f).map((x) => +x.value).filter((x) => x !== uid);
+      await api("PUT", `/api/person-substitutions/${uid}`, { required: true, substitute_ids: ids });
+      toast("Gespeichert.");
+      reload();
+    },
+  });
+  const sel = $("select[name=person]", dlg);
+  if (sel) sel.onchange = () => $$("[data-psub]", dlg).forEach((l) => { l.hidden = l.dataset.psub === sel.value; });
+  const off = $("[data-nosub]", dlg);
+  if (off) off.onclick = async () => {
+    try {
+      await api("PUT", `/api/person-substitutions/${person.id}`, { required: false });
+      dlg.close(); toast("Gespeichert."); reload();
+    } catch (ex) { const err = $(".error", dlg); err.textContent = ex.message; err.hidden = false; }
+  };
+}
+const personSubText = (s) => {
+  const act = s.substitutes.filter((x) => x.active);
+  return act.length ? act.map((x) => esc(x.display_name)).join(", ")
+    : `<span class="badge warn">niemand – Anträge gehen ohne Vertretung an die Partner</span>`;
+};
+
 /* Partner/Verwaltung: Gruppen und Prüfregeln */
 const SUB_MODE_LABEL = { keine: "nein", knapp: "nur wenn sonst zu wenige aus der Gruppe da sind", immer: "bei jedem Antrag" };
 async function viewVacGroups() {
-  const [groups, rules, types, people, partners] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
-    api("GET", "/api/check-rules/types"), api("GET", "/api/people"), api("GET", "/api/partner-calendar"), refreshPendingCount()]);
+  const [groups, rules, types, people, partners, personSubs] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
+    api("GET", "/api/check-rules/types"), api("GET", "/api/people"), api("GET", "/api/partner-calendar"),
+    api("GET", "/api/person-substitutions"), refreshPendingCount()]);
   const calState = (x) => x.hide_in_calendar ? `<span class="badge">ausgeblendet</span>` : `<span class="muted">sichtbar</span>`;
   const hideField = (x) => `<div class="label-like">Kalender</div>
       <label class="check"><input type="checkbox" name="hide_in_calendar" ${x?.hide_in_calendar ? "checked" : ""}> Urlaub dieser Gruppe nicht im Kalender anzeigen</label>
@@ -3282,6 +3332,14 @@ async function viewVacGroups() {
           <td class="small">${calState(g)}</td>
           <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>
       ${groups.length ? "" : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
+    </div>
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Urlaubsvertretung für einzelne Personen</h2><span class="spacer"></span><button id="addpsub">+ Person</button></div>
+      <p class="muted small">Diese Personen brauchen bei jedem Antrag eine Vertretung, unabhängig von ihren Gruppen. Eine eigene Gruppe ist dafür nicht nötig.</p>
+      ${personSubs.length ? `<table><thead><tr><th>Person</th><th>darf vertreten</th><th></th></tr></thead><tbody>
+        ${personSubs.map((s) => `<tr><td><b>${esc(s.display_name)}</b></td><td>${personSubText(s)}</td>
+          <td style="white-space:nowrap"><button class="link" data-editpsub="${s.user_id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Niemand eingetragen.</p>`}
     </div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Weitere Prüfregeln</h2><span class="spacer"></span><button id="addrule">+ Regel</button></div>
@@ -3333,6 +3391,11 @@ async function viewVacGroups() {
     },
   });
   $("#addgroup").onclick = () => groupDialog(null);
+  $("#addpsub").onclick = () => personSubDialog({ people, taken: personSubs.map((s) => s.user_id), reload: viewVacGroups });
+  $$("[data-editpsub]").forEach((b) => b.onclick = () => {
+    const s = personSubs.find((x) => x.user_id === +b.dataset.editpsub);
+    personSubDialog({ person: { id: s.user_id, display_name: s.display_name }, current: s, people, reload: viewVacGroups });
+  });
   $("#editpartners").onclick = () => openDialog({
     title: "Partner im Kalender",
     body: hideField(partners),

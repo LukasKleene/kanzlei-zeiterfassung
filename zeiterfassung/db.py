@@ -527,6 +527,17 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE org_groups ADD COLUMN hide_in_calendar INTEGER NOT NULL DEFAULT 0;
     """,
+    # ------------------------------------------------------------------ 19
+    # Urlaubsvertretung direkt bei der Person (ohne eigens angelegte Gruppe): Braucht die
+    # Person bei jedem Antrag eine Vertretung, und wer darf sie vertreten?
+    """
+    ALTER TABLE users ADD COLUMN needs_substitute INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE user_substitutes (
+        user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        substitute_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, substitute_id)
+    );
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

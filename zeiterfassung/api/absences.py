@@ -464,7 +464,7 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
             ids = cands if ch.all else list(dict.fromkeys(ch.ids))
             if not ids or set(ids) - set(cands):
                 raise HTTPException(400, f"Für {slot_text(day, part)} kommt die gewählte Person "
-                                         "nicht infrage (nicht in der Gruppe oder selbst nicht da).")
+                                         "nicht infrage (nicht vertretungsberechtigt oder selbst nicht da).")
             new.append((sl, part, ids, ch.all or len(ids) > 1))
         for part in open_parts(span, covered, tuple(sl["work"])):
             cands, text = _cands(sl, part), slot_text(day, part)
@@ -477,11 +477,11 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
                 new.append((sl, part, cands, True))
             elif sub_id is not None:
                 if sub_id not in cands:
-                    raise HTTPException(400, "Die gewählte Person gehört nicht zur Gruppe oder ist "
+                    raise HTTPException(400, "Die gewählte Person darf nicht vertreten oder ist "
                                              f"nicht da ({text}).")
                 new.append((sl, part, [sub_id], False))
             else:
-                raise HTTPException(400, f"In „{need['group']}“ muss eine Vertretung bestätigen. "
+                raise HTTPException(400, f"Für „{need['group']}“ muss eine Vertretung bestätigen. "
                                          f"Bitte für {text} eine Person auswählen oder offen "
                                          "anfragen.")
     for old in existing:

@@ -684,3 +684,18 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Wer mehreren Gruppen angehört, fehlt in allen, sobald eine davon ausgeblendet ist. Auch
       Mitglieder der ausgeblendeten Gruppe sehen einander nicht.
     - Antragsprüfung, Vertretung und Anwesenheit bleiben unverändert.
+
+## Urlaubsvertretung direkt bei der Person (0.2.61)
+
+133. **Vertretungspflicht für einzelne Personen** (Wunsch Alexander 23.12.2026), ohne dafür eine
+    Gruppe anzulegen: einstellbar auf der Personenseite (Verwaltung) und unter Urlaub › Gruppen &
+    Regeln (Partner und Verwaltung). Eingetragen wird, wer vertreten darf (mindestens eine Person,
+    aus der ganzen Kanzlei, auch Partner).
+    - Gilt wie die Gruppeneinstellung „bei jedem Antrag“ für alle genehmigungspflichtigen
+      Abwesenheiten, nicht für Krankheit. Die Vertretung bestätigt wie bisher selbst.
+    - Verlangt zusätzlich eine Gruppe eine Vertretung, reicht eine gemeinsame Zusage; zur Auswahl
+      stehen dann die Berechtigten der Person und der Gruppe.
+    - Ist an den Tagen niemand der Berechtigten da, geht der Antrag mit Hinweis an die Partner.
+    - Für die Mindestbesetzung einer Gruppe zählt eine solche Vertretung nur, wenn sie dort
+      Mitglied oder vertretungsberechtigt ist.
+    - Bestehende Hilfsgruppen werden nicht automatisch umgestellt oder gelöscht.
