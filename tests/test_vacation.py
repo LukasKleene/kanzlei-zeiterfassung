@@ -224,6 +224,22 @@ def test_employee_cancels_own_approved_vacation(make_user):
                for n in paula.get("/api/notifications").json()["items"])
 
 
+def test_cancel_reason_only_required_for_others(make_user):
+    mia, _ = make_user("mia")
+    paula, _ = make_user("paula", role="partner")
+    a = req(mia, "2027-05-03", "2027-05-04").json()
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    assert mia.post(f"/api/absences/{a['id']}/cancel", {"reason": None}).status_code == 200
+    n = next(n for n in paula.get("/api/notifications").json()["items"] if "storniert" in n["title"])
+    assert not n["body"]
+    assert any(e["action"] == "storniert" for e in paula.get("/api/audit").json())
+    b = req(mia, "2027-06-07", "2027-06-08").json()
+    assert mia.post(f"/api/absences/{b['id']}/cancel", {}).status_code == 200      # offener Antrag
+    d = req(mia, "2027-06-14", "2027-06-15").json()
+    assert paula.post(f"/api/absences/{d['id']}/cancel", {"reason": " "}).status_code == 422
+    assert paula.post(f"/api/absences/{d['id']}/cancel", {"reason": "Irrtum"}).status_code == 200
+
+
 def test_partner_enters_for_employee_directly_approved(make_user):
     mia, mia_id = make_user("mia")
     otto, _ = make_user("otto")

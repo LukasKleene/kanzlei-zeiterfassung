@@ -74,6 +74,10 @@ class CancelIn(BaseModel):
     reason: str = Field(..., min_length=3, max_length=500)
 
 
+class AbsenceCancelIn(BaseModel):
+    reason: str | None = Field(None, max_length=500)   # Pflicht nur bei Einträgen anderer
+
+
 class ExpiryItem(BaseModel):
     user_id: int
     decision: str = Field(..., pattern="^(hinweisen|nicht_melden)$")
@@ -674,16 +678,18 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
 
 
 @router.post("/absences/{absence_id}/cancel")
-def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_user),
+def cancel(absence_id: int, data: AbsenceCancelIn, user: CurrentUser = Depends(current_user),
            db: Database = Depends(get_db)):
     """Zurückziehen bzw. stornieren.
 
     Annahme: Die Person selbst kann offene Anträge jederzeit zurückziehen, selbst erfasste
     Krankheit korrigieren und genehmigte Abwesenheiten stornieren, solange sie noch nicht
     begonnen haben (die Partner werden informiert). Partner und Verwaltung dürfen alles
-    stornieren.
+    stornieren. Eine Begründung ist bei eigenen Einträgen freiwillig; wer den Eintrag einer
+    anderen Person storniert, muss ihn begründen.
     """
     today = local_today().isoformat()
+    reason = (data.reason or "").strip() or None
     with db.tx() as c:
         row = _get(c, absence_id)
         own = row["user_id"] == user.id
@@ -697,22 +703,24 @@ def cancel(absence_id: int, data: CancelIn, user: CurrentUser = Depends(current_
                     and row["start_date"] <= today):
                 raise HTTPException(403, "Bereits begonnene genehmigte Abwesenheiten kann nur "
                                          "ein Partner oder die Verwaltung ändern.")
+        if not own and len(reason or "") < 3:
+            raise HTTPException(422, "Bitte kurz begründen.")
         _check_locked(c, date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"]))
         c.execute("UPDATE absences SET status = 'storniert' WHERE id = ?", (absence_id,))
         new = _get(c, absence_id)
         audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
                   entity_id=absence_id, action="storniert", old=_audit_view(row),
-                  new=_audit_view(new), reason=data.reason.strip())
+                  new=_audit_view(new), reason=reason)
         resolve(c, _ref(absence_id))
         title = f"{row['type_label']} {_period(row)} von {row['user_name']} storniert"
         if own:
             if row["status"] == "genehmigt" and row["needs_approval"] or row["status"] == "beantragt":
                 notify(c, partner_ids(c, exclude=user.id), kind="storniert", title=title,
-                       body=data.reason.strip(), link=_cal_link(row))
+                       body=reason, link=_cal_link(row))
         else:
             notify(c, [row["user_id"]], kind="storniert",
                    title=f"{user.display_name} hat storniert: {row['type_label']} {_period(row)}",
-                   body=data.reason.strip(), link=_own_link(row))
+                   body=reason, link=_own_link(row))
         whom: set[int] = set()
         for r in _slots(c, absence_id):
             if r["status"] == "bestaetigt":

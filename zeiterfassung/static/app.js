@@ -1970,11 +1970,12 @@ function cancelDialog(a, onDone) {
     title: open ? "Antrag zurückziehen" : a.type_code === "urlaub" ? "Urlaub stornieren" : "Abwesenheit stornieren",
     body: `<p><b>${esc(a.type_label)}, ${esc(period(a))}</b>${own ? "" : `<br>${esc(a.user_name)}`}</p>
       ${notes.length ? `<p class="muted small">${notes.join(" ")}</p>` : ""}
-      <label>Begründung (wird protokolliert)<input name="reason" required minlength="3" maxlength="500"></label>`,
+      <label>Begründung ${own ? "(freiwillig)" : "(wird protokolliert)"}<input name="reason" ${own ? "" : `required minlength="3"`} maxlength="500"></label>`,
     submitLabel: open ? "Zurückziehen" : "Stornieren", danger: true,
     onSubmit: async (f) => {
-      if (f.reason.value.trim().length < 3) throw new Error("Bitte kurz begründen.");
-      await api("POST", `/api/absences/${a.id}/cancel`, { reason: f.reason.value.trim() });
+      const reason = f.reason.value.trim();
+      if (!own && reason.length < 3) throw new Error("Bitte kurz begründen.");
+      await api("POST", `/api/absences/${a.id}/cancel`, { reason: reason || null });
       toast(open ? "Antrag zurückgezogen." : "Storniert.");
       onDone();
     },
