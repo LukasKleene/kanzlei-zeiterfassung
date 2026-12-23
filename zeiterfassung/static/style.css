@@ -255,6 +255,10 @@ table.cal { border-collapse: collapse; font-size: .82rem; }
 table.cal th, table.cal td { padding: .2rem .1rem; text-align: center; border: 1px solid var(--line); min-width: 1.7rem; }
 table.cal th { text-transform: none; letter-spacing: 0; font-size: .72rem; line-height: 1.15; }
 table.cal td.name { text-align: left; white-space: nowrap; padding: .2rem .5rem; position: sticky; left: 0; background: var(--card); }
+table.cal tr.group th { text-align: left; padding: .4rem .5rem; font-size: .85rem; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+table.cal tr.group th > span { position: sticky; left: .5rem; }
+table.cal .own-group tr.group th { background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
 table.cal .we { background: color-mix(in srgb, var(--muted) 14%, transparent); }
 table.cal .today { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cal-cell { display: inline-block; min-width: 1.45rem; padding: .05rem .15rem; border-radius: 4px; font-weight: 600; font-size: .75rem; }

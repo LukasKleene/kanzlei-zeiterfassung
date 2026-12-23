@@ -45,3 +45,32 @@ def test_rejected_notification_links_to_year(make_user):
     n = anna.get("/api/notifications").json()["items"][0]
     assert n["link"] == "#/urlaub?jahr=2027"
     assert _cells(paula, "2027-03", a["user_id"]) == {}
+
+
+def _groups(api, monat="2027-03"):
+    cal = api.get(f"/api/vacation/calendar?monat={monat}").json()
+    names = {u["id"]: u["display_name"] for u in cal["users"]}
+    return [(g["name"], g["own"], [names[i] for i in g["user_ids"]]) for g in cal["groups"]]
+
+
+def test_calendar_split_by_group_own_first(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    carl, carl_id = make_user("carl")
+    otto, _ = make_user("otto")
+    paula, paula_id = make_user("paula", role="partner")
+    for name, ids in (("Empfang", [anna_id, bert_id]), ("Sekretariat", [bert_id, carl_id, paula_id]),
+                      ("Leer", [])):
+        assert paula.post("/api/org-groups", {"name": name, "member_ids": ids}).status_code == 200
+
+    empfang, sekretariat = ["Anna", "Bert"], ["Bert", "Carl", "Paula"]
+    # eigene Gruppe zuerst; wer in mehreren Gruppen ist, steht in jeder; leere Gruppen fehlen
+    assert _groups(carl) == [("Sekretariat", True, sekretariat), ("Partner", False, ["Paula"]),
+                             ("Empfang", False, empfang), ("Ohne Gruppe", False, ["Otto"])]
+    assert _groups(bert)[:2] == [("Empfang", True, empfang), ("Sekretariat", True, sekretariat)]
+    assert [g[0] for g in _groups(otto)] == ["Partner", "Empfang", "Sekretariat", "Ohne Gruppe"]
+    assert [g[:2] for g in _groups(paula)][:3] == [("Partner", True), ("Sekretariat", True),
+                                                   ("Empfang", False)]
+
+    pdf = carl.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert pdf.index(b"(Sekretariat)") < pdf.index(b"(Empfang)") < pdf.index(b"(Ohne Gruppe)")
