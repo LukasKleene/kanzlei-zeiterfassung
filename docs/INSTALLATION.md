@@ -52,15 +52,12 @@ viele Jahre.
 3. Im entpackten Ordner **`Zeiterfassung installieren.cmd` doppelklicken** und die
    Windows-Nachfrage nach Administratorrechten mit „Ja“ bestätigen.
 
-**Oder alles in einem Schritt:** PowerShell als Administrator öffnen und diesen Block einfügen.
-Er lädt die aktuelle Version herunter, entpackt und installiert sie (auch als Update geeignet):
+**Oder alles in einem Schritt:** PowerShell als Administrator öffnen und diese Zeile einfügen.
+Sie lädt die aktuelle Version herunter, entpackt und installiert sie (auch als Update geeignet).
+Die Zeile steht auch in `Installationsbefehl.txt`:
 
 ```powershell
-$z = "$env:TEMP\kanzlei-zeiterfassung"
-Remove-Item $z -Recurse -Force -ErrorAction SilentlyContinue
-Invoke-WebRequest https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip -OutFile "$z.zip" -UseBasicParsing
-Expand-Archive "$z.zip" $z -Force
-powershell -ExecutionPolicy Bypass -File "$z\kanzlei-zeiterfassung-main\deploy\windows\installieren.ps1"
+$z="$env:TEMP\kanzlei-zeiterfassung"; Remove-Item $z -Recurse -Force -ErrorAction SilentlyContinue; Invoke-WebRequest https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip -OutFile "$z.zip" -UseBasicParsing; Expand-Archive "$z.zip" $z -Force; powershell -ExecutionPolicy Bypass -File "$z\kanzlei-zeiterfassung-main\deploy\windows\installieren.ps1"
 ```
 
 Anderer Installationsordner oder Port: `installieren.ps1` von Hand mit `-Ziel D:\Zeiterfassung`
@@ -75,6 +72,7 @@ Das Skript erledigt:
   Rechner aus dem eigenen Subnetz,
 - schaltet **Standby und Ruhezustand** im Netzbetrieb ab,
 - schränkt den Datenordner auf Administratoren und SYSTEM ein,
+- legt die Textdatei **„Zeiterfassung Installationsbefehl“** (Befehl zum Kopieren) auf den Desktop,
 - legt auf Desktop und im Startmenü das Symbol **„Zeiterfassung aktualisieren“** an,
 - startet den Server und prüft, ob er antwortet.
 
@@ -140,6 +138,10 @@ im Browser prüfen.
 
 1. Auf dem Server das Symbol **„Zeiterfassung aktualisieren“** doppelklicken (Desktop oder Startmenü).
 2. Windows-Nachfrage nach Administratorrechten mit „Ja“ bestätigen.
+
+**Oder mit dem Befehl:** Textdatei **„Zeiterfassung Installationsbefehl“** auf dem Desktop öffnen, die
+Zeile kopieren und in PowerShell (Administrator) einfügen. Dieselbe Datei liegt als
+`Installationsbefehl.txt` auch in `C:\Kanzlei-Zeiterfassung`. Der Befehl ist immer derselbe.
 
 Mehr ist nicht nötig: Das Symbol lädt die neueste Version herunter und installiert sie. Ist schon
 die neueste Version installiert, meldet es das und ändert nichts. Während des Updates ist die

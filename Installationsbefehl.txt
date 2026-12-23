@@ -1,0 +1,10 @@
+﻿ZEITERFASSUNG INSTALLIEREN ODER AKTUALISIEREN
+
+1. Mit rechts auf das Startmenü klicken und "Terminal (Administrator)" oder
+   "PowerShell (Administrator)" öffnen.
+2. Diese Zeile vollständig kopieren, dort einfügen und Enter drücken:
+
+$z="$env:TEMP\kanzlei-zeiterfassung"; Remove-Item $z -Recurse -Force -ErrorAction SilentlyContinue; Invoke-WebRequest https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip -OutFile "$z.zip" -UseBasicParsing; Expand-Archive "$z.zip" $z -Force; powershell -ExecutionPolicy Bypass -File "$z\kanzlei-zeiterfassung-main\deploy\windows\installieren.ps1"
+
+Der Befehl ist immer derselbe. Er lädt die neueste Version herunter und installiert sie.
+Daten und Einstellungen bleiben erhalten.

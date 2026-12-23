@@ -21,6 +21,7 @@
      jedem Systemstart automatisch startet (und bei Absturz neu startet),
    - öffnet den Port in der Windows-Firewall (nur Domänen-/privates Netz, nur lokales Subnetz),
    - schaltet Standby/Ruhezustand im Netzbetrieb ab (der Server muss dauerhaft laufen),
+   - legt die Textdatei "Zeiterfassung Installationsbefehl" auf den Desktop,
    - legt auf Desktop und im Startmenü das Symbol "Zeiterfassung aktualisieren" an,
    - startet den Server und zeigt das erste Admin-Passwort an.
   Erneutes Ausführen aktualisiert das Programm; die Daten bleiben erhalten.
@@ -209,6 +210,12 @@ try {
 # Datenordner nur für Administratoren und SYSTEM
 icacls "$Ziel\daten" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($eigenesKonto) { icacls "$Ziel\daten" /grant:r "$($Konto):(OI)(CI)F" | Out-Null }
+
+# Textdatei mit dem Installationsbefehl zum Kopieren: im Programmordner und auf dem Desktop
+try {
+    Copy-Item -Force "$Quelle\Installationsbefehl.txt" "$Ziel\Installationsbefehl.txt"
+    Copy-Item -Force "$Quelle\Installationsbefehl.txt" (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Zeiterfassung Installationsbefehl.txt')
+} catch { Write-Host "Hinweis: Die Textdatei mit dem Installationsbefehl konnte nicht abgelegt werden: $($_.Exception.Message)" -ForegroundColor Yellow }
 
 # Symbol "Zeiterfassung aktualisieren": künftige Updates per Doppelklick. Der Ordner ist nur für
 # Administratoren beschreibbar, weil das Skript darin mit Administratorrechten läuft.
