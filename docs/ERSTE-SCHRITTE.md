@@ -38,6 +38,8 @@
 
 - **Übersicht**: wer gerade arbeitet, heutige Zeiten, Monatsdifferenz, Überstundenstand,
   Hinweise. Klick auf eine Person öffnet ihre Monatsansicht.
+- **Übersicht › Überstunden je Abteilung**: Überstunden je Gruppe und gesamt; Klick auf eine
+  Abteilung zeigt die Personen.
 - **Protokoll**: alle Korrekturen mit altem/neuem Wert, Zeitpunkt und Begründung; Filter nach
   Person und Zeitraum. Korrekturen an fremden Zeiten (durch die Verwaltung) sind mit „fremd“ markiert.
 

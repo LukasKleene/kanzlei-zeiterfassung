@@ -325,3 +325,6 @@ table.cal td.add:hover { background: color-mix(in srgb, var(--accent) 18%, trans
 table.cal td.add:hover::after { content: "+"; color: var(--muted); }
 table.cal td.name a { color: inherit; }
 @media print { .tabs-action, .enter-abs { display: none; } }
+
+/* Überstunden je Abteilung: aufgeklappte Personen */
+tr.member td:first-child { padding-left: 2rem; }

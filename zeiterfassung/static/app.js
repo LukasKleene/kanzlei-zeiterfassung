@@ -1054,14 +1054,66 @@ async function viewAudit() {
 }
 
 /* --------------------------------------------------------- Partner-Übersicht */
-async function viewPartner() {
+function partnerTabs(active) {
+  const t = [["#/partner", "Personen", "personen"], ["#/partner/abteilungen", "Überstunden je Abteilung", "abteilungen"]];
+  return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+}
+
+/* Überstunden je Gruppe (Abteilung) und gesamt; Klick auf eine Abteilung klappt die Personen auf */
+async function viewPartnerGroups() {
+  const { groups, total, without_schedule: without } = await api("GET", "/api/partner/ueberstunden");
+  const month = todayIso().slice(0, 7);
+  const num = (min, cls = "") => `<td class="num ${cls} ${signClass(min)}">${fmtSigned(min)}</td>`;
+  const stat = (label, min, note) => `<div class="card stat"><div class="label">${label}</div>
+    <div class="value ${signClass(min)}">${fmtSigned(min)}</div><div class="muted small">${note}</div></div>`;
+  app.innerHTML = `
+    <h1>Übersicht</h1>${partnerTabs("abteilungen")}
+    <div class="grid stats">
+      ${stat("Überstunden gesamt", total.balance, `${total.persons} ${total.persons === 1 ? "Person" : "Personen"}, Stand Ende letzter Woche`)}
+      ${stat("davon Plusstunden", total.plus, "alle Konten im Plus")}
+      ${stat("davon Minusstunden", total.minus, "alle Konten im Minus")}
+      ${stat("Dieser Monat", total.month_diff, "abgeschlossene Wochen")}
+    </div>
+    <div class="card table-wrap">
+      <table>
+        <thead><tr><th>Abteilung</th><th class="num">Personen</th><th class="num hide-sm">Dieser Monat</th>
+          <th class="num">Überstunden</th><th class="num hide-sm">Ø je Person</th></tr></thead>
+        <tbody>${groups.map((g, i) => `
+          <tr class="clickable" data-group="${i}">
+            <td><button class="link" aria-expanded="false"><span aria-hidden="true">▸</span> <b>${esc(g.name)}</b></button></td>
+            <td class="num">${g.persons}</td>${num(g.month_diff, "hide-sm")}
+            ${num(g.balance)}${num(g.average, "hide-sm")}</tr>
+          ${g.members.map((m) => `<tr class="clickable member" data-of="${i}" data-user="${m.id}" hidden>
+            <td>${esc(m.display_name)}</td><td></td>${num(m.month_diff, "hide-sm")}
+            ${num(m.balance)}<td class="hide-sm"></td></tr>`).join("")}`).join("")}
+          <tr class="weekrow"><td>Gesamt</td><td class="num">${total.persons}</td>
+            ${num(total.month_diff, "hide-sm")}${num(total.balance)}${num(total.average, "hide-sm")}</tr>
+        </tbody>
+      </table>
+      <p class="muted small">Stand Ende letzter Woche, Überstunden und Minusstunden sind verrechnet. Klick auf eine Abteilung zeigt
+        die Personen. Wer in mehreren Abteilungen ist, zählt in jeder davon, in der Gesamtsumme nur einmal.</p>
+      ${without.length ? `<p class="muted small">Ohne Sollzeit und deshalb nicht mitgerechnet: ${esc(without.join(", "))}.</p>` : ""}
+    </div>`;
+  $$("[data-group]").forEach((tr) => tr.onclick = () => {
+    const btn = $("button", tr), open = btn.getAttribute("aria-expanded") !== "true";
+    btn.setAttribute("aria-expanded", open);
+    $("span", btn).textContent = open ? "▾" : "▸";
+    $$(`[data-of="${tr.dataset.group}"]`).forEach((r) => { r.hidden = !open; });
+  });
+  $$("[data-user]").forEach((tr) => tr.onclick = () => {
+    location.hash = `#/zeiten?monat=${month}&user=${tr.dataset.user}`;
+  });
+}
+
+async function viewPartner(parts = []) {
+  if (parts[0] === "abteilungen") return viewPartnerGroups();
   const [list, corr] = await Promise.all([api("GET", "/api/partner/overview"),
     state.me.role === "partner" ? api("GET", "/api/korrekturantraege?status=beantragt") : Promise.resolve([])]);
   const openCorr = corr.filter((r) => r.can_decide).length;
   state.users = list.map((u) => ({ id: u.id, name: u.display_name }));
   const month = todayIso().slice(0, 7);
   app.innerHTML = `
-    <h1>Übersicht</h1>
+    <h1>Übersicht</h1>${partnerTabs("personen")}
     ${openCorr ? `<div class="hint"><a href="#/korrekturen">${openCorr === 1 ? "1 offener Korrekturantrag" : `${openCorr} offene Korrekturanträge`} – ansehen und entscheiden →</a></div>` : ""}
     <div class="card table-wrap">
       <table>

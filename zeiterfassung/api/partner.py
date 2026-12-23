@@ -49,6 +49,56 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
     return out
 
 
+@router.get("/partner/ueberstunden")
+def overtime_by_group(user: CurrentUser = Depends(partner_or_admin),
+                      db: Database = Depends(get_db)):
+    """Überstunden je Gruppe (Abteilung) und für die ganze Kanzlei.
+
+    Wer in mehreren Gruppen ist, zählt in jeder davon, in der Gesamtsumme aber nur einmal.
+    Partner stehen wie in der Personenliste in einem eigenen Block. Personen ohne
+    Sollzeit-Modell bleiben außen vor: Ohne Soll wäre ihre ganze Arbeitszeit „Überstunden“."""
+    today = local_today()
+    first, last = month_range(today.strftime("%Y-%m"))
+    people, without_schedule = [], []
+    groups: dict[str, list[dict]] = {}
+    with db.conn() as c:
+        names: dict[int, list[str]] = {}
+        for r in c.execute("""SELECT m.user_id, g.name FROM org_group_members m
+                              JOIN org_groups g ON g.id = m.group_id ORDER BY g.name"""):
+            names.setdefault(r["user_id"], []).append(r["name"])
+        for u in c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall():
+            calc = Calculator(c, u["id"])
+            if calc.schedule_for(today) is None:
+                without_schedule.append(calc.user["display_name"])
+                continue
+            person = {
+                "id": u["id"], "display_name": calc.user["display_name"],
+                "month_diff": month_week_diff(calc.weeks(first, today, today), first, last),
+                "balance": calc.status()["balance_until_last_week"],
+            }
+            people.append(person)
+            own = (["Partner"] if calc.user["role"] == "partner"
+                   else names.get(u["id"]) or ["Ohne Gruppe"])
+            for name in own:
+                groups.setdefault(name, []).append(person)
+
+    def summary(members: list[dict]) -> dict:
+        balances = [m["balance"] for m in members]
+        return {
+            "persons": len(members),
+            "month_diff": sum(m["month_diff"] for m in members),
+            "balance": sum(balances),
+            "plus": sum(b for b in balances if b > 0),
+            "minus": sum(b for b in balances if b < 0),
+            "average": round(sum(balances) / len(balances)) if balances else 0,
+        }
+
+    rows = [{"name": name, **summary(m), "members": sorted(m, key=lambda x: -x["balance"])}
+            for name, m in groups.items()]
+    rows.sort(key=lambda g: (-g["balance"], g["name"]))
+    return {"groups": rows, "total": summary(people), "without_schedule": without_schedule}
+
+
 @router.get("/partner/anwesenheit")
 def anwesenheit(user: CurrentUser = Depends(partner), db: Database = Depends(get_db)):
     """Dashboard: wer ist je Gruppe gerade da? Nur Partner (zeigt auch Krankheit)."""

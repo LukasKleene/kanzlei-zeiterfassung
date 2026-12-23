@@ -27,6 +27,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Hinweistexte zeigt das Programm auf Wunsch der Kanzlei nicht an.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
 - **Partner-Übersicht**: wer arbeitet gerade, Tages- und Monatswerte, Überstundenstand, Hinweise.
+- **Überstunden je Abteilung**: Summe je Gruppe und für die ganze Kanzlei (Partner und Verwaltung).
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und
   warum, mit Ampel bei Unterschreitung der Mindestbesetzung; aktualisiert sich selbst.
 - **Monatsnachweis als PDF** (eine Seite, ohne Wochenenden ohne Arbeitszeit, Wochen mit Abstand getrennt) zum Herunterladen.
