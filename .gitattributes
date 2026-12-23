@@ -3,3 +3,4 @@
 *.beispiel text eol=crlf
 zeiterfassung/tray/*.txt text eol=crlf
 *.ico binary
+Installationsbefehl.txt text eol=crlf

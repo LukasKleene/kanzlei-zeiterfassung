@@ -604,3 +604,9 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     ganztags da, an den übrigen Tagen nicht. Feste Uhrzeiten an einzelnen Arbeitstagen sind
     zusätzlich möglich; der Rest der Wochenstunden verteilt sich dann auf die übrigen
     Arbeitstage. Nicht kombinierbar mit einer eigenen Stundenverteilung je Tag.
+
+## Installation und Update per Doppelklick (0.2.55)
+
+125. **Update ohne Befehle** (Wunsch vom 23.12.2026): Das Symbol „Zeiterfassung aktualisieren“ auf
+    dem Server lädt die neueste Version nur auf Doppelklick; das Programm selbst sucht nicht von
+    allein im Internet nach Updates (Betrieb nur im Kanzleinetz).
