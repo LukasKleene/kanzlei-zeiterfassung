@@ -51,3 +51,10 @@ Seit 0.2.34 (Migration 11):
 | `absence_sub_slots` | Vertretung je Zeitbereich eines Antrags: Tag, Uhrzeit von/bis (leer = ganztägig), Stand (offen/bestätigt/abgelehnt), angefragte Personen, wer zugesagt hat. `absences.sub_status` fasst sie zusammen. |
 | `org_group_support_users` | Einzelne Personen, die in einer Gruppe vertreten dürfen, ohne Mitglied zu sein |
 
+
+Seit 0.2.61 (Urlaubsvertretung je Person):
+
+| Tabelle | Inhalt |
+|---|---|
+| `users.needs_substitute` | Person braucht bei jedem Antrag eine Vertretung, unabhängig von Gruppen |
+| `user_substitutes` | Wer diese Person vertreten darf |

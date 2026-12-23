@@ -553,9 +553,18 @@ def slot_text(day: str, span: Window | None) -> str:
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
 
+def personal_substitutes(conn: sqlite3.Connection, user_id: int) -> list[int]:
+    """Wer darf diese Person laut Eintrag bei der Person vertreten (nur Aktive)?"""
+    return [r["substitute_id"] for r in conn.execute(
+        """SELECT s.substitute_id FROM user_substitutes s JOIN users u ON u.id = s.substitute_id
+           WHERE s.user_id = ? AND u.active = 1""", (user_id,))]
+
+
 def substitution_need(ctx: Context) -> dict | None:
     """Muss für diesen Antrag eine Vertretung bestätigen – und für welche Zeitbereiche?
 
+    Direkt bei der Person einstellbar (users.needs_substitute): immer, für die ganze
+    Abwesenheit; vertreten dürfen die dort eingetragenen Personen (user_substitutes).
     Je Gruppe einstellbar: „keine“, „immer“ (die ganze Abwesenheit) oder „knapp“ (nur die
     Zeiten, in denen sonst zu wenige aus der Gruppe da wären, siehe _short_days). Ergebnis
     sind Zeitbereiche (je Tag ganztägig oder mit Uhrzeit). Je Zeitbereich kommen andere
@@ -570,22 +579,36 @@ def substitution_need(ctx: Context) -> dict | None:
         return None
     spans: dict[date, list[Window]] = {}
     groups = []
+    labels = []                          # wofür die Vertretung nötig ist: Person und/oder Gruppen
+
+    def whole_absence() -> dict[date, list[Window]]:
+        hit = {}
+        for d in ctx.days:
+            span, _ = own_span(ctx, d)
+            ws = trim_lunch([span]) if span else []
+            if ws:
+                hit[d] = ws
+        return hit
+
+    me = conn.execute("SELECT display_name, needs_substitute FROM users WHERE id = ?",
+                      (req.user_id,)).fetchone()
+    personal = whole_absence() if me["needs_substitute"] else {}
+    if personal:
+        labels.append(me["display_name"])
+        spans.update(personal)
     for g in user_groups(conn, req.user_id):
         mode = g["needs_substitute"]
         hit: dict[date, list[Window]] = {}
         if mode == SUB_ALWAYS:
-            for d in ctx.days:
-                span, _ = own_span(ctx, d)
-                ws = trim_lunch([span]) if span else []
-                if ws:
-                    hit[d] = ws
+            hit = whole_absence()
         elif mode == SUB_SHORT:
             hit = _short_days(ctx, g)
         if hit:
             groups.append(g)
+            labels.append(g["name"])
             for d, ws in hit.items():
                 spans[d] = merge(spans.get(d, []) + ws)
-    if not groups:
+    if not labels:
         return None
     gids = [g["id"] for g in groups]
     pool_ids = {r["user_id"] for r in conn.execute(
@@ -593,6 +616,8 @@ def substitution_need(ctx: Context) -> dict | None:
             WHERE m.group_id IN ({",".join("?" * len(gids))}) AND u.active = 1""", gids)}
     for gid in gids:
         pool_ids.update(support_members(conn, gid))
+    if personal:
+        pool_ids.update(personal_substitutes(conn, req.user_id))
     pool_ids.discard(req.user_id)
     names = {}
     if pool_ids:
@@ -625,7 +650,7 @@ def substitution_need(ctx: Context) -> dict | None:
     days = sorted(spans)
     times = {d: ws for d, ws in spans.items() if any(w != DAY for w in ws)}
     tt = fmt_day_gaps(times)
-    return {"group": ", ".join(g["name"] for g in groups), "days": [d.isoformat() for d in days],
+    return {"group": ", ".join(labels), "days": [d.isoformat() for d in days],
             "days_text": fmt_ranges(days) + (f" ({tt})" if tt else ""),
             "times": {d.isoformat(): [[fmt_hm(a), fmt_hm(b)] for a, b in ws if (a, b) != DAY]
                       for d, ws in times.items()},

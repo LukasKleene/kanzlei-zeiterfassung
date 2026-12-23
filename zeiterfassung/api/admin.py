@@ -449,6 +449,9 @@ def delete_user(user_id: int, data: ConfirmIn, user: CurrentUser = Depends(admin
                   "AND status = 'beantragt'", (now, user.id, user_id))
         # Offene Vertretungsanfragen an diese Person: aus der Auswahl nehmen
         c.execute("DELETE FROM org_group_support_users WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM user_substitutes WHERE user_id = ? OR substitute_id = ?",
+                  (user_id, user_id))
+        c.execute("UPDATE users SET needs_substitute = 0 WHERE id = ?", (user_id,))
         touched: dict[int, sqlite3.Row] = {}
         for sl in c.execute("""SELECT s.id, s.pool, a.id AS absence_id, a.user_id,
                                       a.start_date, a.end_date

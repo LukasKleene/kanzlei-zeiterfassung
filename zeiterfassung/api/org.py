@@ -50,6 +50,65 @@ def people(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends
             "ORDER BY active DESC, display_name")]
 
 
+class PersonSubstitutionIn(BaseModel):
+    required: bool
+    substitute_ids: list[int] = []
+
+
+def _person_substitution(c, uid: int) -> dict:
+    u = c.execute("SELECT id, display_name, active, needs_substitute FROM users "
+                  "WHERE id = ? AND deleted_at IS NULL", (uid,)).fetchone()
+    if u is None:
+        raise HTTPException(404, "Unbekannte Person.")
+    return {"user_id": u["id"], "display_name": u["display_name"], "active": bool(u["active"]),
+            "required": bool(u["needs_substitute"]),
+            "substitutes": [dict(r) for r in c.execute(
+                """SELECT u.id, u.display_name, u.active FROM user_substitutes s
+                   JOIN users u ON u.id = s.substitute_id WHERE s.user_id = ?
+                   ORDER BY u.display_name""", (uid,))]}
+
+
+@router.get("/person-substitutions")
+def list_person_substitutions(user: CurrentUser = Depends(partner_or_admin),
+                              db: Database = Depends(get_db)):
+    """Personen, die unabhängig von ihren Gruppen bei jedem Antrag eine Vertretung brauchen."""
+    with db.conn() as c:
+        return [_person_substitution(c, r["id"]) for r in c.execute(
+            "SELECT id FROM users WHERE needs_substitute = 1 AND deleted_at IS NULL "
+            "ORDER BY display_name").fetchall()]
+
+
+@router.put("/person-substitutions/{uid}")
+def save_person_substitution(uid: int, data: PersonSubstitutionIn,
+                             user: CurrentUser = Depends(partner_or_admin),
+                             db: Database = Depends(get_db)):
+    ids = sorted(set(data.substitute_ids)) if data.required else []
+    if uid in ids:
+        raise HTTPException(400, "Niemand kann sich selbst vertreten.")
+    if data.required and not ids:
+        raise HTTPException(400, "Bitte mindestens eine Person auswählen, die vertreten darf.")
+    with db.tx() as c:
+        old = _person_substitution(c, uid)
+        if ids:
+            found = c.execute(f"SELECT COUNT(*) FROM users WHERE id IN ({','.join('?' * len(ids))}) "
+                              "AND deleted_at IS NULL", ids).fetchone()[0]
+            if found != len(ids):
+                raise HTTPException(400, "Unbekannte Person bei der Vertretung.")
+        c.execute("UPDATE users SET needs_substitute = ? WHERE id = ?", (int(data.required), uid))
+        c.execute("DELETE FROM user_substitutes WHERE user_id = ?", (uid,))
+        for sid in ids:
+            c.execute("INSERT INTO user_substitutes (user_id, substitute_id) VALUES (?, ?)",
+                      (uid, sid))
+        new = _person_substitution(c, uid)
+        before, after = ({"vertretung_noetig": x["required"], "vertretungsberechtigt":
+                          ", ".join(s["display_name"] for s in x["substitutes"])}
+                         for x in (old, new))
+        if before != after:
+            audit.log(c, actor_id=user.id, target_user_id=uid, entity="urlaubsvertretung",
+                      entity_id=uid, action="geaendert", old=before, new=after)
+    return new
+
+
 def _group(c, gid: int) -> dict:
     g = c.execute("SELECT * FROM org_groups WHERE id = ?", (gid,)).fetchone()
     if g is None:
