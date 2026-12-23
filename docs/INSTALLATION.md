@@ -8,7 +8,7 @@ laufenden Windows-PC).
 
 - Betrieb **ausschließlich im Kanzleinetz**. Kein Zugriff aus dem Internet, keine Portfreigabe
   im Router, keine Nutzung per Handy (Gäste-WLAN hat keinen Zugriff aufs Kanzleinetz).
-- Keine Cloud, keine externen Dienste. Internet wird nur **während der Installation**
+- Keine Cloud, keine externen Dienste. Internet wird nur **während der Installation und bei Updates**
   gebraucht (Python und Python-Pakete), nicht im Betrieb.
 - Keine Anbindung an Active Directory oder Microsoft 365 – das Programm hat eine eigene
   Benutzerverwaltung.
