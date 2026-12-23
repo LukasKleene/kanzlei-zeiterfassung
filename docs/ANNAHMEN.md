@@ -673,6 +673,18 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Block „Partner“ und zusätzlich in Gruppen, denen sie angehören. Alle sehen weiterhin alle
     Personen; was bei anderen angezeigt wird (nur Genehmigtes, ohne Grund), bleibt unverändert.
 
+## Gruppen im Kalender ausblenden (0.2.60)
+
+132. **Urlaub einer Gruppe nicht im Kalender anzeigen** (Wunsch vom 23.12.2026), einstellbar je
+    Gruppe und für die Partner unter Urlaub › Gruppen & Regeln. Annahmen:
+    - Ausgeblendet wird für Mitarbeitende, am Bildschirm, im Ausdruck und im PDF. Partner und
+      Verwaltung sehen weiterhin alles. Die eigene Zeile sieht jede Person immer.
+    - Ausgeblendet sind alle Abwesenheiten, nicht nur Urlaub, und die ganze Zeile. Eine leere
+      Zeile sähe so aus, als wäre die Person da. Unter dem Kalender steht, welche Gruppen fehlen.
+    - Wer mehreren Gruppen angehört, fehlt in allen, sobald eine davon ausgeblendet ist. Auch
+      Mitglieder der ausgeblendeten Gruppe sehen einander nicht.
+    - Antragsprüfung, Vertretung und Anwesenheit bleiben unverändert.
+
 ## Urlaubsvertretung direkt bei der Person (0.2.61)
 
 133. **Vertretungspflicht für einzelne Personen** (Wunsch Alexander 23.12.2026), ohne dafür eine

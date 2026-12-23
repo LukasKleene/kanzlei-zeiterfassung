@@ -1221,6 +1221,24 @@ def antrag_pdf(absence_id: int, user: CurrentUser = Depends(current_user),
     return _pdf(absence_request_pdf(d), f"Antrag_{name}_{d['start_date']}.pdf")
 
 
+def _calendar_hidden(c) -> tuple[list[str], set[int]]:
+    """Im Kalender der Mitarbeitenden ausgeblendete Gruppen: Namen und betroffene Personen.
+
+    Es zählt die Person, nicht der Block: Wer auch nur einer ausgeblendeten Gruppe angehört,
+    fehlt in allen Blöcken – sonst wäre der Urlaub über eine andere Gruppe doch zu sehen.
+    """
+    names, ids = [], set()
+    if get_setting(c, "kalender_partner_ausblenden") == "1":
+        names.append("Partner")
+        ids |= {r["id"] for r in c.execute("SELECT id FROM users WHERE role = 'partner'")}
+    for g in c.execute("SELECT id, name FROM org_groups WHERE hide_in_calendar = 1 "
+                       "ORDER BY name COLLATE NOCASE").fetchall():
+        names.append(g["name"])
+        ids |= {r["user_id"] for r in c.execute(
+            "SELECT user_id FROM org_group_members WHERE group_id = ?", (g["id"],))}
+    return names, ids
+
+
 def _calendar_groups(c, user: CurrentUser, visible_ids: list[int]) -> list[dict]:
     """Blöcke des Kalenders: eigene Gruppe(n), Partner, übrige Gruppen, ohne Gruppe.
 
@@ -1254,12 +1272,17 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     Resturlaub anderer stehen hier nie (Alexanders Wunsch, 04.12.2026; ersetzt die
     Beschränkung auf Gruppen mit Untergrenze vom 03.12.2026).
     „groups“ gliedert die Personen nach Gruppen, die eigene zuerst (Wunsch vom 23.12.2026).
+    Personen ausgeblendeter Gruppen fehlen für Mitarbeitende ganz (eine leere Zeile sähe nach
+    „anwesend“ aus); „hidden_groups“ nennt diese Gruppen. Die eigene Zeile bleibt immer.
     """
     first, last = month_range(monat)
     boss = user.sees_all
     with db.conn() as c:
         users = c.execute("SELECT id, display_name FROM users WHERE active = 1 "
                           "ORDER BY display_name").fetchall()
+        hidden_groups, hidden_ids = _calendar_hidden(c)
+        if not boss:
+            users = [u for u in users if u["id"] == user.id or u["id"] not in hidden_ids]
         ids = [u["id"] for u in users]
         rows = []
         if ids:
@@ -1322,7 +1345,7 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
              "special_factor": (specials.get(d.isoformat()) or {}).get("target_factor")}
             for d in iter_dates(first, last)]
     return {"month": monat, "days": days, "users": out_users, "groups": groups,
-            "full": boss}
+            "full": boss, "hidden_groups": hidden_groups}
 
 
 # ------------------------------------------------------------- PDF-Fassungen

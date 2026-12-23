@@ -74,3 +74,45 @@ def test_calendar_split_by_group_own_first(make_user):
 
     pdf = carl.get("/api/vacation/calendar.pdf?monat=2027-03").content
     assert pdf.index(b"(Sekretariat)") < pdf.index(b"(Empfang)") < pdf.index(b"(Ohne Gruppe)")
+
+
+def test_hidden_group_missing_for_employees(make_user):
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    carl, carl_id = make_user("carl")
+    paula, paula_id = make_user("paula", role="partner")
+    azubis = {"name": "Azubis", "member_ids": [bert_id]}
+    gid = paula.post("/api/org-groups", azubis).json()["id"]
+    # Bert und Paula gehören zusätzlich zu einer sichtbaren Gruppe
+    paula.post("/api/org-groups", {"name": "Empfang", "member_ids": [anna_id, bert_id, paula_id]})
+    a = req(bert, "2027-03-01", "2027-03-05").json()
+    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
+    assert _cells(anna, "2027-03", bert_id)
+
+    r = paula.put(f"/api/org-groups/{gid}", {**azubis, "hide_in_calendar": True})
+    assert r.json()["hide_in_calendar"] is True
+    assert paula.put("/api/partner-calendar", {"hide_in_calendar": True}).status_code == 200
+
+    assert _groups(anna) == [("Empfang", True, ["Anna"]), ("Ohne Gruppe", False, ["Carl"])]
+    cal = anna.get("/api/vacation/calendar?monat=2027-03")
+    assert "Bert" not in cal.text and "Paula" not in cal.text
+    assert cal.json()["hidden_groups"] == ["Partner", "Azubis"]
+    pdf = anna.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(Bert)" not in pdf and b"(Paula)" not in pdf and b"(Carl)" in pdf
+
+    # eigene Zeile bleibt, Partner sehen weiterhin alles
+    assert len(_cells(bert, "2027-03", bert_id)) == 5
+    assert _cells(bert, "2027-03", paula_id) is None
+    assert len(_cells(paula, "2027-03", bert_id)) == 5
+    assert ("Partner", True, ["Paula"]) in _groups(paula)
+
+    # wieder einblenden
+    paula.put(f"/api/org-groups/{gid}", azubis)
+    paula.put("/api/partner-calendar", {"hide_in_calendar": False})
+    assert _cells(anna, "2027-03", bert_id) and _cells(anna, "2027-03", paula_id) == {}
+
+
+def test_partner_calendar_setting_only_for_bosses(make_user):
+    anna, _ = make_user("anna")
+    assert anna.put("/api/partner-calendar", {"hide_in_calendar": True}).status_code == 403
+    assert anna.get("/api/partner-calendar").status_code == 403

@@ -2832,7 +2832,8 @@ async function viewVacCalendar() {
     <p class="muted small">Nach Gruppen gegliedert, die eigene zuerst. Wer in mehreren Gruppen ist, steht in jeder davon.
       Eigenen Urlaub stornieren: auf den Eintrag klicken. ${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
       ? " Klick auf ein leeres Feld trägt für diese Person an diesem Tag Urlaub, Krankheit o. Ä. ein; Klick auf den Namen öffnet das Urlaubskonto." : ""}`
-      : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}</p></div>`;
+      : "Alle Personen. Bei anderen stehen nur genehmigte Abwesenheiten, ohne Grund (Urlaub oder abwesend). Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."}
+      ${cal.hidden_groups.length ? `<br><b>${cal.full ? "Für Mitarbeitende ausgeblendet" : "Hier nicht aufgeführt"}:</b> ${cal.hidden_groups.map(esc).join(", ")}.` : ""}</p></div>`;
   if (!state.absenceTypes) api("GET", "/api/absence-types").then((t) => { state.absenceTypes = t; }).catch(() => {});
   $("#print").onclick = () => window.print();
   $$("[data-own-abs]").forEach((td) => td.onclick = async () => {
@@ -3300,8 +3301,14 @@ const personSubText = (s) => {
 /* Partner/Verwaltung: Gruppen und Prüfregeln */
 const SUB_MODE_LABEL = { keine: "nein", knapp: "nur wenn sonst zu wenige aus der Gruppe da sind", immer: "bei jedem Antrag" };
 async function viewVacGroups() {
-  const [groups, rules, types, people, personSubs] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
-    api("GET", "/api/check-rules/types"), api("GET", "/api/people"), api("GET", "/api/person-substitutions"), refreshPendingCount()]);
+  const [groups, rules, types, people, partners, personSubs] = await Promise.all([api("GET", "/api/org-groups"), api("GET", "/api/check-rules"),
+    api("GET", "/api/check-rules/types"), api("GET", "/api/people"), api("GET", "/api/partner-calendar"),
+    api("GET", "/api/person-substitutions"), refreshPendingCount()]);
+  const calState = (x) => x.hide_in_calendar ? `<span class="badge">ausgeblendet</span>` : `<span class="muted">sichtbar</span>`;
+  const hideField = (x) => `<div class="label-like">Kalender</div>
+      <label class="check"><input type="checkbox" name="hide_in_calendar" ${x?.hide_in_calendar ? "checked" : ""}> Urlaub dieser Gruppe nicht im Kalender anzeigen</label>
+      <p class="muted small" style="margin-top:0">Mitarbeitende sehen dann keine Abwesenheiten der Mitglieder, auch nicht über eine andere Gruppe oder im PDF.
+        Die eigenen sieht jede Person weiterhin; Partner und Verwaltung sehen alles.</p>`;
   const active = people.filter((p) => p.active);
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("gruppen")}
@@ -3310,7 +3317,11 @@ async function viewVacGroups() {
       <p class="muted small">Bei jedem Antrag wird geprüft, ob gleichzeitig andere Personen derselben Gruppe abwesend sind.
         Ohne Grenze gilt jede Überschneidung als Problempunkt. Mit „höchstens … gleichzeitig abwesend“ (einschließlich der antragstellenden Person)
         oder „mindestens … anwesend“ erst, wenn die Grenze überschritten wird. Eine Person kann mehreren Gruppen angehören.</p>
-      ${groups.length ? `<table><thead><tr><th>Name</th><th>Mitglieder</th><th>Grenze</th><th></th></tr></thead><tbody>
+      <table><thead><tr><th>Name</th><th>Mitglieder</th><th>Grenze</th><th>Im Kalender</th><th></th></tr></thead><tbody>
+        <tr><td><b>Partner</b><div class="muted small">ergibt sich aus der Rolle</div></td>
+          <td>${partners.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
+          <td class="small"><span class="muted">–</span></td><td class="small">${calState(partners)}</td>
+          <td style="white-space:nowrap"><button class="link" id="editpartners">bearbeiten</button></td></tr>
         ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b>${g.note ? `<div class="muted small">${esc(g.note)}</div>` : ""}</td>
           <td>${g.members.map((m) => esc(m.display_name)).join(", ") || `<span class="muted">–</span>`}</td>
           <td class="small">${g.max_absent !== null ? `höchstens ${g.max_absent} gleichzeitig abwesend<br>` : ""}${g.min_present !== null ? `mindestens ${g.min_present} anwesend` : ""}
@@ -3318,8 +3329,9 @@ async function viewVacGroups() {
             ${g.substitute_mode !== "keine" ? `<br><b>Vertretung: ${esc(SUB_MODE_LABEL[g.substitute_mode])}</b>` : ""}
             ${g.support_groups.length ? `<br>übergreifend: ${g.support_groups.map((x) => esc(x.name)).join(", ")}` : ""}
             ${(g.support_users || []).length ? `<br>vertretungsberechtigt: ${g.support_users.map((x) => esc(x.display_name)).join(", ")}` : ""}</td>
-          <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
+          <td class="small">${calState(g)}</td>
+          <td style="white-space:nowrap"><button class="link" data-editgroup="${g.id}">bearbeiten</button></td></tr>`).join("")}</tbody></table>
+      ${groups.length ? "" : `<p class="muted">Noch keine Gruppen angelegt.</p>`}
     </div>
     <div class="card">
       <div class="row"><h2 style="margin:0">Urlaubsvertretung für einzelne Personen</h2><span class="spacer"></span><button id="addpsub">+ Person</button></div>
@@ -3359,6 +3371,7 @@ async function viewVacGroups() {
         einsetzbar ist. Sie gehören nicht zur Gruppe und zählen – wie übergreifende Gruppen – erst mit, wenn sie als Vertretung zugesagt haben.</p>
       <div class="checklist">${active.map((p) => `<label class="check"><input type="checkbox" name="su" value="${p.id}"
         ${g && (g.support_users || []).some((m) => m.id === p.id) ? "checked" : ""}> ${esc(p.display_name)}</label>`).join("")}</div>
+      ${hideField(g)}
       <label>Notiz<input name="note" value="${esc(g?.note || "")}"></label>
       <div class="label-like">Mitglieder</div>
       <div class="checklist">${active.map((p) => `<label class="check"><input type="checkbox" name="m" value="${p.id}"
@@ -3368,6 +3381,7 @@ async function viewVacGroups() {
       const num = (v) => (v === "" ? null : parseInt(v, 10));
       const body = { name: f.name.value.trim(), max_absent: num(f.max_absent.value),
         min_present: num(f.min_present.value), note: f.note.value.trim() || null, substitute_mode: f.substitute_mode.value,
+        hide_in_calendar: f.hide_in_calendar.checked,
         member_ids: $$("input[name=m]:checked", f).map((x) => +x.value),
         support_group_ids: $$("input[name=sg]:checked", f).map((x) => +x.value),
         support_user_ids: $$("input[name=su]:checked", f).map((x) => +x.value) };
@@ -3381,6 +3395,14 @@ async function viewVacGroups() {
   $$("[data-editpsub]").forEach((b) => b.onclick = () => {
     const s = personSubs.find((x) => x.user_id === +b.dataset.editpsub);
     personSubDialog({ person: { id: s.user_id, display_name: s.display_name }, current: s, people, reload: viewVacGroups });
+  });
+  $("#editpartners").onclick = () => openDialog({
+    title: "Partner im Kalender",
+    body: hideField(partners),
+    onSubmit: async (f) => {
+      await api("PUT", "/api/partner-calendar", { hide_in_calendar: f.hide_in_calendar.checked });
+      viewVacGroups();
+    },
   });
   $$("[data-editgroup]").forEach((b) => b.onclick = () => {
     const g = groups.find((x) => x.id === +b.dataset.editgroup);

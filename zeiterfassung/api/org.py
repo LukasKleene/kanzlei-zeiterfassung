@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from .. import audit
 from ..checks import RULE_TYPES, SUB_MODES
-from ..db import Database
+from ..db import Database, get_setting
 from ..deps import CurrentUser, get_db, partner_or_admin
 
 router = APIRouter(prefix="/api", tags=["Stellen und Regeln"])
@@ -29,8 +29,13 @@ class GroupIn(BaseModel):
     substitute_mode: str = Field("keine", pattern="^(keine|knapp|immer)$")
     support_group_ids: list[int] = []   # übergreifend einsetzbare Gruppen (z. B. Auszubildende)
     support_user_ids: list[int] = []    # einzelne Personen anderer Gruppen dürfen hier vertreten
+    hide_in_calendar: bool = False      # Mitarbeitende sehen die Abwesenheiten nicht im Kalender
     note: str | None = Field(None, max_length=500)
     member_ids: list[int] = []
+
+
+class PartnerCalendarIn(BaseModel):
+    hide_in_calendar: bool
 
 
 class RuleIn(BaseModel):
@@ -114,6 +119,7 @@ def _group(c, gid: int) -> dict:
     if g is None:
         raise HTTPException(404, "Gruppe nicht gefunden.")
     d = dict(g)
+    d["hide_in_calendar"] = bool(g["hide_in_calendar"])
     d["substitute_mode"] = {v: k for k, v in SUB_MODES.items()}.get(g["needs_substitute"], "keine")
     d["members"] = [dict(r) for r in c.execute(
         """SELECT u.id, u.display_name, u.active FROM org_group_members m
@@ -175,6 +181,7 @@ def _audit_group(g: dict) -> dict:
     return {"name": g["name"], "max_absent": g["max_absent"],
             "min_present": g["min_present"], "note": g["note"],
             "vertretung": g["substitute_mode"],
+            "im_kalender_ausgeblendet": "ja" if g["hide_in_calendar"] else "nein",
             "uebergreifend": ", ".join(s["name"] for s in g["support_groups"]),
             "vertretungsberechtigt": ", ".join(s["display_name"] for s in g["support_users"]),
             "mitglieder": ", ".join(m["display_name"] for m in g["members"])}
@@ -187,9 +194,9 @@ def create_group(data: GroupIn, user: CurrentUser = Depends(partner_or_admin),
         if c.execute("SELECT 1 FROM org_groups WHERE name = ?", (data.name.strip(),)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
         cur = c.execute("INSERT INTO org_groups (name, kind, min_present, max_absent, note, "
-                        "needs_substitute) VALUES (?, 'vertretung', ?, ?, ?, ?)",
+                        "needs_substitute, hide_in_calendar) VALUES (?, 'vertretung', ?, ?, ?, ?, ?)",
                         (data.name.strip(), data.min_present, data.max_absent, data.note,
-                         SUB_MODES[data.substitute_mode]))
+                         SUB_MODES[data.substitute_mode], int(data.hide_in_calendar)))
         _save_members(c, cur.lastrowid, data.member_ids)
         _save_support(c, cur.lastrowid, data.support_group_ids)
         _save_support_users(c, cur.lastrowid, data.support_user_ids, data.member_ids)
@@ -208,9 +215,9 @@ def update_group(gid: int, data: GroupIn, user: CurrentUser = Depends(partner_or
                      (data.name.strip(), gid)).fetchone():
             raise HTTPException(409, "Eine Gruppe mit diesem Namen gibt es schon.")
         c.execute("UPDATE org_groups SET name = ?, min_present = ?, max_absent = ?, "
-                  "note = ?, needs_substitute = ? WHERE id = ?",
+                  "note = ?, needs_substitute = ?, hide_in_calendar = ? WHERE id = ?",
                   (data.name.strip(), data.min_present, data.max_absent, data.note,
-                   SUB_MODES[data.substitute_mode], gid))
+                   SUB_MODES[data.substitute_mode], int(data.hide_in_calendar), gid))
         _save_members(c, gid, data.member_ids)
         _save_support(c, gid, data.support_group_ids)
         _save_support_users(c, gid, data.support_user_ids, data.member_ids)
@@ -235,6 +242,37 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
         audit.log(c, actor_id=user.id, target_user_id=None, entity="gruppe", entity_id=gid,
                   action="geloescht", old=_audit_group(old))
     return {"ok": True}
+
+
+# Die Partner sind im Kalender ein eigener Block, aber keine angelegte Gruppe.
+def _partner_calendar(c) -> dict:
+    return {"hide_in_calendar": get_setting(c, "kalender_partner_ausblenden") == "1",
+            "members": [dict(r) for r in c.execute(
+                "SELECT id, display_name FROM users WHERE role = 'partner' AND active = 1 "
+                "AND deleted_at IS NULL ORDER BY display_name")]}
+
+
+@router.get("/partner-calendar")
+def get_partner_calendar(user: CurrentUser = Depends(partner_or_admin),
+                         db: Database = Depends(get_db)):
+    with db.conn() as c:
+        return _partner_calendar(c)
+
+
+@router.put("/partner-calendar")
+def set_partner_calendar(data: PartnerCalendarIn, user: CurrentUser = Depends(partner_or_admin),
+                         db: Database = Depends(get_db)):
+    with db.tx() as c:
+        old = _partner_calendar(c)["hide_in_calendar"]
+        if old != data.hide_in_calendar:
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                      ("kalender_partner_ausblenden", str(int(data.hide_in_calendar))))
+            text = {True: "ja", False: "nein"}
+            audit.log(c, actor_id=user.id, target_user_id=None, entity="einstellungen",
+                      entity_id=None, action="geaendert",
+                      old={"kalender_partner_ausblenden": text[old]},
+                      new={"kalender_partner_ausblenden": text[data.hide_in_calendar]})
+        return _partner_calendar(c)
 
 
 # ----------------------------------------------------------------- Prüfregeln

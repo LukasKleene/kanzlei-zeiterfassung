@@ -520,6 +520,14 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE users ADD COLUMN tracking_auto INTEGER NOT NULL DEFAULT 0;
     """,
+    # ------------------------------------------------------------------ 18
+    # Abwesenheiten einer Gruppe im Kalender der Mitarbeitenden ausblenden (Wunsch Alexander
+    # 23.12.2026). Für die Partner, die keine angelegte Gruppe sind, gilt stattdessen die
+    # Einstellung kalender_partner_ausblenden.
+    """
+    ALTER TABLE org_groups ADD COLUMN hide_in_calendar INTEGER NOT NULL DEFAULT 0;
+    """,
+    # ------------------------------------------------------------------ 19
     # Urlaubsvertretung direkt bei der Person (ohne eigens angelegte Gruppe): Braucht die
     # Person bei jedem Antrag eine Vertretung, und wer darf sie vertreten?
     """
@@ -554,6 +562,8 @@ DEFAULT_SETTINGS = {
     "urlaub_verfall_stichtag": "03-31",
     # Mitarbeitende korrigieren eigene Zeiten nur so viele Werktage rückwirkend (0 = unbegrenzt)
     "korrektur_werktage": "3",
+    # 1 = Abwesenheiten der Partner stehen nicht im Kalender der Mitarbeitenden
+    "kalender_partner_ausblenden": "0",
     # Krankmeldung per E-Mail (IMAP-Abruf); Zugangsdaten setzt die Verwaltung
     "krankmail_aktiv": "0",
     "krankmail_server": "",
