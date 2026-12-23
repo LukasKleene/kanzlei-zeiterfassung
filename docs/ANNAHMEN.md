@@ -629,3 +629,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Neue Personen beginnen automatisch. Bestehende behalten beim Update ihren Stichtag, bis
       sie unter Verwaltung › Überstunden-Start umgestellt werden („Alle automatisch“). Das
       Urlaubskonto ändert sich dadurch nicht.
+
+## Überstunden je Abteilung (0.2.57)
+
+127. **Reiter „Überstunden je Abteilung“** in der Übersicht (Wunsch Alexander 23.12.2026), für
+    Partner und Verwaltung. Abteilungen sind die Gruppen; Partner bilden wie in der Personenliste
+    einen eigenen Block, wer keiner Gruppe angehört, steht unter „Ohne Gruppe“.
+    - Stand ist wie in der Übersicht das Ende der letzten Woche; Plus- und Minusstunden sind
+      verrechnet und für die ganze Kanzlei zusätzlich getrennt ausgewiesen.
+    - Wer in mehreren Gruppen ist, zählt in jeder davon, in der Gesamtsumme nur einmal. Die
+      Abteilungen können zusammen deshalb mehr ergeben als die Gesamtsumme.
+    - Personen ohne Sollzeit-Modell werden nicht mitgerechnet (sonst wäre ihre ganze Arbeitszeit
+      Überstunden) und unter der Tabelle genannt. Inaktive Personen zählen nicht.
