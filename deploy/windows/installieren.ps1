@@ -5,7 +5,10 @@
   "Add python.exe to PATH" und "für alle Benutzer" wählen). Während der Installation
   wird einmalig Internet zum Laden der Python-Pakete benötigt; der Betrieb danach nicht.
 
-  Aufruf (PowerShell als Administrator, im entpackten Projektordner):
+  Am einfachsten: "Zeiterfassung installieren.cmd" im entpackten Ordner doppelklicken, später
+  das Symbol "Zeiterfassung aktualisieren" auf dem Desktop (beides: aktualisieren.ps1).
+
+  Aufruf von Hand (PowerShell als Administrator, im entpackten Projektordner):
      powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
   Optional:  -Ziel D:\Zeiterfassung  -Port 80
   Ohne -Port: bei einer Neuinstallation Port 80 (Adresse ohne Portnummer, z. B.
@@ -18,6 +21,8 @@
      jedem Systemstart automatisch startet (und bei Absturz neu startet),
    - öffnet den Port in der Windows-Firewall (nur Domänen-/privates Netz, nur lokales Subnetz),
    - schaltet Standby/Ruhezustand im Netzbetrieb ab (der Server muss dauerhaft laufen),
+   - legt die Textdatei "Zeiterfassung Installationsbefehl" auf den Desktop,
+   - legt auf Desktop und im Startmenü das Symbol "Zeiterfassung aktualisieren" an,
    - startet den Server und zeigt das erste Admin-Passwort an.
   Erneutes Ausführen aktualisiert das Programm; die Daten bleiben erhalten.
 #>
@@ -206,6 +211,30 @@ try {
 icacls "$Ziel\daten" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($eigenesKonto) { icacls "$Ziel\daten" /grant:r "$($Konto):(OI)(CI)F" | Out-Null }
 
+# Textdatei mit dem Installationsbefehl zum Kopieren: im Programmordner und auf dem Desktop
+try {
+    Copy-Item -Force "$Quelle\Installationsbefehl.txt" "$Ziel\Installationsbefehl.txt"
+    Copy-Item -Force "$Quelle\Installationsbefehl.txt" (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Zeiterfassung Installationsbefehl.txt')
+} catch { Write-Host "Hinweis: Die Textdatei mit dem Installationsbefehl konnte nicht abgelegt werden: $($_.Exception.Message)" -ForegroundColor Yellow }
+
+# Symbol "Zeiterfassung aktualisieren": künftige Updates per Doppelklick. Der Ordner ist nur für
+# Administratoren beschreibbar, weil das Skript darin mit Administratorrechten läuft.
+try {
+    $update = "$($Ziel.TrimEnd('\'))\update"
+    New-Item -ItemType Directory -Force -Path $update | Out-Null
+    icacls $update /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+    Copy-Item -Force "$Quelle\deploy\windows\aktualisieren.ps1" "$update\aktualisieren.ps1"
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($ordner in 'CommonDesktopDirectory', 'CommonPrograms') {
+        $lnk = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($ordner)) 'Zeiterfassung aktualisieren.lnk'))
+        $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$update\aktualisieren.ps1`" -Ziel `"$($Ziel.TrimEnd('\'))`""
+        $lnk.IconLocation = "$Ziel\programm\zeiterfassung\tray\Zeiterfassung.ico"
+        $lnk.Description = 'Lädt die neueste Version der Zeiterfassung und installiert sie'
+        $lnk.Save()
+    }
+} catch { Write-Host "Hinweis: Das Symbol 'Zeiterfassung aktualisieren' konnte nicht angelegt werden: $($_.Exception.Message)" -ForegroundColor Yellow }
+
 Enable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 Write-Host 'Server wird gestartet ...'
@@ -243,5 +272,6 @@ Write-Host " Fertig. Die Zeiterfassung läuft jetzt in Version $laufend." -Foreg
 Write-Host " Im Browser öffnen:  $url" -ForegroundColor Green
 Write-Host " (auf diesem Rechner auch: http://localhost$PortTeil)" -ForegroundColor Green
 Write-Host ' Im Browser einmal Strg+F5 drücken, damit die neue Oberfläche geladen wird.' -ForegroundColor Green
+Write-Host ' Nächstes Update: Symbol "Zeiterfassung aktualisieren" auf dem Desktop doppelklicken.' -ForegroundColor Green
 Write-Host '============================================================' -ForegroundColor Green
 Start-Process "http://localhost$PortTeil"
