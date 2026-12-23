@@ -58,6 +58,10 @@
 - **Mitarbeitende**: Urlaub › **Urlaub beantragen** (bzw. „Krankheit melden“, „Andere
   Abwesenheit“). Beim Ausfüllen zeigt das Programm sofort Arbeitstage, Resturlaub und mögliche
   Problempunkte. Die Entscheidung erscheint unter der Glocke oben rechts und in der Liste.
+- **Genehmigten Urlaub stornieren**: bis zum Tag vor Urlaubsbeginn selbst möglich, über
+  **Stornieren** auf der Startseite („Mein genehmigter Urlaub“), unter Urlaub › Mein Urlaub oder
+  per Klick auf den eigenen Eintrag im Kalender. Die Partner werden benachrichtigt. Ab dem ersten
+  Urlaubstag stornieren nur noch Partner oder Verwaltung.
 - **Partner**: Die Glocke zeigt neue Anträge. Urlaub › **Anträge**: jeder Antrag mit
   Problempunkten, Resturlaub danach und Links zu Kalender und Urlaubskonto; **Genehmigen** oder
   **Ablehnen** (mit Begründung). **Jahresübersicht**: Anspruch, Übertrag, genommen, geplant,
