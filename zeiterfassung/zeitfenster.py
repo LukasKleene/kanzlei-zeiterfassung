@@ -16,6 +16,9 @@ from datetime import date
 
 Window = tuple[int, int]
 DAY: Window = (0, 24 * 60)
+# Mittagspause der Kanzlei (Wunsch vom 23.12.2026): In dieser Zeit braucht niemand eine
+# Vertretung, und es wird keine Unterbesetzung gemeldet.
+LUNCH: Window = (12 * 60 + 30, 14 * 60)
 
 
 def hm(s: str | None) -> int | None:
@@ -77,6 +80,44 @@ def subtract(parts: list[Window], cut: Window) -> list[Window]:
         if cut[1] < e:
             out.append((cut[1], e))
     return out
+
+
+def merge(ws: list[Window]) -> list[Window]:
+    """Sortiert und fasst überlappende bzw. angrenzende Zeiträume zusammen."""
+    out: list[list[int]] = []
+    for s, e in sorted(ws):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return [(s, e) for s, e in out]
+
+
+def trim_lunch(ws: list[Window]) -> list[Window]:
+    """Mittagspause an den Rändern abschneiden (12:00–13:00 -> 12:00–12:30); Zeiträume, die
+    ganz in ihr liegen, entfallen. Läuft ein Zeitraum über die Pause hinweg, bleibt er ein
+    Zeitraum – die Pause selbst muss dann trotzdem nicht abgedeckt sein (siehe open_parts)."""
+    out = []
+    for s, e in ws:
+        if LUNCH[0] <= s < LUNCH[1]:
+            s = LUNCH[1]
+        if LUNCH[0] < e <= LUNCH[1]:
+            e = LUNCH[0]
+        if e > s:
+            out.append((s, e))
+    return out
+
+
+def open_parts(span: Window, covered: list[Window], work: Window) -> list[Window]:
+    """Was ist von `span` noch nicht vertreten? Die Mittagspause zählt nicht. Beim ganzen Tag
+    zählen nur Reste, die in die (angenommene) Arbeitszeit `work` fallen."""
+    rest = [span]
+    for c in covered:
+        rest = subtract(rest, c)
+    if rest == [span]:
+        return trim_lunch(rest)
+    rest = subtract(rest, LUNCH)
+    return [r for r in rest if span != DAY or overlaps(r, work)]
 
 
 def covers(parts: list[Window], span: Window) -> bool:

@@ -328,3 +328,13 @@ table.cal td.name a { color: inherit; }
 
 /* Überstunden je Abteilung: aufgeklappte Personen */
 tr.member td:first-child { padding-left: 2rem; }
+
+/* Vertretung je Zeitbereich im Antrag, frei nach Uhrzeit aufteilbar */
+.sub-slot { border-top: 1px solid var(--line); padding: .5rem 0; }
+.sub-part { display: flex; gap: .3rem .6rem; align-items: flex-start; padding: .3rem 0 .3rem .7rem; border-left: 3px solid var(--line); margin: .3rem 0; }
+.sub-times { display: flex; gap: .4rem; }
+.sub-times label { margin: 0; display: flex; align-items: center; gap: .3rem; }
+.sub-times input[type=time] { width: 6.1rem; margin: 0; }
+.sub-who { flex: 1 1 0; min-width: 0; }
+.sub-slot select { margin: 0; }
+@media (max-width: 560px) { .sub-part { flex-wrap: wrap; } .sub-who { flex-basis: 70%; } }

@@ -22,8 +22,9 @@ from typing import Callable
 from .timeutil import local_today
 from .vacation import (ACTIVE_STATUS, Person, Request, fmt_d, fmt_days, fmt_ranges,
                        has_staffing_limit, iter_dates, user_groups)
-from .zeitfenster import (DAY, Window, absence_span, coverage_gaps, covers, fmt_hm, fmt_span,
-                          fmt_spans, hm, intersect, is_legacy_half, overlaps)
+from .zeitfenster import (DAY, Window, absence_span, coverage_gaps, fmt_hm, fmt_span, fmt_spans,
+                          LUNCH, hm, intersect, is_legacy_half, merge, overlaps,
+                          subtract, trim_lunch)
 
 RuleFn = Callable[["Context", sqlite3.Row, dict], list[dict]]
 RULE_TYPES: dict[str, dict] = {}
@@ -338,7 +339,12 @@ def check_groups(ctx: Context, statuses: tuple[str, ...] = ACTIVE_STATUS, *,
                 for uid, sspan in confirmed_slots(conn, (req.exclude_id, *(a["id"] for a in absent.values())), d):
                     if uid in helpers:
                         pres.append(_helper_presence(conn, uid, d, sspan, statuses, timed))
-                gaps = coverage_gaps(span, [p for p in pres if p], min_present)
+                gaps = trim_lunch(coverage_gaps(span, [p for p in pres if p], min_present))
+                if span == DAY and confirmed_slots(conn, (req.exclude_id,), d):
+                    # Vertretung mit Uhrzeiten eingetragen: außerhalb der Arbeitszeit der
+                    # antragstellenden Person fehlt niemand.
+                    work = ctx.person.calc.work_window(d)
+                    gaps = [x for x in gaps if x == DAY or overlaps(x, work)]
                 if gaps:
                     too_few = True
                     day_gaps[d] = gaps
@@ -453,22 +459,53 @@ def support_members(conn: sqlite3.Connection, group_id: int, exclude: set[int] =
     return sorted({r["user_id"] for r in rows} - set(exclude))
 
 
-def can_cover(conn: sqlite3.Connection, uid: int, d: date, span: Window | None,
-              exclude_id: int | None = None) -> bool:
-    """Ist die Person am Tag d im ganzen Zeitraum `span` da (None/DAY = ganzer Tag: arbeitet
-    und ist an dem Tag gar nicht abwesend, auch kein offener Antrag)? Bei einem Zeitraum
-    zählen ihre festen Arbeitszeiten."""
-    span = span or DAY
+# Beim ganzen Tag ist die genaue Arbeitszeit der abwesenden Person nicht bekannt (nur angenommen).
+# Wer feste Zeiten hat, darf deshalb bis zu einer Stunde später kommen bzw. früher gehen.
+OPEN_TOLERANCE = 60
+
+
+def cover_windows(conn: sqlite3.Connection, uid: int, d: date, work: Window,
+                  exclude_id: int | None = None) -> list[dict]:
+    """Zeiträume, in denen die Person am Tag d vertreten kann: ihre Arbeitszeit (feste Zeiten
+    bzw. ganzer Tag) ohne eigene Abwesenheiten, auch offene Anträge. Die Mittagspause muss
+    niemand abdecken; sie verbindet deshalb Vormittag und Nachmittag.
+
+    work: (angenommene) Arbeitszeit der abwesenden Person. from_start/to_end: Reicht der
+    Zeitraum für „ab Arbeitsbeginn“ bzw. „bis Arbeitsende“?"""
     p = Person(conn, uid)
-    pres = p.presence(d, _active_absences(conn, [uid], d, d, exclude_id=exclude_id),
-                      use_window=span != DAY)
-    return covers(pres, span)
+    parts = p.presence(d, _active_absences(conn, [uid], d, d, exclude_id=exclude_id))
+    if not parts:
+        return []
+    begin, end = p.window(d) or DAY
+    starts, ends = {begin}, {end}      # hier endet die Arbeitszeit, nicht wegen Abwesenheit
+    out = []
+    for s, e in merge([*parts, LUNCH]):
+        if (s, e) == LUNCH:
+            continue
+        out.append({"von": s, "bis": e,
+                    "from_start": s <= work[0] or (s in starts and s <= work[0] + OPEN_TOLERANCE),
+                    "to_end": e >= work[1] or (e in ends and e >= work[1] - OPEN_TOLERANCE)})
+    return out
 
 
-def available_on(conn: sqlite3.Connection, uid: int, days: list[date],
-                 exclude_id: int | None = None) -> list[date]:
-    """Tage aus `days`, an denen die Person NICHT (ganztägig) da ist."""
-    return [d for d in days if not can_cover(conn, uid, d, DAY, exclude_id)]
+def fits(windows: list[dict], span: Window) -> bool:
+    """Deckt einer der Zeiträume (cover_windows) `span` ab? 0 bzw. 24 Uhr heißt „ab
+    Arbeitsbeginn“ bzw. „bis Arbeitsende“. Gleiche Regel in app.js (slotFits)."""
+    s, e = span
+    for w in windows:
+        ok_start = w["von"] <= s if s > 0 else w["from_start"] and w["von"] <= max(e - 60, 0)
+        ok_end = w["bis"] >= e if e < DAY[1] else w["to_end"] and w["bis"] >= min(s + 60, DAY[1])
+        if ok_start and ok_end:
+            return True
+    return False
+
+
+def can_cover(conn: sqlite3.Connection, uid: int, d: date, span: Window | None, *,
+              absent_id: int, exclude_id: int | None = None) -> bool:
+    """Kann die Person am Tag d im ganzen Zeitraum `span` (None/DAY = ganzer Tag) für
+    absent_id einspringen?"""
+    work = Person(conn, absent_id).calc.work_window(d)
+    return fits(cover_windows(conn, uid, d, work, exclude_id), span or DAY)
 
 
 # Einstellung je Gruppe (Spalte org_groups.needs_substitute)
@@ -496,20 +533,10 @@ def _short_days(ctx: Context, g: sqlite3.Row) -> dict[date, list[Window]]:
         if span is None:
             continue
         pres = [p.presence(d, absences, use_window=timed) for p in people]
-        gaps = coverage_gaps(span, [x for x in pres if x], need)
+        gaps = trim_lunch(coverage_gaps(span, [x for x in pres if x], need))
         if gaps:
             out[d] = gaps
     return out
-
-
-def _merge(ws: list[Window]) -> list[Window]:
-    out: list[list[int]] = []
-    for s, e in sorted(ws):
-        if out and s <= out[-1][1]:
-            out[-1][1] = max(out[-1][1], e)
-        else:
-            out.append([s, e])
-    return [(s, e) for s, e in out]
 
 
 def slot_key(day: str, span: Window | None) -> str:
@@ -533,7 +560,9 @@ def substitution_need(ctx: Context) -> dict | None:
     Zeiten, in denen sonst zu wenige aus der Gruppe da wären, siehe _short_days). Ergebnis
     sind Zeitbereiche (je Tag ganztägig oder mit Uhrzeit). Je Zeitbereich kommen andere
     Mitglieder dieser Gruppe, Mitglieder der übergreifenden Gruppen (z. B. Auszubildende) und
-    einzeln Vertretungsberechtigte infrage, die in diesem Zeitbereich selbst da sind.
+    einzeln Vertretungsberechtigte infrage, die in diesem Zeitbereich selbst da sind. Die
+    Mittagspause (LUNCH) muss nicht vertreten werden. Ein Zeitbereich darf beim Anfragen frei
+    aufgeteilt werden (z. B. vormittags A, ab 14 Uhr B); „people“ sagt, wer wann kann.
     „candidates“ sind die, die alle Zeitbereiche übernehmen könnten.
     """
     conn, req = ctx.conn, ctx.req
@@ -547,14 +576,15 @@ def substitution_need(ctx: Context) -> dict | None:
         if mode == SUB_ALWAYS:
             for d in ctx.days:
                 span, _ = own_span(ctx, d)
-                if span:
-                    hit[d] = [span]
+                ws = trim_lunch([span]) if span else []
+                if ws:
+                    hit[d] = ws
         elif mode == SUB_SHORT:
             hit = _short_days(ctx, g)
         if hit:
             groups.append(g)
             for d, ws in hit.items():
-                spans[d] = _merge(spans.get(d, []) + ws)
+                spans[d] = merge(spans.get(d, []) + ws)
     if not groups:
         return None
     gids = [g["id"] for g in groups]
@@ -572,15 +602,23 @@ def substitution_need(ctx: Context) -> dict | None:
     order = sorted(names, key=lambda u: names[u].lower())
     slots = []
     for d in sorted(spans):
+        work = ctx.person.calc.work_window(d)
+        windows = {u: cover_windows(conn, u, d, work, req.exclude_id) for u in order}
         for w in spans[d]:
             span = None if w == DAY else w
             iso = d.isoformat()
-            cands = [u for u in order if can_cover(conn, u, d, span, req.exclude_id)]
+            cands = [u for u in order if fits(windows[u], w)]
             slots.append({"key": slot_key(iso, span), "day": iso,
                           "von": fmt_hm(span[0]) if span else None,
                           "bis": fmt_hm(span[1]) if span else None,
                           "text": slot_text(iso, span),
-                          "candidates": [{"id": u, "name": names[u]} for u in cands]})
+                          "candidates": [{"id": u, "name": names[u]} for u in cands],
+                          # für die Aufteilung des Zeitbereichs: wer kann wann?
+                          "work": list(work),
+                          "people": [{"id": u, "name": names[u], "windows": windows[u]}
+                                     for u in order
+                                     if any(overlaps((x["von"], x["bis"]), part)
+                                            for x in windows[u] for part in subtract([w], LUNCH))]})
     all_ids = set(order)
     for sl in slots:
         all_ids &= {c["id"] for c in sl["candidates"]}
@@ -591,7 +629,7 @@ def substitution_need(ctx: Context) -> dict | None:
             "days_text": fmt_ranges(days) + (f" ({tt})" if tt else ""),
             "times": {d.isoformat(): [[fmt_hm(a), fmt_hm(b)] for a, b in ws if (a, b) != DAY]
                       for d, ws in times.items()},
-            "slots": slots,
+            "slots": slots, "lunch": [fmt_hm(LUNCH[0]), fmt_hm(LUNCH[1])],
             "candidates": [{"id": u, "name": names[u]} for u in order if u in all_ids]}
 
 
@@ -612,7 +650,7 @@ def check_own_substitutions(ctx: Context) -> list[dict]:
             continue
         mine = absence_span(ctx.req.as_row(), d)
         span = slot_span(r)
-        if mine is None or not overlaps(mine, span):
+        if mine is None or not any(overlaps(mine, x) for x in subtract([span], LUNCH)):
             continue
         out.setdefault(r["display_name"], []).append(
             fmt_d(d) + ("" if span == DAY else " " + fmt_span(span)))
