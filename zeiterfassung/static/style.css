@@ -147,6 +147,7 @@ button.link.danger { color: var(--bad); }
 button.link:hover { background: none; text-decoration: underline; }
 button.small, .btn.small { min-height: 1.9rem; padding: .2rem .65rem; font-size: .85rem; }
 button:disabled { opacity: .55; cursor: default; }
+input:disabled { opacity: .45; background: transparent; cursor: default; }
 label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: .7rem; }
 label > input, label > select, label > textarea { display: block; width: 100%; margin-top: .25rem; }
 input, select, textarea {
