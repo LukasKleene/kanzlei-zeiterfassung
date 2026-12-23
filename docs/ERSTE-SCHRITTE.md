@@ -53,7 +53,9 @@
 3. **Urlaub › Gruppen & Regeln › + Gruppe**: Gruppen (z. B. „Empfang“) mit Mitgliedern
    anlegen, optional „höchstens … gleichzeitig abwesend“ oder „mindestens … anwesend“. Für den
    Empfang zusätzlich „Vertretung aus der Gruppe muss bestätigen“ und ggf. die Auszubildenden als
-   übergreifend einsetzbar ankreuzen.
+   übergreifend einsetzbar ankreuzen. Mit „Urlaub dieser Gruppe nicht im Kalender anzeigen“
+   sehen Mitarbeitende die Abwesenheiten der Mitglieder nicht; für die Partner geht das in der
+   Zeile „Partner“ derselben Tabelle.
 4. Optional **+ Regel**, z. B. eine Sperrzeit für eine Person, eine Gruppe oder alle.
 
 ## 5. Urlaub im Alltag

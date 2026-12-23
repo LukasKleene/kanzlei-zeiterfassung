@@ -195,6 +195,9 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
     notes.append("Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person."
                  if full else "Bei anderen Personen stehen nur genehmigte Abwesenheiten, "
                  "ohne Grund (Urlaub oder abwesend).")
+    if cal["hidden_groups"]:
+        notes.append(("Für Mitarbeitende ausgeblendet: " if full else "Hier nicht aufgeführt: ")
+                     + ", ".join(cal["hidden_groups"]) + ".")
     holidays = [d for d in days if d.get("holiday")]
     if holidays:
         notes.append("Feiertage: " + ", ".join(f"{d['date'][8:10]}.{d['date'][5:7]}. {d['holiday']}" for d in holidays))
