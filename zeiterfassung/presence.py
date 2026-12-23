@@ -21,8 +21,9 @@ from datetime import date, datetime
 
 from .calc import Calculator
 from .config import TZ
-from .checks import support_members
+from .checks import slot_span, support_members
 from .timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
+from .zeitfenster import LUNCH
 
 KRANK = {"krank", "kind_krank"}
 
@@ -88,19 +89,24 @@ def ampel(min_present: int | None, counts: dict) -> str | None:
     return "rot"
 
 
-def substitutes_on(c, day: date) -> dict[int, dict[int, str]]:
+def substitutes_on(c, day: date, now: datetime | None = None) -> dict[int, dict[int, str]]:
     """Wer vertritt am Tag `day` als Mitglied einer übergreifenden Gruppe in einer anderen
     Gruppe? Grundlage: genehmigte Abwesenheit mit bestätigter Vertretung, deren Vertretungstage
-    `day` enthalten. Ergebnis: {Gruppe: {vertretende Person: vertretene Person}}."""
+    `day` enthalten. Ergebnis: {Gruppe: {vertretende Person: vertretene Person}}.
+    Ist `now` an diesem Tag, zählen nur Vertretungen, deren Uhrzeit gerade gilt (in der
+    Mittagspause alle des Tages)."""
     iso = day.isoformat()
     out: dict[int, dict[int, str]] = {}
     rows = c.execute(
-        """SELECT DISTINCT a.user_id, s.user_id AS sub_user_id, u.display_name AS absent_name
+        """SELECT DISTINCT a.user_id, s.user_id AS sub_user_id, s.von, s.bis, u.display_name AS absent_name
            FROM absence_sub_slots s JOIN absences a ON a.id = s.absence_id
            JOIN users u ON u.id = a.user_id
            WHERE a.status = 'genehmigt' AND s.status = 'bestaetigt' AND s.user_id IS NOT NULL
              AND s.day = ?""", (iso,)).fetchall()
+    timed = now is not None and now.astimezone(TZ).date() == day and not _now_in(LUNCH, now)
     for r in rows:
+        if timed and not _now_in(slot_span(r), now):
+            continue
         for g in c.execute("SELECT group_id FROM org_group_members WHERE user_id = ?",
                            (r["user_id"],)):
             gid = g["group_id"]
@@ -119,7 +125,7 @@ def presence_by_group(c, day: date | None = None, now: datetime | None = None) -
             people[r["id"]] = st
     group_rows = c.execute("SELECT id, name, min_present FROM org_groups ORDER BY name").fetchall()
     names = {g["id"]: g["name"] for g in group_rows}
-    subs = substitutes_on(c, day)
+    subs = substitutes_on(c, day, now)
     away: dict[int, list[str]] = {}          # Person -> Gruppen, in denen sie heute vertritt
     for gid, helpers in subs.items():
         for uid in helpers:

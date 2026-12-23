@@ -2193,77 +2193,208 @@ function substituteHtml(a) {
 }
 
 /* Auswahl der Vertretung je Zeitbereich (im Antrag und beim erneuten Anfragen).
-   choices: { [key]: { v: "" | "keep" | "all" | "multi" | "<id>", ids: [..] } } – bleibt beim
-   erneuten Prüfen erhalten. */
+   choices: { [key]: { v, ids, parts } } – bleibt beim erneuten Prüfen erhalten.
+     v:     "" | "keep" | "all" | "multi" | "<id>"
+     parts: null = eine Vertretung für den ganzen Zeitbereich, sonst frei aufgeteilt:
+            [{ von, bis, v, ids, status, name … }], leeres von/bis = ab Beginn / bis Ende. */
+const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const fromMin = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/* Gleiche Regel wie fits() in checks.py: 0 bzw. 1440 = ab Arbeitsbeginn bzw. bis Arbeitsende */
+function slotFits(windows, [s, e]) {
+  return windows.some((w) =>
+    (s > 0 ? w.von <= s : w.from_start && w.von <= Math.max(e - 60, 0))
+    && (e < 1440 ? w.bis >= e : w.to_end && w.bis >= Math.min(s + 60, 1440)));
+}
+const slotSpan = (sl) => (sl.von ? [toMin(sl.von), toMin(sl.bis)] : [0, 1440]);
+/* Zeitraum eines Teils ohne die Mittagspause am Rand; null = ungültig oder nur Mittagspause */
+function partSpan(need, sl, p) {
+  const [a, b] = slotSpan(sl), [l0, l1] = need.lunch.map(toMin);
+  let s = Math.max(p.von ? toMin(p.von) : a, a), e = Math.min(p.bis ? toMin(p.bis) : b, b);
+  if (s >= l0 && s < l1) s = l1;
+  if (e > l0 && e <= l1) e = l0;
+  return e > s ? [s, e] : null;
+}
+const partCands = (need, sl, p) => {
+  const span = partSpan(need, sl, p);
+  return span ? sl.people.filter((x) => slotFits(x.windows, span)) : [];
+};
+/* Vorschlag beim Aufteilen: vor und nach der Mittagspause, sonst in der Mitte */
+function defaultParts(need, sl) {
+  const [a, b] = slotSpan(sl), [l0, l1] = need.lunch.map(toMin);
+  const blank = (von, bis) => ({ von, bis, v: "", ids: [] });
+  if (a < l0 && b > l1) return [blank("", need.lunch[0]), blank(need.lunch[1], "")];
+  const mid = fromMin(Math.round((a + b) / 60) * 30);
+  return [blank("", mid), blank(mid, "")];
+}
+function slotChoice(need, sl, choices) {
+  let c = choices[sl.key];
+  if (!c) {
+    c = choices[sl.key] = { v: sl.status === "offen" ? "keep" : "", ids: [], parts: null };
+    if ((sl.parts || []).length) {
+      c.parts = sl.parts.map((p) => ({ ...p, von: p.von || "", bis: p.bis || "", v: p.status === "offen" ? "keep" : "", ids: [] }));
+    } else if (!sl.status && !sl.candidates.length && sl.people.length) c.parts = defaultParts(need, sl);
+  }
+  return c;
+}
+/* Auswahlliste für einen Zeitbereich oder einen Teil davon; o = Auswahl, at = data-Kennung */
+function subPicker(o, cands, at, before) {
+  if (o.v && !["keep", "all", "multi"].includes(o.v) && !cands.some((x) => String(x.id) === o.v)) o.v = "";
+  if (o.v === "multi" && cands.length < 2) o.v = "";
+  o.ids = o.ids.filter((id) => cands.some((x) => x.id === id));
+  if (!cands.length && o.v !== "keep") return `<div class="small neg">niemand da, der vertreten könnte – geht mit Hinweis an die Partner</div>`;
+  const opt = (v, label) => `<option value="${v}" ${o.v === v ? "selected" : ""}>${esc(label)}</option>`;
+  return `<select data-pick="${esc(at)}" aria-label="Vertretung" style="width:100%;max-width:100%">
+      ${before && before.status === "offen" ? opt("keep", `unverändert (angefragt: ${slotWho(before)})`) : `<option value="" ${o.v === "" ? "selected" : ""} disabled>– bitte wählen –</option>`}
+      ${before && before.status === "offen" && o.v === "" ? `<option value="" selected disabled>– bitte wählen –</option>` : ""}
+      <optgroup label="Eine Person anfragen">${cands.map((x) => opt(String(x.id), x.name)).join("")}</optgroup>
+      ${cands.length > 1 ? opt("multi", "Mehrere Personen auswählen …") : ""}
+      ${cands.length ? opt("all", `Alle, die da sind (${cands.length}) – wer zuerst zusagt`) : ""}
+    </select>
+    <div class="checklist" data-multi="${esc(at)}" ${o.v === "multi" ? "" : "hidden"}>${cands.map((x) =>
+      `<label class="check"><input type="checkbox" data-mpick="${esc(at)}" value="${x.id}" ${o.ids.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div>`;
+}
+const declinedHtml = (x) => (x.status === "abgelehnt" ? `<div class="small neg">${esc(x.name || "")} kann nicht</div>` : "");
+
 function substituteChoiceHtml(need, choices) {
-  if (!need) return "";
-  const todo = need.slots.filter((sl) => sl.status !== "bestaetigt" && sl.candidates.length);
-  if (!todo.length && !need.slots.some((sl) => sl.status)) {
+  return need ? `<div data-subbox>${substituteBoxHtml(need, choices)}</div>` : "";
+}
+function substituteBoxHtml(need, choices) {
+  const todo = need.slots.filter((sl) => sl.status !== "bestaetigt" && sl.people.length);
+  if (!todo.length && !need.slots.some((sl) => sl.status || (sl.parts || []).length)) {
     return `<div class="hint" style="margin-top:.5rem">Für diesen Antrag ist eine Vertretung aus „${esc(need.group)}“ nötig, aber in den betroffenen
       Zeiten (${esc(need.days_text)}) ist niemand da, der vertreten könnte. Der Antrag geht mit diesem Hinweis direkt an die Partner.</div>`;
   }
-  const rows = need.slots.map((sl) => {
-    if (sl.status === "bestaetigt") return `<tr><td>${esc(sl.text)}</td><td class="small pos">✓ ${esc(sl.name)} hat bestätigt</td></tr>`;
-    if (!sl.candidates.length) return `<tr><td>${esc(sl.text)}</td><td class="small neg">niemand da, der vertreten könnte – geht mit Hinweis an die Partner</td></tr>`;
-    const c = choices[sl.key] || (choices[sl.key] = { v: sl.status === "offen" ? "keep" : "", ids: [] });
-    if (c.v && !["keep", "all", "multi"].includes(c.v) && !sl.candidates.some((x) => String(x.id) === c.v)) c.v = "";
-    c.ids = c.ids.filter((id) => sl.candidates.some((x) => x.id === id));
-    const opt = (v, label) => `<option value="${v}" ${c.v === v ? "selected" : ""}>${esc(label)}</option>`;
-    return `<tr><td style="white-space:nowrap">${esc(sl.text)}${sl.status === "abgelehnt" ? `<div class="small neg">${esc(sl.name || "")} kann nicht</div>` : ""}</td>
-      <td><select data-slot="${esc(sl.key)}" style="width:100%;max-width:100%">
-        ${sl.status === "offen" ? opt("keep", `unverändert (angefragt: ${slotWho(sl)})`) : `<option value="" ${c.v === "" ? "selected" : ""} disabled>– bitte wählen –</option>`}
-        <optgroup label="Eine Person anfragen">${sl.candidates.map((x) => opt(String(x.id), x.name)).join("")}</optgroup>
-        ${sl.candidates.length > 1 ? opt("multi", "Mehrere Personen auswählen …") : ""}
-        ${opt("all", `Alle, die da sind (${sl.candidates.length}) – wer zuerst zusagt`)}
-      </select>
-      <div class="checklist" data-multi="${esc(sl.key)}" ${c.v === "multi" ? "" : "hidden"}>${sl.candidates.map((x) =>
-        `<label class="check"><input type="checkbox" data-mslot="${esc(sl.key)}" value="${x.id}" ${c.ids.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div></td></tr>`;
+  const rows = need.slots.map((sl, i) => {
+    if (sl.status === "bestaetigt") return `<div class="sub-slot"><b>${esc(sl.text)}</b> <span class="small pos">✓ ${esc(sl.name)} hat bestätigt</span></div>`;
+    const c = slotChoice(need, sl, choices);
+    if (!c.parts) {
+      return `<div class="sub-slot"><div class="row"><b>${esc(sl.text)}</b><span class="spacer"></span>
+          ${sl.people.length ? `<button type="button" class="link" data-split="${i}">nach Uhrzeit aufteilen</button>` : ""}</div>
+        ${declinedHtml(sl)}${subPicker(c, sl.candidates, String(i), sl)}</div>`;
+    }
+    const locked = c.parts.some((p) => p.status === "bestaetigt");
+    const same = need.slots.filter((x) => x !== sl && x.von === sl.von && x.bis === sl.bis && x.people.length
+      && x.status !== "bestaetigt" && !(x.parts || []).length);
+    return `<div class="sub-slot"><div class="row"><b>${esc(sl.text)}</b><span class="spacer"></span>
+        ${locked ? "" : `<button type="button" class="link" data-whole="${i}">eine Vertretung für alles</button>`}</div>
+      ${c.parts.map((p, k) => (p.status === "bestaetigt"
+        ? `<div class="sub-part"><span class="small pos">✓ ${esc(p.text)}: ${esc(p.name)} hat bestätigt</span></div>`
+        : `<div class="sub-part"><div class="sub-times">
+            <label>von<input type="time" data-time="${i}:${k}:von" value="${esc(p.von)}"></label>
+            <label>bis<input type="time" data-time="${i}:${k}:bis" value="${esc(p.bis)}"></label></div>
+          <div class="sub-who">${declinedHtml(p)}${partSpan(need, sl, p) ? subPicker(p, partCands(need, sl, p), `${i}:${k}`, p)
+            : `<div class="small neg">Bitte eine gültige Uhrzeit angeben (Mittagspause braucht keine Vertretung).</div>`}</div>
+          ${c.parts.length > 1 ? `<button type="button" class="link danger" data-delpart="${i}:${k}" aria-label="Zeitraum entfernen" title="Zeitraum entfernen">✕</button>` : ""}</div>`)).join("")}
+      <div class="row small"><button type="button" class="link" data-addpart="${i}">+ weiterer Zeitraum</button>
+        ${same.length && !locked ? `<button type="button" class="link" data-copyparts="${i}">Aufteilung für alle Tage übernehmen</button>` : ""}</div></div>`;
   }).join("");
   const many = todo.length > 1;
   return `<div class="card" style="margin:.6rem 0 0;padding:.7rem">
     <b>Vertretung nötig</b>
-    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss für die folgenden Zeiten eine Vertretung bestätigen, dass sie da ist.
-      Sie können je Zeitbereich eine Person, mehrere Personen (wer zuerst zusagt) oder alle anfragen, die da sind.
-      Der Antrag geht erst an die Partner, wenn alle angefragten Vertretungen selbst bestätigt haben.</p>
+    <p class="small" style="margin:.2rem 0 .5rem">In „${esc(need.group)}“ muss eine Vertretung bestätigen, dass sie da ist: eine Person für die ganze Zeit
+      oder nach Uhrzeit aufgeteilt, z. B. vormittags und nachmittags verschiedene. Leeres „von“ heißt ab Arbeitsbeginn, leeres „bis“ bis Arbeitsende.
+      Für die Mittagspause (${esc(need.lunch.join("–"))} Uhr) ist keine Vertretung nötig.
+      Der Antrag geht erst an die Partner, wenn alle Angefragten selbst bestätigt haben.</p>
     ${many ? `<label class="small">Für alle Zeitbereiche gleich<select data-allslots>
       <option value="">– je Zeitbereich einzeln wählen –</option>
       <option value="all">Alle, die da sind (je Zeitbereich)</option>
       ${need.candidates.length ? `<optgroup label="Eine Person für alles">${need.candidates.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</optgroup>` : ""}
     </select></label>` : ""}
-    <table class="small sub-slots" style="width:100%;table-layout:fixed"><colgroup><col style="width:42%"><col></colgroup><tbody>${rows}</tbody></table></div>`;
+    <div class="sub-slots">${rows}</div></div>`;
 }
-function wireSubChoice(root, choices) {
-  $$("select[data-slot]", root).forEach((sel) => sel.onchange = () => {
-    const c = choices[sel.dataset.slot];
-    c.v = sel.value;
-    const box = $(`[data-multi="${CSS.escape(sel.dataset.slot)}"]`, root);
-    if (box) box.hidden = c.v !== "multi";
+function wireSubChoice(root, choices, need) {
+  const box = $("[data-subbox]", root);
+  if (!box || !need) return;
+  const slot = (i) => need.slots[+i];
+  const choice = (i) => slotChoice(need, slot(i), choices);
+  const target = (at) => { const [i, k] = at.split(":"); return k === undefined ? choice(i) : choice(i).parts[+k]; };
+  const redraw = (focus) => {
+    box.innerHTML = substituteBoxHtml(need, choices);
+    wireSubChoice(root, choices, need);
+    const el = focus && $(focus, box);
+    if (el) el.focus();
+  };
+  const on = (attr, fn) => $$(`[data-${attr}]`, box).forEach((b) => b.onclick = () => fn(b.getAttribute(`data-${attr}`)));
+  $$("select[data-pick]", box).forEach((sel) => sel.onchange = () => {
+    const o = target(sel.dataset.pick);
+    o.v = sel.value;
+    const list = $(`[data-multi="${sel.dataset.pick}"]`, box);
+    if (list) list.hidden = o.v !== "multi";
   });
-  $$("input[data-mslot]", root).forEach((cb) => cb.onchange = () => {
-    const c = choices[cb.dataset.mslot];
-    c.ids = $$(`input[data-mslot="${CSS.escape(cb.dataset.mslot)}"]:checked`, root).map((x) => +x.value);
+  $$("input[data-mpick]", box).forEach((cb) => cb.onchange = () => {
+    target(cb.dataset.mpick).ids = $$(`input[data-mpick="${cb.dataset.mpick}"]:checked`, box).map((x) => +x.value);
   });
-  const all = $("select[data-allslots]", root);
-  if (all) all.onchange = () => {
-    if (!all.value) return;
-    $$("select[data-slot]", root).forEach((sel) => {
-      if ([...sel.options].some((o) => o.value === all.value)) { sel.value = all.value; sel.onchange(); }
+  // Erst beim Verlassen des Feldes neu zeichnen, sonst stört es beim Tippen der Uhrzeit.
+  $$("input[data-time]", box).forEach((inp) => {
+    const [i, k, f] = inp.dataset.time.split(":");
+    const p = choice(i).parts[+k], was = p[f];
+    inp.oninput = () => {
+      p[f] = inp.value;
+      if (p.v === "keep") p.v = "";      // andere Uhrzeit = neue Anfrage
+    };
+    inp.onblur = (e) => {
+      if (p[f] === was) return;
+      const to = e.relatedTarget;
+      // Klick auf einen Knopf oder eine Liste erst zu Ende führen, dann neu zeichnen
+      const next = to && to.dataset && to.dataset.time ? `[data-time="${to.dataset.time}"]`
+        : to && to.dataset && to.dataset.pick ? `[data-pick="${to.dataset.pick}"]` : null;
+      setTimeout(() => { if (box.isConnected) redraw(next); }, to && to.tagName === "BUTTON" ? 250 : 0);
+    };
+  });
+  on("split", (i) => { choice(i).parts = defaultParts(need, slot(i)); redraw(`[data-time="${i}:0:von"]`); });
+  on("whole", (i) => { const c = choice(i); c.parts = null; if (c.v === "keep" && slot(i).status !== "offen") c.v = ""; redraw(`[data-pick="${i}"]`); });
+  on("addpart", (i) => {
+    const c = choice(i), last = c.parts[c.parts.length - 1];
+    c.parts.push({ von: last.bis || "", bis: "", v: "", ids: [] });
+    redraw(`[data-time="${i}:${c.parts.length - 1}:von"]`);
+  });
+  on("delpart", (at) => { const [i, k] = at.split(":"); choice(i).parts.splice(+k, 1); redraw(); });
+  on("copyparts", (i) => {
+    const from = slot(i), parts = choice(i).parts;
+    need.slots.forEach((x) => {
+      if (x === from || x.von !== from.von || x.bis !== from.bis || !x.people.length || x.status === "bestaetigt" || (x.parts || []).length) return;
+      slotChoice(need, x, choices).parts = parts.map((p) => ({ von: p.von, bis: p.bis, v: p.v === "keep" ? "" : p.v, ids: [...p.ids] }));
     });
+    redraw();
+    toast("Aufteilung übernommen. Wo jemand nicht da ist, bitte neu wählen.");
+  });
+  const all = $("select[data-allslots]", box);
+  if (all) all.onchange = () => {
+    const v = all.value;
+    if (!v) return;
+    need.slots.forEach((sl) => {
+      if (sl.status === "bestaetigt" || (sl.parts || []).length || !sl.candidates.length) return;
+      if (v !== "all" && !sl.candidates.some((x) => String(x.id) === v)) return;
+      Object.assign(slotChoice(need, sl, choices), { v, parts: null });
+    });
+    redraw();
+    $("select[data-allslots]", box).value = v;
   };
 }
 function readSub(need, choices) {
   if (!need) return {};
   const out = [];
+  const add = (key, o, text, time) => {
+    if (o.v === "keep") return;
+    if (!o.v) throw new Error(`Bitte für ${text} eine Vertretung wählen.`);
+    if (o.v === "multi" && !o.ids.length) throw new Error(`Bitte für ${text} mindestens eine Person ankreuzen.`);
+    out.push({ key, ...time, ...(o.v === "all" ? { all: true } : { ids: o.v === "multi" ? o.ids : [+o.v] }) });
+  };
   for (const sl of need.slots) {
-    if (sl.status === "bestaetigt" || !sl.candidates.length) continue;
-    const c = choices[sl.key];
-    if (!c || c.v === "keep") continue;
-    if (!c.v) throw new Error(`Bitte für ${sl.text} eine Vertretung wählen.`);
-    if (c.v === "all") out.push({ key: sl.key, all: true });
-    else if (c.v === "multi") {
-      if (!c.ids.length) throw new Error(`Bitte für ${sl.text} mindestens eine Person ankreuzen.`);
-      out.push({ key: sl.key, ids: c.ids });
-    } else out.push({ key: sl.key, ids: [+c.v] });
+    if (sl.status === "bestaetigt") continue;
+    const c = slotChoice(need, sl, choices);
+    if (!c.parts) {
+      if (sl.candidates.length || c.v === "keep") add(sl.key, c, sl.text, {});
+      continue;
+    }
+    for (const p of c.parts) {
+      if (p.status === "bestaetigt") continue;
+      const when = `${sl.text.split(",")[0]}, ${p.von || "Beginn"}–${p.bis || "Ende"}`;
+      if (!partSpan(need, sl, p)) throw new Error(`${when}: Bitte eine gültige Uhrzeit angeben.`);
+      if (!partCands(need, sl, p).length && p.v !== "keep") continue;   // Lücke geht als Hinweis an die Partner
+      add(sl.key, p, when, { von: p.von || null, bis: p.bis || null });
+    }
   }
   return { substitute_slots: out };
 }
@@ -2275,14 +2406,14 @@ async function resubDialog(a, onDone) {
     title: "Vertretung anfragen",
     body: `<p>${esc(a.type_label)}, ${esc(period(a))}</p>${need ? substituteChoiceHtml(need, choices)
       : `<div class="info">Eine Vertretung ist nicht mehr nötig. Der Antrag geht direkt an die Partner.</div>`}`,
-    submitLabel: need && need.slots.some((sl) => sl.candidates.length && sl.status !== "bestaetigt") ? "Anfragen" : "Weiter",
+    submitLabel: need && need.slots.some((sl) => sl.people.length && sl.status !== "bestaetigt") ? "Anfragen" : "Weiter",
     onSubmit: async () => {
       const res = await api("POST", `/api/absences/${a.id}/substitute`, readSub(need, choices));
       toast(res.waiting_substitute ? "Vertretung angefragt." : "Der Antrag liegt jetzt den Partnern vor.");
       onDone();
     },
   });
-  wireSubChoice(dlg, choices);
+  wireSubChoice(dlg, choices, need);
 }
 
 /* Vertretungsanfragen an mich – je Antrag die Zeitbereiche, die an mich gehen */
@@ -2455,7 +2586,7 @@ async function absenceDialog({ userId, type, onDone, pick = false, date = null }
       html += substituteChoiceHtml(need, subChoices);
       preview.className = "";
       preview.innerHTML = html;
-      wireSubChoice(preview, subChoices);
+      wireSubChoice(preview, subChoices, need);
     } catch (e) { if (my === seq) { preview.className = "error"; preview.textContent = e.message; } }
   };
   ["type", "start", "end", "hourly", "st", "et"].forEach((n) => f[n].addEventListener("change", check));

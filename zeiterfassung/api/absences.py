@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from .. import audit, urlaub_start
 from ..calc import WEEKDAY_COLS, month_range
 from ..checks import (FOR_PARTNERS, can_cover, fmt_day_gaps, problems_for, public_label,
-                      run_checks, slot_key, slot_text)
+                      fits, run_checks, slot_key, slot_span, slot_text)
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import candidates, decide as expiry_decide_one, expiry_date
@@ -22,7 +22,8 @@ from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, fmt_d, fmt_days, \
     iter_dates, user_groups
-from ..zeitfenster import DAY, absence_span, fmt_span, hm
+from ..zeitfenster import (DAY, LUNCH, absence_span, covers, fmt_hm, fmt_span, hm, intersect, merge,
+                           open_parts, overlaps, trim_lunch)
 
 router = APIRouter(prefix="/api", tags=["Urlaub"])
 
@@ -32,8 +33,12 @@ HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 class SlotChoice(BaseModel):
     """Vertretung für einen Zeitbereich (key aus substitution.slots): eine oder mehrere
-    Personen anfragen (ids) oder alle, die können (all)."""
+    Personen anfragen (ids) oder alle, die können (all). Mit von/bis nur für einen Teil des
+    Zeitbereichs; dann mehrere Einträge mit demselben key. Leeres „von“/„bis“ = ab Beginn bzw.
+    bis Ende des Zeitbereichs."""
     key: str = Field(..., max_length=40)
+    von: str | None = Field(None, pattern=HHMM)
+    bis: str | None = Field(None, pattern=HHMM)
     ids: list[int] = Field([], max_length=100)
     all: bool = False
 
@@ -50,13 +55,13 @@ class AbsenceIn(BaseModel):
     user_id: int | None = None          # Partner/Verwaltung: für eine andere Person eintragen
     substitute_id: int | None = None    # Vertretung: bestimmte Person für alle Zeitbereiche …
     substitute_team: bool = False       # … oder offene Anfrage an alle, die infrage kommen
-    substitute_slots: list[SlotChoice] = Field([], max_length=400)   # … oder je Zeitbereich
+    substitute_slots: list[SlotChoice] = Field([], max_length=1500)   # … oder je Zeitbereich
 
 
 class SubstituteIn(BaseModel):
     substitute_id: int | None = None
     substitute_team: bool = False
-    substitute_slots: list[SlotChoice] = Field([], max_length=400)
+    substitute_slots: list[SlotChoice] = Field([], max_length=1500)
 
 
 class SubstitutionAnswerIn(BaseModel):
@@ -344,7 +349,8 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
         for r in confirmed:
             by_person.setdefault(r["user_name"], []).append(r)
             span = None if r["von"] is None else (r["von"], r["bis"])
-            if not can_cover(c, r["user_id"], date.fromisoformat(r["day"]), span):
+            if not can_cover(c, r["user_id"], date.fromisoformat(r["day"]), span,
+                             absent_id=row["user_id"]):
                 missing.setdefault(r["user_name"], []).append(r)
         ats = [r["at"] for r in confirmed if r["at"]]
         txt = (f"Vertretung ({group}): "
@@ -359,93 +365,139 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
         out.append({"code": "vertretung_bestaetigt", "level": level, "text": txt,
                     "audience": FOR_PARTNERS})
     if need:
-        done = {_skey(r) for r in confirmed}
-        open_ = [sl for sl in need["slots"] if sl["key"] not in done]
-        if open_:
-            nobody = [sl for sl in open_ if not sl["candidates"]]
-            by_day: dict[date, list] = {}
-            for sl in open_:
-                by_day.setdefault(date.fromisoformat(sl["day"]), []).append(
-                    DAY if sl["von"] is None else (hm(sl["von"]), hm(sl["bis"])))
+        by_day: dict[date, list] = {}
+        nobody: dict[date, list] = {}
+        for sl in need["slots"]:
+            d = date.fromisoformat(sl["day"])
+            done = [slot_span(r) for r in confirmed if r["day"] == sl["day"]]
+            for part in open_parts(_need_span(sl), done, tuple(sl["work"])):
+                by_day.setdefault(d, []).append(part)
+                if not _cands(sl, part):
+                    nobody.setdefault(d, []).append(part)
+        if by_day:
             txt = f"Vertretung ({group}) nötig für {fmt_day_gaps(by_day)}, aber nicht bestätigt"
-            if nobody:
-                nd: dict[date, list] = {}
-                for sl in nobody:
-                    nd.setdefault(date.fromisoformat(sl["day"]), []).append(
-                        DAY if sl["von"] is None else (hm(sl["von"]), hm(sl["bis"])))
-                txt += f" – niemand aus der Gruppe ist da: {fmt_day_gaps(nd)}."
-            else:
-                txt += "."
+            txt += (f" – niemand aus der Gruppe ist da: {fmt_day_gaps(nobody)}." if nobody else ".")
             out.append({"code": "vertretung_fehlt", "level": "problem", "text": txt,
                         "audience": FOR_PARTNERS})
     return out
+
+
+def _need_span(sl: dict) -> tuple[int, int]:
+    return DAY if sl["von"] is None else (hm(sl["von"]), hm(sl["bis"]))
+
+
+def _part_span(sl: dict, ch: SlotChoice) -> tuple[int, int]:
+    """Gewählter Teil eines Zeitbereichs; ohne Uhrzeit der ganze Zeitbereich."""
+    s, e = _need_span(sl)
+    part = (s if ch.von is None else hm(ch.von), e if ch.bis is None else hm(ch.bis))
+    if part[1] <= part[0]:
+        raise HTTPException(400, f"Vertretung für {sl['text']}: „bis“ muss nach „von“ liegen.")
+    part = intersect(part, (s, e))
+    if part is None:
+        raise HTTPException(400, f"Vertretung für {sl['text']}: Die gewählte Uhrzeit liegt "
+                                 "außerhalb dieser Zeit.")
+    trimmed = trim_lunch([part])
+    if not trimmed:
+        raise HTTPException(400, f"Für die Mittagspause ({fmt_span(LUNCH)}) ist keine Vertretung "
+                                 "nötig.")
+    return trimmed[0]
+
+
+def _cands(sl: dict, part: tuple[int, int]) -> list[int]:
+    return [p["id"] for p in sl["people"] if fits(p["windows"], part)]
+
+
+def _splittable(sl: dict, part: tuple[int, int]) -> bool:
+    """Niemand kann den ganzen Zeitraum – aber mehrere zusammen?"""
+    ws = [(0 if w["from_start"] else w["von"], DAY[1] if w["to_end"] else w["bis"])
+          for p in sl["people"] for w in p["windows"]]
+    return covers(merge(ws), part)
 
 
 def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | None,
                   team: bool) -> bool:
     """Vertretung je Zeitbereich anfragen.
 
-    choices: Auswahl je Zeitbereich (eine Person, mehrere oder alle, die können).
+    choices: Auswahl je Zeitbereich (eine Person, mehrere oder alle, die können) – für den
+    ganzen Zeitbereich oder aufgeteilt nach Uhrzeit. Lücken sind nur erlaubt, wenn dann
+    niemand da ist; die Mittagspause muss nicht abgedeckt sein.
     sub_id/team: gilt für alle übrigen noch nicht bestätigten Zeitbereiche.
     Bestätigte Zeitbereiche bleiben, solange die Person dann noch da ist; offene bleiben, wenn
     nichts Neues gewählt wurde. Zeitbereiche, für die niemand infrage kommt, gehen mit
     Problempunkt an die Partner. Ergebnis: wartet der Antrag noch auf eine Vertretung?"""
-    existing = {_skey(r): r for r in _slots(c, row["id"])}
-    by_key = {ch.key: ch for ch in choices}
-    unknown = set(by_key) - {sl["key"] for sl in need["slots"]}
-    if unknown:
+    existing = _slots(c, row["id"])
+    by_key: dict[str, list[SlotChoice]] = {}
+    for ch in choices:
+        by_key.setdefault(ch.key, []).append(ch)
+    if set(by_key) - {sl["key"] for sl in need["slots"]}:
         raise HTTPException(400, "Die Zeitbereiche haben sich geändert. Bitte die Vertretung "
                                  "neu auswählen.")
-    keep_ids = []
-    asked: dict[int, list[str]] = {}
+    keep_ids: set[int] = set()
+    new: list[tuple] = []                # (Zeitbereich, Teil, angefragte Personen, mehrere?)
     for sl in need["slots"]:
-        cands = {x["id"]: x["name"] for x in sl["candidates"]}
-        old = existing.get(sl["key"])
-        ch = by_key.get(sl["key"])
-        span = None if sl["von"] is None else (hm(sl["von"]), hm(sl["bis"]))
-        if ch is None and old is not None:
+        day, span = sl["day"], _need_span(sl)
+        chosen: list[tuple[tuple[int, int], SlotChoice]] = []
+        for ch in by_key.get(sl["key"], []):
+            part = _part_span(sl, ch)
+            if any(overlaps(part, x) for x, _ in chosen):
+                raise HTTPException(400, f"Die Vertretungen für {sl['text']} überschneiden sich "
+                                         f"({fmt_span(part)}).")
+            chosen.append((part, ch))
+        covered = [part for part, _ in chosen]
+        for old in existing:
+            sp = slot_span(old)
+            if old["day"] != day or not overlaps(sp, span):
+                continue
+            clash = any(overlaps(sp, x) for x, _ in chosen)
             if old["status"] == "bestaetigt" and can_cover(
-                    c, old["user_id"], date.fromisoformat(sl["day"]), span, row["id"]):
-                keep_ids.append(old["id"])
+                    c, old["user_id"], date.fromisoformat(day), sp, absent_id=row["user_id"],
+                    exclude_id=row["id"]):
+                if clash:
+                    raise HTTPException(400, f"{old['user_name']} hat für {_stext(old)} schon "
+                                             "zugesagt. Bitte nur die übrigen Zeiten vergeben.")
+            elif old["status"] != "offen" or clash or sub_id is not None or team:
                 continue
-            if old["status"] == "offen" and sub_id is None and not team:
-                keep_ids.append(old["id"])
-                continue
-        if not cands:
-            pool, uid, multi, status = [], None, False, None
-        elif ch is not None and (ch.all or ch.ids):
-            ids = list(cands) if ch.all else list(dict.fromkeys(ch.ids))
-            bad = [i for i in ids if i not in cands]
-            if bad:
-                raise HTTPException(400, f"Für {sl['text']} kommt die gewählte Person nicht "
-                                         "infrage (nicht in der Gruppe oder selbst nicht da).")
-            pool, multi = ids, ch.all or len(ids) > 1
-            uid, status = (None if multi else ids[0]), "offen"
-        elif team:
-            pool, uid, multi, status = list(cands), None, True, "offen"
-        elif sub_id is not None:
-            if sub_id not in cands:
-                raise HTTPException(400, "Die gewählte Person gehört nicht zur Gruppe oder ist "
-                                         f"nicht da ({sl['text']}).")
-            pool, uid, multi, status = [sub_id], sub_id, False, "offen"
-        else:
-            raise HTTPException(400, f"In „{need['group']}“ muss eine Vertretung bestätigen. "
-                                     f"Bitte für {sl['text']} eine Person auswählen oder offen "
-                                     "anfragen.")
-        if old is not None:
-            c.execute("DELETE FROM absence_sub_slots WHERE id = ?", (old["id"],))
-        cur = c.execute(
-            """INSERT INTO absence_sub_slots (absence_id, day, von, bis, group_name, status,
-                   user_id, pool, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (row["id"], sl["day"], span[0] if span else None, span[1] if span else None,
-             need["group"], status, uid, json.dumps(pool), int(multi)))
-        keep_ids.append(cur.lastrowid)
-        for u in pool:
-            asked.setdefault(u, []).append(sl["text"])
-    # Zeitbereiche, die es nicht mehr gibt
-    for old in existing.values():
+            keep_ids.add(old["id"])
+            covered.append(sp)
+        for part, ch in chosen:
+            cands = _cands(sl, part)
+            ids = cands if ch.all else list(dict.fromkeys(ch.ids))
+            if not ids or set(ids) - set(cands):
+                raise HTTPException(400, f"Für {slot_text(day, part)} kommt die gewählte Person "
+                                         "nicht infrage (nicht in der Gruppe oder selbst nicht da).")
+            new.append((sl, part, ids, ch.all or len(ids) > 1))
+        for part in open_parts(span, covered, tuple(sl["work"])):
+            cands, text = _cands(sl, part), slot_text(day, part)
+            if not cands:
+                if _splittable(sl, part):
+                    raise HTTPException(400, f"Für {text} ist niemand durchgehend da. Bitte die "
+                                             "Zeit auf mehrere Personen aufteilen.")
+                new.append((sl, part, [], False))
+            elif team:
+                new.append((sl, part, cands, True))
+            elif sub_id is not None:
+                if sub_id not in cands:
+                    raise HTTPException(400, "Die gewählte Person gehört nicht zur Gruppe oder ist "
+                                             f"nicht da ({text}).")
+                new.append((sl, part, [sub_id], False))
+            else:
+                raise HTTPException(400, f"In „{need['group']}“ muss eine Vertretung bestätigen. "
+                                         f"Bitte für {text} eine Person auswählen oder offen "
+                                         "anfragen.")
+    for old in existing:
         if old["id"] not in keep_ids:
             c.execute("DELETE FROM absence_sub_slots WHERE id = ?", (old["id"],))
+    asked: dict[int, list[str]] = {}
+    for sl, part, pool, multi in new:
+        whole = part == DAY
+        c.execute(
+            """INSERT INTO absence_sub_slots (absence_id, day, von, bis, group_name, status,
+                   user_id, pool, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (row["id"], sl["day"], None if whole else part[0], None if whole else part[1],
+             need["group"], "offen" if pool else None,
+             pool[0] if pool and not multi else None, json.dumps(pool), int(multi)))
+        for u in pool:
+            asked.setdefault(u, []).append(slot_text(sl["day"], part))
     agg = _sync_sub_status(c, row["id"], need["group"])
     _prune_sub_requests(c, row["id"])
     # Erneut Angefragte bekommen eine neue Nachricht statt einer zweiten daneben.
@@ -818,7 +870,7 @@ def answer_substitution(absence_id: int, data: SubstitutionAnswerIn,
         if data.accept:
             missing = [r for r in mine if not can_cover(
                 c, user.id, date.fromisoformat(r["day"]),
-                None if r["von"] is None else (r["von"], r["bis"]))]
+                slot_span(r), absent_id=row["user_id"])]
             if missing:
                 raise HTTPException(409, f"Sie sind selbst nicht da ({_slots_text(missing)}) und "
                                          "können deshalb nicht vertreten.")
@@ -881,13 +933,21 @@ def substitute_options(absence_id: int, user: CurrentUser = Depends(current_user
             raise HTTPException(403, "Keine Berechtigung.")
         need = _recheck(c, row).get("substitution")
         if need:
-            state = {_skey(r): r for r in _slots(c, absence_id)}
+            rows = _slots(c, absence_id)
+            names = _names(c, {u for r in rows for u in json.loads(r["pool"] or "[]")})
             for sl in need["slots"]:
-                r = state.get(sl["key"])
-                sl["status"] = r["status"] if r else None
-                sl["name"] = r["user_name"] if r else None
-                sl["pool"] = json.loads(r["pool"] or "[]") if r else []
-                sl["team"] = bool(r["team"]) if r else False
+                span = _need_span(sl)
+                mine = [r for r in rows if r["day"] == sl["day"] and overlaps(slot_span(r), span)]
+                state = [{"von": None if slot_span(r)[0] <= span[0] else fmt_hm(r["von"]),
+                          "bis": None if slot_span(r)[1] >= span[1] else fmt_hm(r["bis"]),
+                          "text": _stext(r), "status": r["status"], "name": r["user_name"],
+                          "asked": [names.get(u, "?") for u in json.loads(r["pool"] or "[]")],
+                          "team": bool(r["team"])} for r in mine]
+                whole = state[0] if len(state) == 1 and not state[0]["von"] \
+                    and not state[0]["bis"] else None
+                for k in ("status", "name", "asked", "team"):
+                    sl[k] = whole[k] if whole else None
+                sl["parts"] = [] if whole else state
         return {"substitution": need}
 
 

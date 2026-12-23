@@ -641,3 +641,26 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Abteilungen können zusammen deshalb mehr ergeben als die Gesamtsumme.
     - Personen ohne Sollzeit-Modell werden nicht mitgerechnet (sonst wäre ihre ganze Arbeitszeit
       Überstunden) und unter der Tabelle genannt. Inaktive Personen zählen nicht.
+
+## Vertretung nach Uhrzeit aufteilen, Mittagspause (0.2.58)
+
+128. **Aufteilen:** Beim Antrag gilt eine Vertretung für den ganzen Tag (bzw. Zeitbereich) oder
+    er wird mit „nach Uhrzeit aufteilen“ frei auf mehrere Personen verteilt (Wunsch Alexander
+    23.12.2026), z. B. bis 12:30 Uhr eine Kollegin, ab 14:00 Uhr eine Auszubildende. Leeres
+    „von“/„bis“ heißt ab Arbeitsbeginn/bis Arbeitsende. Bei mehreren Tagen ist jeder Tag eigens
+    aufteilbar; „Aufteilung für alle Tage übernehmen“ kopiert sie. Jede angefragte Person
+    bestätigt wie bisher selbst.
+    - Zur Auswahl steht nur, wer in dem gewählten Zeitraum da ist. Dass jemand erst nachmittags
+      kommt, weiß das Programm aus den festen Arbeitszeiten im Sollzeit-Modell. Ohne feste
+      Zeiten gilt jemand als ganztags da.
+    - Neu: Für den ganzen Tag wird niemand mehr vorgeschlagen, der laut festen Zeiten nur einen
+      Teil davon da ist. Ist die Arbeitszeit der abwesenden Person nicht fest hinterlegt, dürfen
+      Beginn und Ende der Vertretung bis zu einer Stunde von der angenommenen Arbeitszeit abweichen.
+    - Lücken sind nur erlaubt, wenn in dieser Zeit niemand da ist, der vertreten könnte. Sie
+      gehen als Problempunkt an die Partner.
+129. **Mittagspause 12:30–14:00 Uhr** gilt für die ganze Kanzlei: Dort ist keine Vertretung nötig
+    und es wird keine Unterschreitung der Mindestbesetzung gemeldet. Die Zeit steht fest im
+    Programm (`LUNCH` in `zeiterfassung/zeitfenster.py`). „Höchstens gleichzeitig abwesend“ und
+    die Anwesenheits-Ampel bleiben unberührt.
+130. **Anwesenheit:** Eine nach Uhrzeit begrenzte Vertretung zählt auf der Seite „Anwesenheit“ nur
+    in dieser Zeit in der vertretenen Gruppe, in der Mittagspause gelten alle des Tages.
