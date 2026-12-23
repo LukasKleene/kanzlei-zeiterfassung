@@ -49,12 +49,22 @@ viele Jahre.
    <https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip>
 2. ZIP auf dem Server entpacken, z. B. nach `C:\Install\kanzlei-zeiterfassung-main`.
    (Rechtsklick auf die ZIP › Eigenschaften › ggf. „Zulassen“ anhaken, dann entpacken.)
-3. **PowerShell als Administrator** öffnen und ausführen:
-   ```powershell
-   cd C:\Install\kanzlei-zeiterfassung-main
-   powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
-   ```
-   Optionen: `-Ziel D:\Zeiterfassung` (anderer Installationsordner), `-Port 8080` (anderer Port).
+3. Im entpackten Ordner **`Zeiterfassung installieren.cmd` doppelklicken** und die
+   Windows-Nachfrage nach Administratorrechten mit „Ja“ bestätigen.
+
+**Oder alles in einem Schritt:** PowerShell als Administrator öffnen und diesen Block einfügen.
+Er lädt die aktuelle Version herunter, entpackt und installiert sie (auch als Update geeignet):
+
+```powershell
+$z = "$env:TEMP\kanzlei-zeiterfassung"
+Remove-Item $z -Recurse -Force -ErrorAction SilentlyContinue
+Invoke-WebRequest https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip -OutFile "$z.zip" -UseBasicParsing
+Expand-Archive "$z.zip" $z -Force
+powershell -ExecutionPolicy Bypass -File "$z\kanzlei-zeiterfassung-main\deploy\windows\installieren.ps1"
+```
+
+Anderer Installationsordner oder Port: `installieren.ps1` von Hand mit `-Ziel D:\Zeiterfassung`
+bzw. `-Port 8080` aufrufen.
 
 Das Skript erledigt:
 
@@ -65,6 +75,7 @@ Das Skript erledigt:
   Rechner aus dem eigenen Subnetz,
 - schaltet **Standby und Ruhezustand** im Netzbetrieb ab,
 - schränkt den Datenordner auf Administratoren und SYSTEM ein,
+- legt auf Desktop und im Startmenü das Symbol **„Zeiterfassung aktualisieren“** an,
 - startet den Server und prüft, ob er antwortet.
 
 Am Ende steht in Grün **„Fertig. Die Zeiterfassung läuft jetzt in Version …“** und darunter
@@ -127,21 +138,26 @@ im Browser prüfen.
 
 ## 5. Aktualisieren
 
-1. Neue Version als ZIP herunterladen (immer derselbe Link):
-   <https://github.com/LukasKleene/kanzlei-zeiterfassung/archive/refs/heads/main.zip>
-2. Entpacken (alten entpackten Ordner vorher löschen oder neuen Ordner nehmen).
-3. PowerShell als Administrator, Skript wie bei der Installation ausführen:
-   ```powershell
-   cd C:\Install\kanzlei-zeiterfassung-main
-   powershell -ExecutionPolicy Bypass -File deploy\windows\installieren.ps1
-   ```
+1. Auf dem Server das Symbol **„Zeiterfassung aktualisieren“** doppelklicken (Desktop oder Startmenü).
+2. Windows-Nachfrage nach Administratorrechten mit „Ja“ bestätigen.
+
+Mehr ist nicht nötig: Das Symbol lädt die neueste Version herunter und installiert sie. Ist schon
+die neueste Version installiert, meldet es das und ändert nichts. Während des Updates ist die
+Zeiterfassung kurz nicht erreichbar. Das Internet wird nur in diesem Moment gebraucht;
+übertragen werden keine Kanzleidaten.
+
+- **Symbol fehlt** (Installation vor Version 0.2.55): einmal wie in Abschnitt 2 installieren,
+  danach ist es da.
+- **Herunterladen klappt nicht** (z. B. weil das Repository auf „privat“ gestellt wurde): die ZIP
+  im Browser herunterladen und im Ordner *Downloads* liegen lassen, dann das Symbol erneut
+  doppelklicken. Es bietet diese Datei zur Installation an.
 
 Das Skript zeigt oben „Neue Version“ und „Bisher installiert“, beendet den alten Server
 vollständig, ersetzt die Programmdateien und fragt am Ende die laufende Version ab.
 
 - Grün **„Fertig … Version x.y.z“**: Update hat geklappt.
-- Rot **„ACHTUNG: Die Aktualisierung hat NICHT geklappt“**: Server neu starten und Skript erneut
-  ausführen.
+- Rot **„ACHTUNG: Die Aktualisierung hat NICHT geklappt“**: Server neu starten und das Symbol erneut
+  doppelklicken.
 
 Daten, Anmeldungen, Port und eigene Anpassungen in `server-starten.cmd` bleiben erhalten; die
 Datenbank wird bei Bedarf automatisch auf den neuen Stand gebracht. Vor größeren Updates
@@ -308,7 +324,7 @@ Ohne Namen wird – falls es kein Konto `admin` mehr gibt – das älteste Verwa
 | Server antwortet auch lokal nicht | Aufgabenplanung › „Kanzlei-Zeiterfassung“: Status „Wird ausgeführt“? Letzte Zeilen in `C:\Kanzlei-Zeiterfassung\daten\server.log` ansehen. Server neu starten. |
 | Port belegt | Das Skript meldet „Port … wird von Windows selbst belegt“: IIS/Webserver-Rolle o. ä. beenden oder mit `-Port 8080` installieren (Adresse dann `http://zeiterfassung:8080`). |
 | Nach Update alte Oberfläche / komische Anzeige | Im Browser **Strg+F5**. Hilft das nicht: Browserdaten für die Seite löschen (Edge/Chrome: Schloss- bzw. Info-Symbol links in der Adresszeile › Cookies und Websitedaten › Löschen), dann neu anmelden. Die laufende Version steht unter `/api/health` und unten unter „Mein Konto“. |
-| Update „hat nicht geklappt“ (rot) | Server neu starten, Skript erneut ausführen. |
+| Update „hat nicht geklappt“ (rot) | Server neu starten, Symbol „Zeiterfassung aktualisieren“ erneut doppelklicken. |
 | Warnung unter *Verwaltung › Datensicherung* | Ordner erreichbar? Bei NAS: Konto der geplanten Aufgabe und Schreibrecht prüfen (Abschnitt 6). „Jetzt sichern“ zeigt die genaue Fehlermeldung. |
 | Tray-Programm „Server nicht erreichbar“ | Inhalt von `server.txt` prüfen (Adresse inkl. `http://`, ggf. Port), `http://zeiterfassung/api/health` am selben PC im Browser testen. |
 | Konto gesperrt nach falschen Passwörtern | Sperre löst sich nach kurzer Zeit von selbst; sonst in *Verwaltung › Personen* ein neues Passwort vergeben. |
