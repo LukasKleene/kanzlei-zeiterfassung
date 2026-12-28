@@ -157,6 +157,32 @@ function openDialog({ title, body, submitLabel = "Speichern", danger = false, on
   return dlg;
 }
 
+/** Rückfrage über einem evtl. offenen Dialog. Liefert true (ja), false (nein) oder null
+    (zurück/Esc) – der Dialog darunter bleibt mit seinen Eingaben stehen. */
+function askDialog({ title, body, yes, no, back = "Zurück" }) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.dataset.ask = "";
+    dlg.innerHTML = `
+      <div class="dlg-head">${esc(title)}</div>
+      <div class="dlg-body">${body}</div>
+      <div class="dlg-foot">
+        ${back ? `<button type="button" data-a="back">${esc(back)}</button>` : ""}
+        <button type="button" data-a="yes">${esc(yes)}</button>
+        <button type="button" class="primary" data-a="no">${esc(no)}</button>
+      </div>`;
+    let answer = null;
+    $$("[data-a]", dlg).forEach((b) => b.onclick = () => {
+      answer = { yes: true, no: false, back: null }[b.dataset.a];
+      dlg.close();
+    });
+    dlg.onclose = () => { dlg.remove(); resolve(answer); };
+    document.body.append(dlg);
+    dlg.showModal();
+    $("[data-a=no]", dlg).focus();
+  });
+}
+
 /* --------------------------------------------------------------- Rahmen */
 function renderNav() {
   const me = state.me;
@@ -215,6 +241,7 @@ function route() {
   stopTimer();
   const dlg = $("#dialog");
   if (dlg && dlg.open) dlg.close();
+  $$("dialog[data-ask]").forEach((d) => d.close());
   if (!state.me) return renderLogin();
   if (state.me.must_change_password) return renderForcePassword();
   renderNav();
@@ -405,17 +432,24 @@ async function viewClock() {
     if (at && at.value && startEdited) body.start = at.value;   // geänderter Beginn
     try {
       const after = await api("POST", "/api/clock/start", body);
+      const manual = after.today.break_duration;
       // Weiterarbeiten nach „Pause“: die Unterbrechung ist automatisch als Pause erfasst
       const p = (after.today.pauses || []).find((x) => x.bis === after.running_since);
       toast((body.start ? `Arbeitszeit läuft seit ${body.start} Uhr.` : "Arbeitszeit läuft.")
         + (p ? ` Pause ${p.minuten} Min. erfasst.` : ""));
+      // Dieselbe Pause wurde evtl. schon von Hand eingetragen
+      if (p && manual) await askManualBreak(after.today.date, p, manual);
     } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $$("[data-act=stop]").forEach((b) => b.onclick = async () => {
     const feierabend = b.dataset.end === "1";
     // Feierabend ohne erfasste Pause: kurz nachfragen, leer lassen = keine Pause
-    if (feierabend && st.pause_fehlt) return feierabendPauseDialog(b.dataset.msg);
+    // (frisch abfragen: die Pause kann inzwischen über das Uhr-Symbol gestempelt worden sein)
+    if (feierabend && st.pause_fehlt) {
+      const cur = await api("GET", "/api/clock/status").catch(() => st);
+      if (cur.pause_fehlt) return feierabendPauseDialog(b.dataset.msg);
+    }
     b.disabled = true;
     try { await api("POST", "/api/clock/stop", { feierabend }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
     viewClock();
@@ -576,6 +610,43 @@ async function stellAntrag(body) {
   toast("Korrekturantrag gestellt – die Partner werden benachrichtigt.");
 }
 
+/** Vor dem Eintragen einer Pausendauer: Ist an dem Tag schon eine Pause erfasst, nachfragen, ob
+    die eingegebene zusätzlich gemacht wurde. true = eintragen, false = nicht eintragen,
+    null = zurück zur Eingabe. von/bis/ohne: der gerade eingegebene Abschnitt, siehe Server.
+    adds: die Dauer wird zu einer schon eingetragenen Dauer addiert (Zeit nachtragen). */
+async function confirmExtraBreak({ date, userId, minutes, von, bis, ohne, adds = false }) {
+  const q = new URLSearchParams();
+  if (userId !== state.me.id) q.set("user_id", userId);
+  if (von) q.set("von", von);
+  if (von && bis) q.set("bis", bis);
+  if (ohne) q.set("ohne", ohne);
+  const r = await api("GET", `/api/days/${date}/pausen?${q}`);
+  const known = r.pauses.map((p) => `<li>${esc(p.von)} – ${esc(p.bis)} Uhr (${p.minuten} Min.)</li>`);
+  if (adds && r.break_duration) known.push(`<li>${r.break_duration} Min. ohne Uhrzeit</li>`);
+  if (!known.length) return true;
+  return askDialog({
+    title: "Pause bereits eingetragen",
+    body: `<p>Für den ${esc(fmtDate(date))} ist bereits eine Pause erfasst:</p>
+      <ul>${known.join("")}</ul>
+      <p>Wurden die von Hand eingegebenen <b>${minutes} Min.</b> zusätzlich dazu gemacht?</p>`,
+    yes: "Ja, zusätzlich eintragen", no: "Nein, nicht eintragen",
+  });
+}
+
+/** Umgekehrter Fall: Pause von Hand eingetragen und danach mit „Weiterarbeiten“ auch gestempelt. */
+async function askManualBreak(date, p, manual) {
+  const extra = await askDialog({
+    title: "Pause bereits eingetragen",
+    body: `<p>Ihre Pause von ${esc(timeOf(p.von))} bis ${esc(timeOf(p.bis))} Uhr (${p.minuten} Min.) wurde gerade automatisch erfasst.
+        Für heute sind außerdem schon <b>${manual} Min.</b> Pause von Hand eingetragen.</p>
+      <p>Wurden die von Hand eingetragenen ${manual} Min. zusätzlich gemacht?</p>`,
+    yes: "Ja, beide zählen", no: "Nein, Eintrag von Hand entfernen", back: "",
+  });
+  if (extra !== false) return;
+  await api("PUT", `/api/days/${date}/pause`, { minutes: 0, reason: "Pause war doppelt erfasst (bereits gestempelt)" });
+  toast("Von Hand eingetragene Pause entfernt.");
+}
+
 function entryDialog({ entry, date, userId, onDone, dayBreak }) {
   const isNew = !entry;
   const running = entry && entry.running;
@@ -614,19 +685,35 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
         end = `${f.date.value}T${f.to.value}`;
       }
       const body = { start, end, reason: f.reason.value.trim(), note: entry ? entry.note : null };
+      // Neue bzw. höhere Pausendauer, obwohl schon eine Pause erfasst ist? false = Rückfrage
+      // mit „Zurück“ beantwortet, sonst die einzutragende Dauer
+      const checkBreak = async (min) => {
+        const old = isNew ? 0 : dayBreak;
+        if (min <= old) return min;
+        const sameDay = f.date.value === (isNew ? f.date.value : d);
+        const extra = await confirmExtraBreak({ date: isNew ? f.date.value : d, userId, minutes: min - old,
+          adds: isNew, ohne: isNew ? null : entry.id,
+          ...(sameDay ? { von: f.from.value, bis: running ? null : f.to.value } : {}) });
+        return extra === null ? false : extra ? min : old;
+      };
       if (isAntrag(first, isNew ? f.date.value : d, f.date.value)) {
         const reason = antragReason(f);
         if (!end) throw new Error("Bitte für den Korrekturantrag auch das Ende angeben.");
         if (isNew) {
-          const pause = parseInt(f.pause.value || "0", 10);
+          let pause = parseInt(f.pause.value || "0", 10);
           if (Number.isNaN(pause) || pause < 0) throw new Error("Bitte die Pause in Minuten angeben.");
+          pause = await checkBreak(pause);
+          if (pause === false) return false;
           await stellAntrag({ kind: "nachtragen", start, end, minutes: pause, reason });
         } else {
           const startChanged = start !== entry.start || end !== entry.end;
-          const db = f.daybreak ? parseInt(f.daybreak.value || "0", 10) : undefined;
+          let db = f.daybreak ? parseInt(f.daybreak.value || "0", 10) : undefined;
           if (db !== undefined && (Number.isNaN(db) || db < 0 || db > 600))
             throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
           if (!startChanged && (db === undefined || db === dayBreak)) throw new Error("Es wurde nichts geändert.");
+          if (db !== undefined) db = await checkBreak(db);
+          if (db === false) return false;
+          if (!startChanged && db === dayBreak) { toast("Keine zusätzliche Pause eingetragen."); return; }
           if (startChanged) await stellAntrag({ kind: "aendern", entry_id: entry.id, start, end, note: entry.note, reason });
           if (db !== undefined && db !== dayBreak) await stellAntrag({ kind: "pause", datum: d, minutes: db, reason });
         }
@@ -635,8 +722,10 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
       }
       if (isNew) {
         if (forOther) body.user_id = userId;
-        const pause = parseInt(f.pause.value || "0", 10);
+        let pause = parseInt(f.pause.value || "0", 10);
         if (Number.isNaN(pause) || pause < 0) throw new Error("Bitte die Pause in Minuten angeben.");
+        pause = await checkBreak(pause);
+        if (pause === false) return false;
         body.break_minutes = pause;
         await api("POST", "/api/entries", body);
         toast(end ? "Zeit nachgetragen." : "Beginn erfasst – die Zeiterfassung läuft.");
@@ -646,6 +735,8 @@ function entryDialog({ entry, date, userId, onDone, dayBreak }) {
           dayBreakNew = parseInt(f.daybreak.value || "0", 10);
           if (Number.isNaN(dayBreakNew) || dayBreakNew < 0 || dayBreakNew > 600)
             throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+          dayBreakNew = await checkBreak(dayBreakNew);
+          if (dayBreakNew === false) return false;
         }
         await api("PUT", `/api/entries/${entry.id}`, body);
         if (dayBreakNew !== undefined && dayBreakNew !== dayBreak) {
@@ -726,6 +817,11 @@ function pauseDialog({ date, userId, minutes, onDone }) {
     onSubmit: async (f) => {
       const m = parseInt(f.minutes.value || "0", 10);
       if (Number.isNaN(m) || m < 0 || m > 600) throw new Error("Bitte die Pause in Minuten angeben (0 bis 600).");
+      if (m > (minutes || 0)) {
+        const extra = await confirmExtraBreak({ date, userId, minutes: m - (minutes || 0) });
+        if (extra === null) return false;
+        if (!extra) { toast("Keine zusätzliche Pause eingetragen."); return; }
+      }
       if (isAntrag(first, date)) {
         if (m === (minutes || 0)) throw new Error("Es wurde nichts geändert.");
         await stellAntrag({ kind: "pause", datum: date, minutes: m, reason: antragReason(f) });

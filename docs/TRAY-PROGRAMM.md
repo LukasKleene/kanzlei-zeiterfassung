@@ -24,7 +24,8 @@ Mit der Maus über dem Symbol: Stand heute und Überstundenkonto.
   gearbeitet hat. Dann wird keine Minute dazugerechnet; die Änderung steht im Protokoll.
 - **Pause**, **Feierabend** – bei Feierabend kommt die Minute fürs Herunterfahren dazu. Ist für
   heute noch keine Pause erfasst, fragt das Programm vorher, wie viele Minuten Pause man gemacht
-  hat. Keine Pause gemacht? Feld leer lassen und „Weiter zum Feierabend“.
+  hat. Keine Pause gemacht? Feld leer lassen und „Weiter zum Feierabend“. Ist beim Weiterarbeiten
+  nach „Pause“ für heute schon eine Pause von Hand eingetragen, fragt es, ob beide zählen.
 - **Zeiterfassung öffnen** – Browser mit allen Funktionen (auch Doppelklick auf das Symbol).
 - **Mit Windows starten** – Häkchen entfernen, wenn das Symbol nicht automatisch starten soll.
 - **Beim Herunterfahren an Feierabend erinnern** – siehe unten.
