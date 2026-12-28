@@ -49,10 +49,9 @@ def test_full_flow(make_user):
 
     a = anna.post("/api/absences", body | {"substitute_id": p["otto_id"]}).json()
     assert a["waiting_substitute"] and a["substitute"]["name"] == "Otto"
-    # Partner: noch nicht zur Entscheidung, keine Benachrichtigung
+    # Partner: als wartend gekennzeichnet, keine Benachrichtigung
     pend = {x["id"]: x for x in paula.get("/api/absences/pending").json()}
-    assert pend[a["id"]]["waiting_substitute"] and not pend[a["id"]]["can_decide"]
-    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 409
+    assert pend[a["id"]]["waiting_substitute"]
     # Bert und Carl aus setup() sind entschieden -> ihre Anträge stehen nicht mehr in der Glocke
     assert kinds(paula).count("antrag_neu") == 0
 

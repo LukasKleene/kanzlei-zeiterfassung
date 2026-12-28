@@ -215,7 +215,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 56. **Ablauf:** Beim Antrag wählt die Person eine bestimmte Vertretung oder stellt eine **offene
     Anfrage** an alle, die infrage kommen. Die Vertretung muss **immer selbst bestätigen** (Glocke,
     Seite Urlaub › Vertretung). Erst dann geht der Antrag an die Partner (bis dahin „wartet auf
-    Vertretung“; Partner sehen ihn in einer Liste, entscheiden können sie noch nicht). Lehnt die
+    Vertretung“; Partner sehen ihn in einer Liste, entscheiden können sie noch nicht; *seit 0.2.64 doch, siehe 136*). Lehnt die
     angefragte Person ab, geht er mit Hinweis zurück; die Person fragt jemand anderen an oder zieht
     zurück. Bei einer offenen Anfrage verschwindet sie nur für die Person, die „kann nicht“ klickt;
     erst wenn alle abgesagt haben, geht sie zurück.
@@ -496,6 +496,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Problempunkt beim Antrag. Bei einer Absage wird nur dieser Zeitbereich neu angefragt,
     bestätigte bleiben. Ein direktes Eintragen ohne Bestätigung gibt es bewusst nicht
     (Entscheidung vom 01.12.2026: Vertretung muss immer selbst bestätigen).
+    *Seit 0.2.64 kann ein Partner die Vertretung mit der Genehmigung festlegen, siehe 136.*
 110. **Einzelne Personen vertretungsberechtigt:** In der Gruppe (Urlaub › Gruppen) lassen sich
     einzelne Personen anderer Gruppen als vertretungsberechtigt ankreuzen, ohne ihre ganze
     Gruppe übergreifend einsetzbar zu machen. Sie werden nicht Mitglied und zählen – wie
@@ -732,3 +733,20 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       mehreren Gruppen ist, steht in jeder davon, zählt gesamt aber nur einmal.
     - Personen ohne Sollzeit stehen ohne Überstundenwerte in der Liste. Hinweise (z. B. fehlendes
       Ende) stehen als Markierung neben dem Namen.
+
+## Genehmigen trotz offener Vertretungsanfrage (0.2.64)
+
+136. **Partner können Anträge genehmigen, bevor die Vertretung geantwortet hat** (Wunsch Alexander
+    28.12.2026). Mit der Genehmigung gilt die angefragte Vertretung verbindlich, als hätte sie selbst
+    zugesagt. Das ersetzt für diesen Fall die Regel, dass die Vertretung immer selbst bestätigt.
+    Annahmen:
+    - Sind mehrere Personen angefragt, wählt der Partner beim Genehmigen aus, wer übernimmt.
+    - Festgelegt werden kann nur, wer angefragt ist und in der Zeit selbst da ist.
+    - Hat die Vertretung bereits abgelehnt, muss zuerst jemand anderes angefragt werden. Das geht
+      direkt auf der Seite Urlaub › Anträge, danach kann sofort genehmigt werden.
+    - Die Vertretung wird benachrichtigt. Dort, beim Antrag, im Ausdruck und im Änderungsprotokoll
+      steht „festgelegt von …“ statt „bestätigt“.
+    - Partner können wartende Anträge auch ablehnen; die Angefragten erfahren, dass die Vertretung
+      entfällt.
+    - Die Benachrichtigung über einen neuen Antrag bekommen Partner weiterhin erst, wenn die
+      Vertretung geantwortet hat. Vorher stehen die Anträge unter „Warten noch auf die Vertretung“.

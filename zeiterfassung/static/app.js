@@ -498,7 +498,7 @@ async function loadOverview() {
       `${esc(x.days_text || "")}${x.group ? ` · ${esc(x.group)}` : ""}`, `<span class="badge warn">bitte antworten</span>`));
   }
   if (partner) {
-    const decide = (pending || []).filter((a) => a.can_decide);
+    const decide = (pending || []).filter((a) => a.can_decide && !a.waiting_substitute);
     const waiting = (pending || []).filter((a) => a.waiting_substitute).length;
     for (const a of decide.slice(0, 5)) {
       const n = (a.problems || []).filter((p) => p.level === "problem").length;
@@ -509,7 +509,7 @@ async function loadOverview() {
     const corrDecide = (corr || []).filter((r) => r.can_decide).length;
     if (corrDecide) todo.push(item("#/korrekturen", corrDecide === 1 ? "1 Korrekturantrag" : `${corrDecide} Korrekturanträge`,
       "Zeiten außerhalb des Korrekturzeitraums", `<span class="badge warn">entscheiden</span>`));
-    if (waiting) todo.push(`<li class="muted small note">${waiting === 1 ? "1 Antrag wartet" : `${waiting} Anträge warten`} noch auf die Vertretung.</li>`);
+    if (waiting) todo.push(`<li class="muted small note">${waiting === 1 ? "1 Antrag wartet" : `${waiting} Anträge warten`} noch auf die Vertretung. <a href="#/urlaub/antraege">Ansehen</a></li>`);
   }
   if (partner || todo.length) {
     cards.push(`<div class="card">
@@ -939,7 +939,7 @@ const ACTIONS = {
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
   wiederhergestellt: "wiederhergestellt", startsaldo_gesetzt: "übernommen (Stichtag/Startsaldo)",
   uebernahme_gesetzt: "übernommen (Urlaub-Start)",
-  testdaten_geloescht: "Testdaten gelöscht",
+  testdaten_geloescht: "Testdaten gelöscht", vertretung_festgelegt: "Vertretung festgelegt",
 };
 const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
@@ -2006,7 +2006,7 @@ async function viewVacRequestPrint(id) {
         ${a.overtime_minutes != null ? field("Überstundenkonto", `− ${fmtHours(a.overtime_minutes)} (kein Urlaubstag)`) : ""}
         ${a.comment ? field("Bemerkung", esc(a.comment)) : ""}
         ${field("Beantragt am", `${esc(fmtDateTime(a.created_at))}${a.created_by !== a.user_id && a.created_by_name ? `, eingetragen von ${esc(a.created_by_name)}` : ""}`)}
-        ${sub ? field("Vertretung", (sub.slots || []).map((sl) => `${esc(sl.text)}: ${esc(slotWho(sl))} – ${esc(SUB[sl.status] || "nicht angefragt")}`).join("<br>")) : ""}
+        ${sub ? field("Vertretung", (sub.slots || []).map((sl) => `${esc(sl.text)}: ${esc(slotWho(sl))} – ${sl.set_by_name ? `festgelegt von ${esc(sl.set_by_name)}` : esc(SUB[sl.status] || "nicht angefragt")}`).join("<br>")) : ""}
       </tbody></table>
       ${a.accounts.length ? `<h2>Urlaubskonto</h2>
         <table><thead><tr><th>Jahr</th><th class="num">Anspruch</th><th class="num">Übertrag</th><th class="num">Rest vorher</th>
@@ -2176,7 +2176,7 @@ function substituteHtml(a) {
     const cls = sl.status === "bestaetigt" ? "pos" : sl.status === "abgelehnt" || !sl.status ? "neg" : "muted";
     const icon = sl.status === "bestaetigt" ? "✓ " : "";
     const txt = sl.status === "abgelehnt" ? `${esc(slotWho(sl))} kann nicht${sl.note ? `: „${esc(sl.note)}“` : ""}`
-      : sl.status ? `${esc(slotWho(sl))} – ${SUB_SLOT[sl.status]}` : "niemand verfügbar";
+      : sl.status ? `${esc(slotWho(sl))} – ${sl.set_by_name ? `festgelegt von ${esc(sl.set_by_name)}` : SUB_SLOT[sl.status]}` : "niemand verfügbar";
     return `<div class="small ${cls}">${icon}Vertretung ${esc(sl.text)}: ${txt}</div>`;
   }).join("");
 }
@@ -2289,7 +2289,7 @@ function substituteBoxHtml(need, choices) {
     <p class="small" style="margin:.2rem 0 .5rem">Für „${esc(need.group)}“ muss eine Vertretung bestätigen, dass sie da ist: eine Person für die ganze Zeit
       oder nach Uhrzeit aufgeteilt, z. B. vormittags und nachmittags verschiedene. Leeres „von“ heißt ab Arbeitsbeginn, leeres „bis“ bis Arbeitsende.
       Für die Mittagspause (${esc(need.lunch.join("–"))} Uhr) ist keine Vertretung nötig.
-      Der Antrag geht erst an die Partner, wenn alle Angefragten selbst bestätigt haben.</p>
+      Der Antrag wird den Partnern gemeldet, sobald alle Angefragten bestätigt haben. Partner können auch vorher genehmigen; die Vertretung gilt dann verbindlich.</p>
     ${many ? `<label class="small">Für alle Zeitbereiche gleich<select data-allslots>
       <option value="">– je Zeitbereich einzeln wählen –</option>
       <option value="all">Alle, die infrage kommen (je Zeitbereich)</option>
@@ -2432,9 +2432,9 @@ async function viewVacSubstitutions() {
         ${x.slots.map((sl) => slotLine(x, sl)).join("")}</div>`).join("")
         : `<p class="muted">Keine offenen Anfragen.</p>`}
     </div>
-    <div class="card"><h2>Ihre Zusagen</h2>
+    <div class="card"><h2>Ihre Vertretungen</h2>
       ${s.confirmed.length ? `<table><thead><tr><th>für</th><th>Zeiten</th><th>Stand</th></tr></thead><tbody>
-        ${s.confirmed.map((x) => `<tr><td>${esc(x.user_name)}</td><td>${x.slots.map((sl) => esc(sl.text)).join("<br>")}</td>
+        ${s.confirmed.map((x) => `<tr><td>${esc(x.user_name)}</td><td>${x.slots.map((sl) => esc(sl.text) + (sl.set_by_name ? ` <span class="muted small">· festgelegt von ${esc(sl.set_by_name)}</span>` : "")).join("<br>")}</td>
           <td>${x.status === "genehmigt" ? `<span class="badge ok">steht fest</span>` : `<span class="badge warn">liegt den Partnern vor</span>`}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Keine.</p>`}
     </div>`;
@@ -2615,54 +2615,72 @@ async function viewVacPending() {
   const list = all.filter((a) => !a.waiting_substitute);
   const waiting = all.filter((a) => a.waiting_substitute);
   state.pendingCount = list.length;
+  const declined = (a) => (a.substitute?.slots || []).some((sl) => sl.status === "abgelehnt");
+  const card = (a) => {
+    const accs = Object.entries(a.after || {});
+    const nProb = a.problems.filter((p) => p.level === "problem").length;
+    return `<div class="card">
+      <div class="row"><h2 style="margin:0">${esc(a.user_name)}: ${esc(a.type_label)}</h2>
+        <span class="badge ${nProb ? "warn" : "ok"}">${nProb ? `${nProb} Problempunkt${nProb > 1 ? "e" : ""}` : "keine Problempunkte"}</span>
+        <span class="spacer"></span><span class="muted small">beantragt ${esc(fmtDateTime(a.created_at))}</span></div>
+      <p style="margin:.5rem 0"><b>${esc(period(a))}</b> · ${fmtDays(a.days)} Arbeitstag${a.days === 1 ? "" : "e"}
+        ${a.overtime_minutes != null ? ` · ${overtimeText(a.overtime_minutes)}` : ""}
+        ${accs.map(([y, x]) => ` · Resturlaub ${esc(y)} nach Genehmigung: <b class="${x.available < 0 ? "neg" : ""}">${fmtDays(x.available)}</b>${x.will_expire
+          ? ` <span class="muted small">(davon ${fmtDays(x.will_expire)} aus dem Vorjahr, verfallen am ${esc(fmtDate(x.expires))})</span>` : ""}`).join("")}</p>
+      ${a.comment ? `<p class="muted">„${esc(a.comment)}“</p>` : ""}
+      ${a.errors.length ? a.errors.map((e) => `<div class="error">${esc(e)}</div>`).join("") : ""}
+      ${problemsHtml(a.problems)}
+      ${declined(a) ? substituteHtml(a) : ""}
+      <div class="row" style="margin-top:.6rem">
+        ${a.can_decide ? `${a.can_approve ? `<button class="go" data-approve="${a.id}">Genehmigen</button>` : ""}<button class="stop" data-reject="${a.id}">Ablehnen</button>`
+          : `<span class="muted small">${a.user_id === state.me.id ? "Eigener Antrag – entscheidet ein anderer Partner." : "Entscheidung nur durch Partner."}</span>`}
+        ${a.waiting_substitute ? `<button data-resub="${a.id}">${declined(a) ? "Neue Vertretung anfragen" : "Vertretung ändern"}</button>` : ""}
+        <span class="spacer"></span><a href="#/urlaub/antrag/${a.id}">Drucken / PDF</a>
+        <a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
+        <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
+      </div></div>`;
+  };
   app.innerHTML = `
     <h1>Urlaub & Abwesenheit</h1>${vacationTabs("antraege")}
-    ${list.length ? list.map((a) => {
-      const accs = Object.entries(a.after || {});
-      const nProb = a.problems.filter((p) => p.level === "problem").length;
-      return `<div class="card">
-        <div class="row"><h2 style="margin:0">${esc(a.user_name)}: ${esc(a.type_label)}</h2>
-          <span class="badge ${nProb ? "warn" : "ok"}">${nProb ? `${nProb} Problempunkt${nProb > 1 ? "e" : ""}` : "keine Problempunkte"}</span>
-          <span class="spacer"></span><span class="muted small">beantragt ${esc(fmtDateTime(a.created_at))}</span></div>
-        <p style="margin:.5rem 0"><b>${esc(period(a))}</b> · ${fmtDays(a.days)} Arbeitstag${a.days === 1 ? "" : "e"}
-          ${a.overtime_minutes != null ? ` · ${overtimeText(a.overtime_minutes)}` : ""}
-          ${accs.map(([y, x]) => ` · Resturlaub ${esc(y)} nach Genehmigung: <b class="${x.available < 0 ? "neg" : ""}">${fmtDays(x.available)}</b>${x.will_expire
-            ? ` <span class="muted small">(davon ${fmtDays(x.will_expire)} aus dem Vorjahr, verfallen am ${esc(fmtDate(x.expires))})</span>` : ""}`).join("")}</p>
-        ${a.comment ? `<p class="muted">„${esc(a.comment)}“</p>` : ""}
-        ${a.errors.length ? a.errors.map((e) => `<div class="error">${esc(e)}</div>`).join("") : ""}
-        ${problemsHtml(a.problems)}
-        <div class="row" style="margin-top:.6rem">
-          ${a.can_decide ? `<button class="go" data-approve="${a.id}">Genehmigen</button><button class="stop" data-reject="${a.id}">Ablehnen</button>`
-            : `<span class="muted small">${a.user_id === state.me.id ? "Eigener Antrag – entscheidet ein anderer Partner." : "Entscheidung nur durch Partner."}</span>`}
-          <span class="spacer"></span><a href="#/urlaub/antrag/${a.id}">Drucken / PDF</a>
-          <a href="#/urlaub/kalender?monat=${a.start_date.slice(0, 7)}">Kalender ansehen</a>
-          <a href="#/urlaub/person/${a.user_id}?jahr=${a.start_date.slice(0, 4)}">Urlaubskonto</a>
-        </div></div>`;
-    }).join("") : `<div class="card"><p class="muted">Keine offenen Anträge.</p></div>`}
-    ${waiting.length ? `<div class="card"><h2>Warten noch auf die Vertretung (${waiting.length})</h2>
-      <p class="muted small">Diese Anträge kommen zur Entscheidung, sobald die Vertretung bestätigt hat.</p>
-      <table><tbody>${waiting.map((a) => `<tr><td><b>${esc(a.user_name)}</b></td><td>${esc(a.type_label)} ${esc(period(a))}</td>
-        <td>${substituteHtml(a)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    ${list.length ? list.map(card).join("") : `<div class="card"><p class="muted">Keine Anträge, bei denen nur noch Ihre Entscheidung fehlt.</p></div>`}
+    ${waiting.length ? `<h2>Warten noch auf die Vertretung (${waiting.length})</h2>
+      <p class="muted small">Diese Anträge können Partner schon jetzt genehmigen. Die angefragte Vertretung gilt dann verbindlich, als hätte sie selbst zugesagt. Hat die Vertretung abgelehnt, bitte zuerst eine andere anfragen.</p>
+      ${waiting.map(card).join("")}` : ""}`;
   const decide = (id, approve) => {
-    const a = list.find((x) => x.id === id);
-    openDialog({
+    const a = all.find((x) => x.id === id);
+    const open = approve ? a.open_substitutes : [];
+    const dlg = openDialog({
       title: approve ? "Antrag genehmigen" : "Antrag ablehnen",
       body: `<p>${esc(a.user_name)}: ${esc(a.type_label)}, ${esc(period(a))}</p>
         ${approve && a.problems.some((p) => p.level === "problem") ? `<div class="hint">Es bestehen Problempunkte – bitte bewusst entscheiden.</div>` : ""}
+        ${open.length ? `<div class="info">Die Vertretung hat noch nicht geantwortet. Mit der Genehmigung gilt sie verbindlich, als hätte sie selbst zugesagt.</div>
+          ${open.map((o) => `<label>Vertretung ${esc(o.text)}${o.people.length ? `<select name="sub" data-slot="${o.slot_id}">
+            ${o.people.length > 1 ? `<option value="">– bitte wählen –</option>` : ""}
+            ${o.people.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>`
+            : `<div class="error">${esc(o.asked.join(" / "))} ist selbst nicht da. Bitte zuerst eine andere Vertretung anfragen.</div>`}</label>`).join("")}` : ""}
         <label>Kommentar an ${esc(a.user_name)} ${approve ? "(optional)" : "(Pflicht bei Ablehnung)"}<textarea name="note" rows="3" maxlength="1000"></textarea></label>`,
       submitLabel: approve ? "Genehmigen" : "Ablehnen", danger: !approve,
       onSubmit: async (f) => {
         if (!approve && f.note.value.trim().length < 3) throw new Error("Bitte die Ablehnung kurz begründen.");
-        await api("POST", `/api/absences/${id}/decision`, { approve, note: f.note.value.trim() || null });
+        const picks = $$("select[data-slot]", f);
+        if (picks.some((s) => !s.value)) throw new Error("Bitte für jede Zeit auswählen, wer die Vertretung übernimmt.");
+        const substitutes = picks.map((s) => ({ slot_id: +s.dataset.slot, user_id: +s.value }));
+        await api("POST", `/api/absences/${id}/decision`, { approve, note: f.note.value.trim() || null, substitutes });
         if (approve) state.calMonth = a.start_date.slice(0, 7);   // „Kalender“ zeigt dann diesen Monat
         toast(approve ? "Genehmigt – im Kalender eingetragen, die Person wird benachrichtigt."
           : "Abgelehnt – die Person wird benachrichtigt.");
         viewVacPending();
       },
     });
+    // Mehrere Zeiten: Eine Auswahl wird für die noch leeren übernommen, soweit die Person dort auch kann.
+    const picks = $$("select[data-slot]", dlg);
+    picks.forEach((s) => s.onchange = () => picks.forEach((o) => {
+      if (!o.value && [...o.options].some((x) => x.value === s.value)) o.value = s.value;
+    }));
   };
   $$("[data-approve]").forEach((b) => b.onclick = () => decide(+b.dataset.approve, true));
   $$("[data-reject]").forEach((b) => b.onclick = () => decide(+b.dataset.reject, false));
+  $$("[data-resub]").forEach((b) => b.onclick = () => resubDialog(all.find((x) => x.id === +b.dataset.resub), viewVacPending));
 }
 
 /* Partner: Jahresübersicht aller Personen */
@@ -3254,7 +3272,7 @@ function personSubDialog({ person, current, people, taken = [], reload }) {
     body: `${person ? "" : `<label>Person<select name="person" required><option value="">– bitte wählen –</option>
         ${active.filter((p) => !taken.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.display_name)}</option>`).join("")}</select></label>`}
       <p class="muted small" style="margin-top:0">Bei jedem genehmigungspflichtigen Antrag dieser Person (z. B. Urlaub) muss eine der hier
-        angekreuzten Personen die Vertretung selbst bestätigen. Erst dann geht der Antrag an die Partner. Die Gruppen spielen dafür keine Rolle.</p>
+        angekreuzten Personen die Vertretung selbst bestätigen. Dann geht der Antrag an die Partner; diese können auch schon vorher genehmigen, die Vertretung gilt dann verbindlich. Die Gruppen spielen dafür keine Rolle.</p>
       <div class="label-like">Wer darf vertreten?</div>
       <div class="checklist">${shown.map((p) => `<label class="check" data-psub="${p.id}" ${person?.id === p.id ? "hidden" : ""}><input type="checkbox" name="ps" value="${p.id}"
         ${on.has(p.id) ? "checked" : ""}> ${esc(p.display_name)}${p.active ? "" : " (inaktiv)"}</label>`).join("")}</div>
@@ -3346,7 +3364,7 @@ async function viewVacGroups() {
       <label>Vertretung muss bestätigen<select name="substitute_mode">${Object.entries(SUB_MODE_LABEL).map(([k, l]) =>
         `<option value="${k}" ${(g?.substitute_mode || "keine") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       <p class="muted small" style="margin-top:0">Für Gruppen wie den Empfang: Die Person wählt beim Antrag eine Vertretung aus dieser Gruppe
-        (oder einer übergreifenden Gruppe) oder fragt alle offen an. Erst wenn die Vertretung selbst bestätigt hat, geht der Antrag an die Partner.
+        (oder einer übergreifenden Gruppe) oder fragt alle offen an. Hat die Vertretung selbst bestätigt, geht der Antrag an die Partner. Partner können auch schon vorher genehmigen; die Vertretung gilt dann verbindlich.
         „Nur wenn sonst zu wenige da sind“: nur an Tagen, an denen ohne die Person weniger als „mindestens anwesend“ (ohne Angabe: niemand) aus der Gruppe da wären.</p>
       ${groups.filter((x) => !g || x.id !== g.id).length ? `<div class="label-like">Übergreifend einsetzbar (z. B. Auszubildende)</div>
       <p class="muted small" style="margin-top:0">Mitglieder dieser Gruppen können hier ebenfalls vertreten und zählen für „mindestens anwesend“ mit.</p>

@@ -46,7 +46,8 @@ Inhalte aus dem Internet zur Laufzeit.
   - **Vertretung aus der Gruppe** (z. B. Empfang, einstellbar je Gruppe): je Zeitbereich (Tag oder
     Uhrzeit) wird eine Vertretung aus der Gruppe, einer übergreifenden Gruppe (z. B. Auszubildende)
     oder eine einzeln vertretungsberechtigte Person angefragt – eine bestimmte Person, mehrere oder
-    alle, die da sind – und muss selbst bestätigen; erst dann geht der Antrag an die Partner.
+    alle, die da sind – und bestätigt selbst; dann geht der Antrag an die Partner.
+    Partner können auch vorher genehmigen, die angefragte Vertretung gilt dann verbindlich.
   - Bei Unterschreitung der **Mindestbesetzung** nennt der Hinweis die genaue Uhrzeit.
 - **Entscheidung durch die Partner**: genehmigen oder ablehnen mit Kommentar; das Ergebnis geht
   an die antragstellende Person zurück. Über eigene Anträge entscheidet ein anderer Partner.

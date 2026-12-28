@@ -364,6 +364,8 @@ def absence_request_pdf(a: dict) -> bytes:
             who = sl.get("name") or (", ".join(sl.get("asked") or []) if sl.get("team") else "") \
                 or ("niemand verfügbar" if not sl.get("status") else "–")
             st = SUB_TEXT.get(sl.get("status"), "nicht angefragt")
+            if sl.get("set_by_name"):
+                st = f"festgelegt von {sl['set_by_name']}"
             y = field(y, "Vertretung" if i == 0 else "", f"{sl['text']}: {who} – {st}")
     elif sub:
         who = "jemand aus der Gruppe" if sub.get("team") and not sub.get("name") else (sub.get("name") or "–")

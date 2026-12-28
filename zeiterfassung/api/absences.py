@@ -70,9 +70,17 @@ class SubstitutionAnswerIn(BaseModel):
     slot_ids: list[int] | None = None   # einzelne Zeitbereiche; ohne = alle an mich gerichteten
 
 
+class SlotAssignment(BaseModel):
+    slot_id: int
+    user_id: int
+
+
 class DecisionIn(BaseModel):
     approve: bool
     note: str | None = Field(None, max_length=1000)
+    # Genehmigung trotz offener Vertretungsanfrage: wer übernimmt welchen Zeitbereich? Ohne
+    # Angabe gilt die angefragte Person; bei mehreren Angefragten ist die Angabe nötig.
+    substitutes: list[SlotAssignment] | None = Field(None, max_length=1500)
 
 
 class CancelIn(BaseModel):
@@ -145,15 +153,17 @@ ABSENCE_SQL = """SELECT a.*, t.label AS type_label, t.counts_vacation, t.needs_a
                  LEFT JOIN users db ON db.id = a.decided_by
                  LEFT JOIN users su ON su.id = a.sub_user_id"""
 
-# Anträge, die erst noch eine Vertretung brauchen, liegen den Partnern noch nicht vor.
+# Anträge, die noch auf eine Vertretung warten. Partner können sie trotzdem genehmigen; offene
+# Anfragen gelten dann als zugesagt (_bind_open_slots).
 WAITING_SUB = ("offen", "abgelehnt")
 
 
 # ------------------------------------------------- Vertretung je Zeitbereich
 def _slots(c, absence_id: int) -> list:
     return c.execute(
-        """SELECT s.*, u.display_name AS user_name FROM absence_sub_slots s
-           LEFT JOIN users u ON u.id = s.user_id WHERE s.absence_id = ?
+        """SELECT s.*, u.display_name AS user_name, sb.display_name AS set_by_name
+           FROM absence_sub_slots s LEFT JOIN users u ON u.id = s.user_id
+           LEFT JOIN users sb ON sb.id = s.set_by WHERE s.absence_id = ?
            ORDER BY s.day, COALESCE(s.von, -1), s.id""", (absence_id,)).fetchall()
 
 
@@ -213,7 +223,8 @@ def _substitute_view(c, row) -> dict | None:
                       "name": r["user_name"] if r["status"] in ("bestaetigt", "abgelehnt")
                       or not r["team"] else None,
                       "asked": [names.get(u, "?") for u in pool],
-                      "at": to_local_str(from_db(r["at"])), "note": r["note"]})
+                      "at": to_local_str(from_db(r["at"])), "note": r["note"],
+                      "set_by_name": r["set_by_name"]})
     confirmed = []
     for r in rows:
         if r["status"] == "bestaetigt" and r["user_name"] not in confirmed:
@@ -334,12 +345,81 @@ def _recheck(c, row) -> dict:
     return run_checks(c, req)
 
 
+def _open_choices(c, row) -> list[dict]:
+    """Offene Vertretungsanfragen: Wer von den Angefragten kann (noch) übernehmen?"""
+    out = []
+    for r in _slots(c, row["id"]):
+        if r["status"] != "offen":
+            continue
+        names = _names(c, json.loads(r["pool"] or "[]"))
+        active = {u for u in names if c.execute(
+            "SELECT 1 FROM users WHERE id = ? AND active = 1", (u,)).fetchone()}
+        people = [{"id": u, "name": n} for u, n in sorted(names.items(), key=lambda x: x[1])
+                  if u in active and can_cover(c, u, date.fromisoformat(r["day"]), slot_span(r),
+                               absent_id=row["user_id"])]
+        out.append({"slot_id": r["id"], "text": _stext(r), "people": people,
+                    "asked": sorted(names.values())})
+    return out
+
+
+def _bind_open_slots(c, row, given: list[SlotAssignment] | None, user: CurrentUser, now: str) -> None:
+    """Ein Partner genehmigt, obwohl Vertretungen noch nicht geantwortet haben: Die offenen
+    Anfragen gelten damit verbindlich als zugesagt. Festgelegt werden kann nur, wer angefragt ist
+    und in der Zeit da ist – dieselbe Bedingung wie bei der eigenen Zusage."""
+    rows = _slots(c, row["id"])
+    declined = [r for r in rows if r["status"] == "abgelehnt"]
+    if declined:
+        raise HTTPException(409, f"Für {_slots_text(declined)} wurde die Vertretung abgelehnt. "
+                                 "Bitte zuerst eine andere Vertretung anfragen.")
+    choices = _open_choices(c, row)
+    if not choices:
+        return
+    chosen = None if given is None else {x.slot_id: x.user_id for x in given}
+    bound: dict[int, int] = {}
+    for ch in choices:
+        ids = [p["id"] for p in ch["people"]]
+        if not ids:
+            raise HTTPException(409, f"{' / '.join(ch['asked']) or 'Die angefragte Person'} kann "
+                                     f"nicht vertreten, weil selbst nicht da ({ch['text']}). Bitte "
+                                     "zuerst eine andere Vertretung anfragen.")
+        if chosen is None:
+            if len(ch["asked"]) > 1:
+                raise HTTPException(400, f"Für {ch['text']} sind mehrere Personen angefragt. "
+                                         "Bitte auswählen, wer die Vertretung übernimmt.")
+            bound[ch["slot_id"]] = ids[0]
+        elif chosen.get(ch["slot_id"]) in ids:
+            bound[ch["slot_id"]] = chosen[ch["slot_id"]]
+        else:
+            raise HTTPException(409, "Die Vertretungsanfrage hat sich inzwischen geändert. Bitte "
+                                     "die Seite neu laden und noch einmal entscheiden.")
+    old_audit = _sub_audit(c, row)
+    for sid, uid in bound.items():
+        c.execute("UPDATE absence_sub_slots SET status = 'bestaetigt', user_id = ?, at = ?, "
+                  "note = NULL, set_by = ? WHERE id = ?", (uid, now, user.id, sid))
+    _sync_sub_status(c, row["id"])
+    audit.log(c, actor_id=user.id, target_user_id=row["user_id"], entity="abwesenheit",
+              entity_id=row["id"], action="vertretung_festgelegt",
+              old=old_audit, new=_sub_audit(c, _get(c, row["id"])))
+    # Mehrere waren angefragt: Die übrigen erfahren, wer übernimmt.
+    taken: dict[tuple[int, str], list] = {}
+    for r in rows:
+        if r["id"] in bound:
+            for u in json.loads(r["pool"] or "[]"):
+                if u != bound[r["id"]]:
+                    taken.setdefault((u, _names(c, [bound[r["id"]]])[bound[r["id"]]]), []).append(r)
+    for (u, name), rs in taken.items():
+        notify(c, [u], kind="vertretung_vergeben",
+               title=f"Vertretung für {row['user_name']} ({_slots_text(rs)}) übernimmt {name}",
+               link="#/urlaub/vertretung")
+
+
 def _substitute_problem(c, row, need: dict | None) -> list[dict]:
     """Problempunkte für die Partner: Vertretung je Zeitbereich – wer hat bestätigt, passt
     das noch, wo fehlt noch eine Zusage?"""
     rows = _slots(c, row["id"])
     confirmed = [r for r in rows if r["status"] == "bestaetigt"]
-    if not need and not confirmed:
+    waiting = [r for r in rows if r["status"] == "offen"]
+    if not need and not confirmed and not waiting:
         return []
     out = []
     group = (need or {}).get("group") or row["sub_group"] or "Gruppe"
@@ -362,6 +442,8 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
                + (f" – bestätigt (zuletzt am {fmt_d(to_local_str(from_db(max(ats)))[:10])})."
                   if ats else " – bestätigt."))
         level = "info"
+        if setters := sorted({r["set_by_name"] for r in confirmed if r["set_by_name"]}):
+            txt += f" Ohne eigene Zusage festgelegt von {', '.join(setters)}."
         if early:
             txt += " Reguläre Arbeitszeit endet früher: " + "; ".join(
                 f"{n} {', '.join(ts)}" for n, ts in early.items()) + "."
@@ -371,12 +453,25 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
             level = "problem"
         out.append({"code": "vertretung_bestaetigt", "level": level, "text": txt,
                     "audience": FOR_PARTNERS})
+    if waiting:
+        names = _names(c, {u for r in waiting for u in json.loads(r["pool"] or "[]")})
+        by_asked: dict[str, list] = {}
+        for r in waiting:
+            who = " oder ".join(names.get(u, "?") for u in json.loads(r["pool"] or "[]"))
+            by_asked.setdefault(who, []).append(r)
+        gone = [ch["text"] for ch in _open_choices(c, row) if not ch["people"]]
+        txt = (f"Vertretung ({group}) angefragt, noch keine Antwort: "
+               + "; ".join(f"{n} für {_slots_text(rs)}" for n, rs in by_asked.items()) + ".")
+        if gone:
+            txt += f" Achtung: inzwischen selbst nicht da: {'; '.join(gone)}."
+        out.append({"code": "vertretung_offen", "level": "problem" if gone else "info",
+                    "text": txt, "audience": FOR_PARTNERS})
     if need:
         by_day: dict[date, list] = {}
         nobody: dict[date, list] = {}
         for sl in need["slots"]:
             d = date.fromisoformat(sl["day"])
-            done = [slot_span(r) for r in confirmed if r["day"] == sl["day"]]
+            done = [slot_span(r) for r in confirmed + waiting if r["day"] == sl["day"]]
             for part in open_parts(_need_span(sl), done, tuple(sl["work"])):
                 by_day.setdefault(d, []).append(part)
                 if not _cands(sl, part, regular=True):
@@ -537,7 +632,8 @@ def _sub_audit(c, row) -> dict:
     parts = []
     for r in _slots(c, row["id"]):
         who = r["user_name"] or ("offene Anfrage" if r["team"] else "niemand verfügbar")
-        parts.append(f"{_stext(r)}: {who} ({r['status'] or '–'})")
+        by = f", festgelegt von {r['set_by_name']}" if r["set_by_name"] else ""
+        parts.append(f"{_stext(r)}: {who} ({r['status'] or '–'}{by})")
     return {"vertretung": "; ".join(parts) or None, "vertretung_status": row["sub_status"]}
 
 
@@ -668,8 +764,10 @@ def list_absences(user_id: int | None = None, jahr: int | None = Query(None, ge=
 def pending(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
     """Offene Anträge mit aktuell neu berechneten Problempunkten.
 
-    Anträge, die noch auf eine Vertretung warten, sind mit waiting_substitute gekennzeichnet
-    und können noch nicht entschieden werden.
+    Anträge, die noch auf eine Vertretung warten, sind mit waiting_substitute gekennzeichnet.
+    Partner können auch sie entscheiden; open_substitutes nennt je offenem Zeitbereich, wen
+    die Genehmigung verbindlich als Vertretung festlegen kann. Nach einer Absage muss erst
+    neu angefragt werden (can_approve).
     """
     with db.conn() as c:
         people = _People(c)
@@ -681,8 +779,10 @@ def pending(user: CurrentUser = Depends(partner_or_admin), db: Database = Depend
             d = _public(r, people, user, checks=res)
             d["errors"] = res["errors"]
             d["after"] = res.get("after") or {}
-            d["can_decide"] = (user.is_partner and r["user_id"] != user.id
-                               and not d["waiting_substitute"])
+            d["can_decide"] = user.is_partner and r["user_id"] != user.id
+            d["can_approve"] = d["can_decide"] and not any(
+                x["status"] == "abgelehnt" for x in (d["substitute"] or {}).get("slots", []))
+            d["open_substitutes"] = _open_choices(c, r)
             out.append(d)
     return out
 
@@ -703,9 +803,10 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
         if row["status"] != "beantragt":
             raise HTTPException(409, "Über diesen Antrag wurde bereits entschieden "
                                      f"(Status: {row['status']}).")
-        if row["sub_status"] in WAITING_SUB:
-            raise HTTPException(409, "Der Antrag wartet noch auf die Bestätigung der Vertretung.")
         _check_locked(c, date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"]))
+        if data.approve:
+            _bind_open_slots(c, row, data.substitutes, user, now)
+            row = _get(c, absence_id)
         res = _recheck(c, row)
         res["problems"] += _substitute_problem(c, row, res.get("substitution"))
         if data.approve and res["errors"]:
@@ -722,20 +823,34 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
                   reason=note)
         # Erledigt: die Bitte verschwindet bei allen Partnern und Vertretungen.
         resolve(c, _ref(absence_id))
+        fixed: dict[str, list] = {}
+        if data.approve:
+            for r in _slots(c, absence_id):
+                if r["set_by"]:
+                    fixed.setdefault(r["user_name"], []).append(r)
+        body = " – ".join(x for x in (note, "Vertretung: " + "; ".join(
+            f"{n} für {_slots_text(rs)}" for n, rs in fixed.items()) if fixed else None) if x)
         notify(c, [row["user_id"]], kind=f"antrag_{status}",
                title=f"{row['type_label']} {_period(row)} {status} von {user.display_name}",
-               body=note, link=_cal_link(row) if data.approve else _own_link(row))
+               body=body or None, link=_cal_link(row) if data.approve else _own_link(row))
         # Die Vertretungen erfahren nur, ob es dabei bleibt – nicht die Begründung.
+        # Bei einer Ablehnung auch die, deren Antwort noch ausstand.
         mine: dict[int, list] = {}
         for r in _slots(c, absence_id):
             if r["status"] == "bestaetigt":
                 mine.setdefault(r["user_id"], []).append(r)
+            elif r["status"] == "offen":
+                for u in json.loads(r["pool"] or "[]"):
+                    mine.setdefault(u, []).append(r)
         for uid, rs in mine.items():
             when = _slots_text(rs)
             notify(c, [uid], kind="vertretung_steht" if data.approve else "vertretung_entfaellt",
                    title=(f"Vertretung steht fest: Sie vertreten {row['user_name']}, {when}"
                           if data.approve else
                           f"Vertretung entfällt: {row['user_name']}, {when}"),
+                   body=(f"{user.display_name} hat Sie mit der Genehmigung verbindlich als "
+                         "Vertretung festgelegt."
+                         if data.approve and any(r["set_by"] for r in rs) else None),
                    link="#/urlaub/vertretung")
         out = _public(new, _People(c), user)
     return out
@@ -811,7 +926,7 @@ def _sub_request_view(row, slots: list, viewer_id: int) -> dict:
             "group": row["sub_group"], "days_text": _slots_text(slots),
             "team": any(r["team"] for r in slots),
             "slots": [{"id": r["id"], "text": _stext(r), "team": bool(r["team"]),
-                       "status": r["status"]} for r in slots],
+                       "status": r["status"], "set_by_name": r["set_by_name"]} for r in slots],
             "sub_status": row["sub_status"],
             "status": row["status"] if any(r["user_id"] == viewer_id and r["status"] == "bestaetigt"
                                            for r in slots) else None,
@@ -859,7 +974,8 @@ def _ready_for_partners(c, absence_id: int) -> None:
 def answer_substitution(absence_id: int, data: SubstitutionAnswerIn,
                         user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     """Die angefragte Person bestätigt oder lehnt ab – für alle an sie gerichteten
-    Zeitbereiche oder nur für einzelne (slot_ids). Bestätigen muss sie immer selbst."""
+    Zeitbereiche oder nur für einzelne (slot_ids). Statt ihrer kann nur ein Partner die
+    Vertretung festlegen, indem er den Antrag genehmigt (decide)."""
     note = (data.note or "").strip() or None
     now = to_db(now_utc())
     with db.tx() as c:
