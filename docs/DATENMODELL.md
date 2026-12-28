@@ -48,7 +48,7 @@ Seit 0.2.34 (Migration 11):
 
 | Tabelle | Inhalt |
 |---|---|
-| `absence_sub_slots` | Vertretung je Zeitbereich eines Antrags: Tag, Uhrzeit von/bis (leer = ganztägig), Stand (offen/bestätigt/abgelehnt), angefragte Personen, wer zugesagt hat. `absences.sub_status` fasst sie zusammen. |
+| `absence_sub_slots` | Vertretung je Zeitbereich eines Antrags: Tag, Uhrzeit von/bis (leer = ganztägig), Stand (offen/bestätigt/abgelehnt), angefragte Personen, wer zugesagt hat; `set_by` (seit 0.2.64): Partner, der die Vertretung mit der Genehmigung festgelegt hat (leer = selbst zugesagt). `absences.sub_status` fasst sie zusammen. |
 | `org_group_support_users` | Einzelne Personen, die in einer Gruppe vertreten dürfen, ohne Mitglied zu sein |
 
 

@@ -37,7 +37,6 @@ def test_flow_only_for_this_person(make_user):
 
     a = anna.post("/api/absences", BODY | {"substitute_id": ids["carl"]}).json()
     assert a["waiting_substitute"]
-    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 409
     assert carl.post(f"/api/absences/{a['id']}/substitution", {"accept": True}).status_code == 200
     assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
 

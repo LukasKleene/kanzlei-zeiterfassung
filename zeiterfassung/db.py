@@ -538,6 +538,11 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (user_id, substitute_id)
     );
     """,
+    # Partner genehmigen trotz offener Vertretungsanfrage (28.12.2026): Wer hat die Vertretung
+    # verbindlich festgelegt? NULL = die Person hat selbst zugesagt.
+    """
+    ALTER TABLE absence_sub_slots ADD COLUMN set_by INTEGER REFERENCES users(id);
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
