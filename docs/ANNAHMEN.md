@@ -763,3 +763,18 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Weiterarbeiten, im Browser und beim Uhr-Symbol. „Nein“ entfernt die gesamte von Hand
       eingetragene Pausendauer des Tages; das steht im Änderungsprotokoll.
     - Bereits doppelt eingetragene Pausen werden nicht automatisch bereinigt.
+
+## Vertretungen im Kalender (0.2.66)
+
+138. **Wer jemanden vertritt, steht mit „V“ im Abwesenheitskalender** (Wunsch Alexander 28.12.2026),
+    am Bildschirm, im Druck und im PDF. Beim Zeigen auf das Feld erscheint, wer wann vertreten wird;
+    beim Urlaub der abwesenden Person steht die Vertretung. Unter dem Kalender steht die Liste der
+    Vertretungen des Monats. Annahmen:
+    - Eingetragen werden nur zugesagte oder von einem Partner festgelegte Vertretungen, keine
+      offenen Anfragen.
+    - Solange der Urlaub noch nicht genehmigt ist, ist das „V“ gestrichelt und nur für Partner,
+      Verwaltung und die beiden Beteiligten sichtbar. Danach sehen es alle.
+    - Ist eine der beiden Personen im Kalender ausgeblendet, sehen andere Mitarbeitende die
+      Vertretung nicht. Die Beteiligten sehen sie immer.
+    - Wird der Urlaub storniert oder ist die Vertretung in der Zeit selbst abwesend, entfällt der
+      Eintrag.

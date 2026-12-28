@@ -71,7 +71,8 @@
   Problempunkten, Resturlaub danach und Links zu Kalender und Urlaubskonto; **Genehmigen** oder
   **Ablehnen** (mit Begründung). **Jahresübersicht**: Anspruch, Übertrag, genommen, geplant,
   beantragt, Rest und Krankheitstage aller Personen. **Kalender**: wer wann abwesend ist,
-  nach Gruppen gegliedert, die eigene Gruppe zuerst.
+  nach Gruppen gegliedert, die eigene Gruppe zuerst. „V“ heißt: Die Person vertritt an dem Tag
+  jemanden. Wen und wann, steht beim Zeigen auf das Feld und in der Liste unter dem Kalender.
 - **Für andere eintragen** (Partner und Verwaltung), z. B. wenn jemand telefonisch krank meldet:
   auf der Startseite in der Karte „Für andere eintragen“ **Urlaub**, **Krankheit** oder
   **Sonderurlaub** wählen, dann die Person. Dasselbe geht oben rechts auf allen Urlaub-Seiten

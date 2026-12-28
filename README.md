@@ -60,7 +60,7 @@ Inhalte aus dem Internet zur Laufzeit.
 - Urlaub, Krankheit usw. **erfüllen die Sollzeit** im Überstundenkonto; Überstundenabbau mindert das Konto.
 - **Partner-Ansichten**: offene Anträge, Jahresübersicht aller Personen (Anspruch, Übertrag,
   genommen, geplant, beantragt, Rest, Krankheitstage), Abwesenheitskalender je Monat, nach Gruppen gegliedert
-  (je Gruppe und für die Partner bei Mitarbeitenden ausblendbar).
+  (je Gruppe und für die Partner bei Mitarbeitenden ausblendbar); wer jemanden vertritt, ist dort mit „V“ eingetragen.
 - Feiertage NRW und Sondertage zählen nicht als Urlaubstage (Heiligabend als halber Tag = ½ Urlaubstag).
 
 Vorbereitet für Etappe 3 (Monatsabschluss, Exporte) – siehe [docs/DATENMODELL.md](docs/DATENMODELL.md).

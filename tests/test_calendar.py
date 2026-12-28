@@ -116,3 +116,82 @@ def test_partner_calendar_setting_only_for_bosses(make_user):
     anna, _ = make_user("anna")
     assert anna.put("/api/partner-calendar", {"hide_in_calendar": True}).status_code == 403
     assert anna.get("/api/partner-calendar").status_code == 403
+
+
+def _month(api, monat="2027-03"):
+    return api.get(f"/api/vacation/calendar?monat={monat}").json()
+
+
+def _subs(api, uid):
+    return next((u["subs"] for u in _month(api)["users"] if u["id"] == uid), None)
+
+
+def test_substitution_shown_in_calendar(make_user):
+    apis, ids = {}, {}
+    for n in ("anna", "bert", "carl"):
+        apis[n], ids[n] = make_user(n)
+    anna, bert, carl = apis.values()
+    paula, _ = make_user("paula", role="partner")
+    group = {"name": "Empfang", "substitute_mode": "immer",
+             "member_ids": [ids["anna"], ids["bert"]]}
+    gid = paula.post("/api/org-groups", group).json()["id"]
+    a = anna.post("/api/absences", {"type_code": "urlaub", "start_date": "2027-03-01",
+                                    "end_date": "2027-03-02",
+                                    "substitute_id": ids["bert"]}).json()
+    # Offene Anfrage: noch keine Vertretung
+    assert all(_subs(x, ids["bert"]) == {} for x in (anna, bert, carl, paula))
+
+    # Zugesagt, Urlaub noch nicht genehmigt: nur Beteiligte und Partner
+    r = bert.post(f"/api/absences/{a['id']}/substitution", {"accept": True})
+    assert r.status_code == 200, r.text
+    entry = {"name": "Anna", "z": "", "s": "beantragt"}
+    for x in (anna, bert, paula):
+        assert _subs(x, ids["bert"]) == {"2027-03-01": [entry], "2027-03-02": [entry]}
+    assert _subs(carl, ids["bert"]) == {} and _month(carl)["substitutions"] == []
+
+    # Genehmigt: alle, auch beim Urlaub selbst und im PDF
+    assert paula.post(f"/api/absences/{a['id']}/decision", {"approve": True}).status_code == 200
+    for x in (anna, bert, carl, paula):
+        assert _subs(x, ids["bert"])["2027-03-01"] == [entry | {"s": "genehmigt"}]
+        assert _cells(x, "2027-03", ids["anna"])["2027-03-01"]["v"] == "Bert"
+        assert _month(x)["substitutions"] == [{"name": "Bert", "absent_name": "Anna",
+                                               "s": "genehmigt",
+                                               "when": "01.03.–02.03.2027 ganztägig"}]
+    pdf = carl.get("/api/vacation/calendar.pdf?monat=2027-03").content
+    assert b"(V)" in pdf and b"Vertretungen in diesem Monat" in pdf
+
+    # Vertretung an einem Tag selbst krank: Eintrag entfällt nur dort
+    assert paula.post("/api/absences", {"type_code": "krank", "user_id": ids["bert"],
+                                        "start_date": "2027-03-01",
+                                        "end_date": "2027-03-01"}).status_code == 200
+    assert list(_subs(carl, ids["bert"])) == ["2027-03-02"]
+    assert "v" not in _cells(carl, "2027-03", ids["anna"])["2027-03-01"]
+
+    # Gruppe ausgeblendet: Unbeteiligte erfahren auch über die Vertretung nichts
+    paula.put(f"/api/org-groups/{gid}", group | {"hide_in_calendar": True})
+    assert "Anna" not in str(_month(carl)) and "Bert" not in str(_month(carl))
+    assert [s["absent_name"] for s in _month(bert)["substitutions"]] == ["Anna"]
+    assert [s["name"] for s in _month(anna)["substitutions"]] == ["Bert"]
+
+    # Storniert: Vertretung ist weg
+    assert paula.post(f"/api/absences/{a['id']}/cancel",
+                      {"reason": "Test"}).status_code == 200
+    assert _month(paula)["substitutions"] == []
+
+
+def test_partial_substitutions_same_day(make_user):
+    """Aufgeteilte Vertretung: Uhrzeiten stehen dabei."""
+    anna, anna_id = make_user("anna")
+    bert, bert_id = make_user("bert")
+    paula, _ = make_user("paula", role="partner")
+    paula.post("/api/org-groups", {"name": "Empfang", "substitute_mode": "immer",
+                                   "member_ids": [anna_id, bert_id]})
+    a = anna.post("/api/absences", {"type_code": "urlaub", "start_date": "2027-03-01",
+                                    "end_date": "2027-03-01", "end_time": "12:00",
+                                    "substitute_id": bert_id})
+    assert a.status_code == 200, a.text
+    assert paula.post(f"/api/absences/{a.json()['id']}/decision",
+                      {"approve": True}).status_code == 200
+    (entry,) = _subs(paula, bert_id)["2027-03-01"]
+    assert "12:00" in entry["z"]
+    assert entry["z"] in _cells(anna, "2027-03", anna_id)["2027-03-01"]["v"]
