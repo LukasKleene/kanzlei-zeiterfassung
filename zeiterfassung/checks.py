@@ -471,30 +471,38 @@ def cover_windows(conn: sqlite3.Connection, uid: int, d: date, work: Window,
     niemand abdecken; sie verbindet deshalb Vormittag und Nachmittag.
 
     work: (angenommene) Arbeitszeit der abwesenden Person. from_start/to_end: Reicht der
-    Zeitraum für „ab Arbeitsbeginn“ bzw. „bis Arbeitsende“?"""
+    Zeitraum für „ab Arbeitsbeginn“ bzw. „bis Arbeitsende“? feierabend: reguläres
+    Arbeitsende, wenn der Zeitraum damit endet (und nicht wegen einer Abwesenheit), sonst None."""
     p = Person(conn, uid)
     parts = p.presence(d, _active_absences(conn, [uid], d, d, exclude_id=exclude_id))
     if not parts:
         return []
     begin, end = p.window(d) or DAY
     starts, ends = {begin}, {end}      # hier endet die Arbeitszeit, nicht wegen Abwesenheit
+    if LUNCH[0] <= end < LUNCH[1]:
+        ends.add(LUNCH[1])             # merge() verlängert den Vormittag um die Mittagspause
     out = []
     for s, e in merge([*parts, LUNCH]):
         if (s, e) == LUNCH:
             continue
         out.append({"von": s, "bis": e,
                     "from_start": s <= work[0] or (s in starts and s <= work[0] + OPEN_TOLERANCE),
-                    "to_end": e >= work[1] or (e in ends and e >= work[1] - OPEN_TOLERANCE)})
+                    "to_end": e >= work[1] or (e in ends and e >= work[1] - OPEN_TOLERANCE),
+                    "feierabend": end if e in ends and end < DAY[1] else None})
     return out
 
 
-def fits(windows: list[dict], span: Window) -> bool:
-    """Deckt einer der Zeiträume (cover_windows) `span` ab? 0 bzw. 24 Uhr heißt „ab
-    Arbeitsbeginn“ bzw. „bis Arbeitsende“. Gleiche Regel in app.js (slotFits)."""
+def fits(windows: list[dict], span: Window, *, regular: bool = False) -> bool:
+    """Darf die Person mit diesen Zeiträumen (cover_windows) `span` vertreten? 0 bzw. 24 Uhr
+    heißt „ab Arbeitsbeginn“ bzw. „bis Arbeitsende“. Gleiche Regel in app.js (slotFits).
+
+    Ein früheres reguläres Arbeitsende steht nicht entgegen; ob es passt, entscheidet die
+    Person mit ihrer Zusage. regular=True: nur, wer laut Arbeitszeit bis zum Schluss da ist."""
     s, e = span
     for w in windows:
         ok_start = w["von"] <= s if s > 0 else w["from_start"] and w["von"] <= max(e - 60, 0)
         ok_end = w["bis"] >= e if e < DAY[1] else w["to_end"] and w["bis"] >= min(s + 60, DAY[1])
+        ok_end = ok_end or (not regular and w["feierabend"] is not None)
         if ok_start and ok_end:
             return True
     return False
@@ -502,8 +510,8 @@ def fits(windows: list[dict], span: Window) -> bool:
 
 def can_cover(conn: sqlite3.Connection, uid: int, d: date, span: Window | None, *,
               absent_id: int, exclude_id: int | None = None) -> bool:
-    """Kann die Person am Tag d im ganzen Zeitraum `span` (None/DAY = ganzer Tag) für
-    absent_id einspringen?"""
+    """Darf die Person am Tag d im Zeitraum `span` (None/DAY = ganzer Tag) für absent_id
+    einspringen (siehe fits)?"""
     work = Person(conn, absent_id).calc.work_window(d)
     return fits(cover_windows(conn, uid, d, work, exclude_id), span or DAY)
 
@@ -569,7 +577,8 @@ def substitution_need(ctx: Context) -> dict | None:
     Zeiten, in denen sonst zu wenige aus der Gruppe da wären, siehe _short_days). Ergebnis
     sind Zeitbereiche (je Tag ganztägig oder mit Uhrzeit). Je Zeitbereich kommen andere
     Mitglieder dieser Gruppe, Mitglieder der übergreifenden Gruppen (z. B. Auszubildende) und
-    einzeln Vertretungsberechtigte infrage, die in diesem Zeitbereich selbst da sind. Die
+    einzeln Vertretungsberechtigte infrage, die in diesem Zeitbereich selbst da sind; ein
+    früheres reguläres Arbeitsende steht nicht entgegen (siehe fits). Die
     Mittagspause (LUNCH) muss nicht vertreten werden. Ein Zeitbereich darf beim Anfragen frei
     aufgeteilt werden (z. B. vormittags A, ab 14 Uhr B); „people“ sagt, wer wann kann.
     „candidates“ sind die, die alle Zeitbereiche übernehmen könnten.
@@ -642,7 +651,8 @@ def substitution_need(ctx: Context) -> dict | None:
                           "work": list(work),
                           "people": [{"id": u, "name": names[u], "windows": windows[u]}
                                      for u in order
-                                     if any(overlaps((x["von"], x["bis"]), part)
+                                     if fits(windows[u], w)
+                                     or any(overlaps((x["von"], x["bis"]), part)
                                             for x in windows[u] for part in subtract([w], LUNCH))]})
     all_ids = set(order)
     for sl in slots:
@@ -682,6 +692,16 @@ def check_own_substitutions(ctx: Context) -> list[dict]:
     return [_problem("vertretung_zugesagt",
                      f"Als Vertretung für {name} zugesagt: {', '.join(when)}.")
             for name, when in out.items()]
+
+
+def early_end(conn: sqlite3.Connection, uid: int, d: date, span: Window, absent_id: int) -> str | None:
+    """Reguläres Arbeitsende der Vertretung („15:00“), wenn es vor dem Ende von `span` liegt."""
+    work = Person(conn, absent_id).calc.work_window(d)
+    window = Person(conn, uid).window(d)
+    end = trim_lunch([(span[0], work[1])]) if span[1] == DAY[1] and work[1] > span[0] else [span]
+    if window and end and window[1] < end[-1][1]:
+        return fmt_hm(window[1])
+    return None
 
 
 __all__ = ["RULE_TYPES", "run_checks", "public_label", "problems_for", "iter_dates"]
