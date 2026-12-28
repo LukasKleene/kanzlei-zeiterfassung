@@ -2796,6 +2796,9 @@ async function viewVacExpiry() {
 const CAL_CLASS = { urlaub: "c-urlaub", krank: "c-krank", kind_krank: "c-krank", sonderurlaub: "c-sonder",
   fortbildung: "c-fortb", ueberstundenabbau: "c-gleit", abwesend: "c-abw" };
 const CAL_SHORT = { urlaub: "U", krank: "K", kind_krank: "KK", sonderurlaub: "S", fortbildung: "F", ueberstundenabbau: "G", abwesend: "A" };
+/* Kürzel „V“: Die Person vertritt an diesem Tag jemanden (gestrichelt, solange der Urlaub nicht genehmigt ist). */
+const calSub = (subs) => !subs ? "" : `<span class="cal-cell c-vertr ${subs.every((s) => s.s === "beantragt") ? "pending" : ""}"
+  title="${esc(subs.map((s) => `vertritt ${s.name}${s.z ? `, ${s.z}` : ""}${s.s === "beantragt" ? " (Urlaub noch nicht genehmigt)" : ""}`).join("; "))}">V</span>`;
 async function viewVacCalendar() {
   // ohne Monatsangabe: zuletzt angesehener Monat bzw. Monat der letzten Genehmigung
   const month = query().monat || state.calMonth || todayIso().slice(0, 7);
@@ -2823,16 +2826,19 @@ async function viewVacCalendar() {
         const c = u.cells[d.date];
         const work = u.workdays.includes(d.date);
         const sp = (u.specials || {})[d.date];
+        const v = calSub(u.subs[d.date]);
         if (!c && sp) return `<td class="${d.date === today ? "today" : ""}"><span class="cal-cell c-kanzlei"
-          title="${esc(sp.l)}${sp.h ? " – halber Tag" : " – frei"}">★${sp.h ? "½" : ""}</span></td>`;
+          title="${esc(sp.l)}${sp.h ? " – halber Tag" : " – frei"}">★${sp.h ? "½" : ""}</span>${v}</td>`;
         if (!c) return work && boss
           ? `<td class="add ${d.date === today ? "today" : ""}" data-enter-abs data-user="${u.id}" data-date="${d.date}" data-type="urlaub"
-              title="${esc(u.display_name)}, ${esc(fmtDate(d.date))}: Abwesenheit eintragen"></td>`
-          : `<td class="${work ? "" : "we"} ${d.date === today ? "today" : ""}"></td>`;
+              title="${esc(u.display_name)}, ${esc(fmtDate(d.date))}: Abwesenheit eintragen">${v}</td>`
+          : `<td class="${work || v ? "" : "we"} ${d.date === today ? "today" : ""}">${v}</td>`;
         return `<td class="${d.date === today ? "today" : ""} ${c.id ? "own" : ""}" ${c.id ? `data-own-abs="${c.id}"` : ""}><span class="cal-cell ${CAL_CLASS[c.t] || "c-abw"} ${c.s === "beantragt" ? "pending" : ""}"
-          title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}${c.id ? " – anklicken zum Stornieren" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span></td>`;
+          title="${esc(c.l)}${c.s === "beantragt" ? " (beantragt)" : ""}${c.z ? ` – ${esc(c.z)}` : c.h ? " – halber Tag" : ""}${c.v ? ` – Vertretung: ${esc(c.v)}` : ""}${c.id ? " – anklicken zum Stornieren" : ""}">${CAL_SHORT[c.t] || "A"}${c.h ? "½" : ""}</span>${v}</td>`;
       }).join("")}</tr>`).join("")}</tbody>`).join("")}</table>
-    <p class="small">${legend}${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
+    <p class="small">${legend} &nbsp; <span class="cal-cell c-vertr">V</span> vertritt jemanden${cal.days.some((d) => d.special && !d.holiday) ? ` &nbsp; <span class="cal-cell c-kanzlei">★</span> Sondertag der Kanzlei (${cal.days.filter((d) => d.special && !d.holiday).map((d) => `${+d.date.slice(8)}. ${esc(d.special)}${d.special_factor > 0 ? " ½" : ""}`).join(", ")})` : ""} &nbsp; ${cal.full ? `<span class="cal-cell c-urlaub pending">U</span> beantragt (gestrichelt)` : ""}</p>
+    ${cal.substitutions.length ? `<h3>Vertretungen in diesem Monat</h3>
+    <ul class="cal-subs">${cal.substitutions.map((s) => `<li><b>${esc(s.name)}</b> vertritt ${esc(s.absent_name)}: ${esc(s.when)}${s.s === "beantragt" ? ` <span class="badge">Urlaub noch nicht genehmigt</span>` : ""}</li>`).join("")}</ul>` : ""}
     <p class="muted small">Nach Gruppen gegliedert, die eigene zuerst. Wer in mehreren Gruppen ist, steht in jeder davon.
       Eigenen Urlaub stornieren: auf den Eintrag klicken. ${cal.full ? `Alle Personen. Graue Felder: Wochenende, Feiertag oder kein Arbeitstag der Person.${boss
       ? " Klick auf ein leeres Feld trägt für diese Person an diesem Tag Urlaub, Krankheit o. Ä. ein; Klick auf den Namen öffnet das Urlaubskonto." : ""}`

@@ -22,8 +22,8 @@ from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, fmt_d, fmt_days, \
     iter_dates, user_groups
-from ..zeitfenster import (DAY, LUNCH, absence_span, covers, fmt_hm, fmt_span, hm, intersect, merge,
-                           open_parts, overlaps, trim_lunch)
+from ..zeitfenster import (DAY, LUNCH, absence_span, covers, fmt_hm, fmt_span, fmt_spans, hm, intersect,
+                          merge, open_parts, overlaps, trim_lunch)
 
 router = APIRouter(prefix="/api", tags=["Urlaub"])
 
@@ -1389,6 +1389,47 @@ def _calendar_groups(c, user: CurrentUser, visible_ids: list[int]) -> list[dict]
     return [b for b in out if b["user_ids"]]
 
 
+def _calendar_substitutions(c, user: CurrentUser, ids: list[int], first: date,
+                            last: date) -> list[dict]:
+    """Zugesagte bzw. festgelegte Vertretungen eines Monats, je Vertretung und vertretener Person.
+
+    Es gelten die Sichtrechte des Kalenders: Mitarbeitende sehen eine Vertretung, wenn beide
+    Personen im Kalender stehen und die Abwesenheit genehmigt ist; Vertretungen, an denen sie
+    selbst beteiligt sind, immer. Ist die Vertretung in der Zeit selbst abwesend (z. B. krank
+    geworden), findet sie nicht statt und fehlt hier.
+    """
+    period = (first.isoformat(), last.isoformat())
+    rows = c.execute(
+        """SELECT s.day, s.von, s.bis, s.user_id, a.user_id AS absent_id, a.status,
+                  u.display_name AS name, ab.display_name AS absent_name
+           FROM absence_sub_slots s JOIN absences a ON a.id = s.absence_id
+           JOIN users u ON u.id = s.user_id JOIN users ab ON ab.id = a.user_id
+           WHERE s.status = 'bestaetigt' AND a.status IN ('beantragt','genehmigt')
+             AND u.active = 1 AND ab.active = 1 AND s.day BETWEEN ? AND ?
+             AND s.day BETWEEN a.start_date AND a.end_date
+           ORDER BY s.day, COALESCE(s.von, -1), s.id""", period).fetchall()
+    away: dict[int, list] = {}
+    for a in c.execute("SELECT * FROM absences WHERE status = 'genehmigt' AND start_date <= ? "
+                       "AND end_date >= ?", (period[1], period[0])):
+        away.setdefault(a["user_id"], []).append(a)
+    visible = set(ids)
+    out: dict[tuple, dict] = {}
+    for r in rows:
+        pair = {r["user_id"], r["absent_id"]}
+        if user.id not in pair and not (pair <= visible
+                                        and (user.sees_all or r["status"] == "genehmigt")):
+            continue
+        d, span = date.fromisoformat(r["day"]), DAY if r["von"] is None else (r["von"], r["bis"])
+        gone = [w for a in away.get(r["user_id"], []) if (w := absence_span(a, d))]
+        if covers(merge(gone), span):
+            continue
+        x = out.setdefault((r["user_id"], r["absent_id"], r["status"]), {
+            "user_id": r["user_id"], "name": r["name"], "absent_id": r["absent_id"],
+            "absent_name": r["absent_name"], "s": r["status"], "days": {}})
+        x["days"].setdefault(d, []).append(span)
+    return list(out.values())
+
+
 @router.get("/vacation/calendar")
 def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
              user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
@@ -1399,6 +1440,8 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     „Urlaub“ oder „abwesend“ (Krankheit, Sonderurlaub usw. neutral). Urlaubsanspruch und
     Resturlaub anderer stehen hier nie (Alexanders Wunsch, 04.12.2026; ersetzt die
     Beschränkung auf Gruppen mit Untergrenze vom 03.12.2026).
+    Wer jemanden vertritt, hat an dem Tag zusätzlich einen Eintrag in „subs“; „substitutions“
+    listet die Vertretungen des Monats (Wunsch vom 28.12.2026).
     „groups“ gliedert die Personen nach Gruppen, die eigene zuerst (Wunsch vom 23.12.2026).
     Personen ausgeblendeter Gruppen fehlen für Mitarbeitende ganz (eine leere Zeile sähe nach
     „anwesend“ aus); „hidden_groups“ nennt diese Gruppen. Die eigene Zeile bleibt immer.
@@ -1423,10 +1466,22 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
         specials = {r["date"]: dict(r) for r in c.execute(
             "SELECT * FROM special_days WHERE date BETWEEN ? AND ?",
             (first.isoformat(), last.isoformat()))}
+        substitutions = _calendar_substitutions(c, user, ids, first, last)
         people = _People(c)
         out_users = []
         for u in users:
             p = people(u["id"])
+            subs: dict[str, list[dict]] = {}            # diese Person vertritt …
+            covered_by: dict[str, list[str]] = {}       # diese Person wird vertreten von …
+            for x in substitutions:
+                for d, spans in x["days"].items():
+                    text = "" if DAY in spans else fmt_spans(spans)
+                    if x["user_id"] == u["id"]:
+                        subs.setdefault(d.isoformat(), []).append(
+                            {"name": x["absent_name"], "z": text, "s": x["s"]})
+                    if x["absent_id"] == u["id"]:
+                        covered_by.setdefault(d.isoformat(), []).append(
+                            x["name"] + (f" ({text})" if text else ""))
             mine = u["id"] == user.id
             cells = {}
             for a in rows:
@@ -1452,6 +1507,9 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                     span = absence_span(a, d)
                     if span and span != DAY:
                         cells[d.isoformat()]["z"] = fmt_span(span)
+            for ds, names in covered_by.items():
+                if ds in cells:
+                    cells[ds]["v"] = ", ".join(names)
             workdays = [d.isoformat() for d in iter_dates(first, last) if p.workday_fraction(d)]
             # Sondertage (nur Anzeige) an Tagen, an denen die Person sonst arbeiten würde
             special_cells = {}
@@ -1463,16 +1521,18 @@ def calendar(monat: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
                 special_cells[ds] = {"l": sp["name"], "h": sp["target_factor"] > 0}
             # Mitarbeitende: Konten ohne Arbeitstage in diesem Monat (z. B. reines
             # Verwaltungskonto) nicht anzeigen – sie sind ohnehin nie „abwesend“.
-            if not (boss or mine or workdays or cells):
+            if not (boss or mine or workdays or cells or subs):
                 continue
             out_users.append({"id": u["id"], "display_name": u["display_name"], "cells": cells,
-                              "workdays": workdays, "specials": special_cells})
+                              "subs": subs, "workdays": workdays, "specials": special_cells})
         groups = _calendar_groups(c, user, [u["id"] for u in out_users])
     days = [{"date": d.isoformat(), "weekday": d.weekday(), "holiday": holiday_name(d),
              "special": (specials.get(d.isoformat()) or {}).get("name"),
              "special_factor": (specials.get(d.isoformat()) or {}).get("target_factor")}
             for d in iter_dates(first, last)]
     return {"month": monat, "days": days, "users": out_users, "groups": groups,
+            "substitutions": [{"name": x["name"], "absent_name": x["absent_name"], "s": x["s"],
+                               "when": fmt_day_gaps(x["days"])} for x in substitutions],
             "full": boss, "hidden_groups": hidden_groups}
 
 

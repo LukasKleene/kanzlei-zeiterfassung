@@ -24,6 +24,7 @@ CAL_COLORS = {
     "ueberstundenabbau": ((217, 240, 227), (31, 96, 64)),
     "abwesend": ((235, 231, 223), (79, 73, 61)),
     "kanzlei": ((219, 231, 245), (31, 68, 112)),
+    "vertretung": ((200, 236, 238), (13, 85, 96)),
 }
 CAL_SHORT = {"urlaub": "U", "krank": "K", "kind_krank": "KK", "sonderurlaub": "S",
              "fortbildung": "F", "ueberstundenabbau": "G", "abwesend": "A"}
@@ -198,6 +199,11 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
     if cal["hidden_groups"]:
         notes.append(("Für Mitarbeitende ausgeblendet: " if full else "Hier nicht aufgeführt: ")
                      + ", ".join(cal["hidden_groups"]) + ".")
+    if cal["substitutions"]:
+        notes.append("Vertretungen in diesem Monat: " + " · ".join(
+            f"{s['name']} für {s['absent_name']} {s['when']}"
+            + (" (Urlaub noch nicht genehmigt)" if s["s"] == "beantragt" else "")
+            for s in cal["substitutions"]) + ".")
     holidays = [d for d in days if d.get("holiday")]
     if holidays:
         notes.append("Feiertage: " + ", ".join(f"{d['date'][8:10]}.{d['date'][5:7]}. {d['holiday']}" for d in holidays))
@@ -208,15 +214,17 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
     n_rows = sum(len(g["user_ids"]) + 1 for g in cal["groups"])   # +1: Zeile mit Gruppenname
     row_h = max(10.0, min(15.0, avail / (n_rows + 1)))
 
-    def cell(x: float, y: float, code: str, label: str, pending: bool = False) -> None:
+    def cell(x: float, y: float, code: str, label: str, pending: bool = False,
+             cw: float = cw) -> None:
         bg, fg = CAL_COLORS.get(code, CAL_COLORS["abwesend"])
-        bw, bh = min(cw - 3, 17), min(row_h - 3, 11)
+        bw, bh = min(cw - (1 if cw < 13 else 3), 17), min(row_h - 3, 11)
         bx, by = x + (cw - bw) / 2, y - 2.5
         if pending:
             pdf.rect_stroke(bx, by, bw, bh, fg, width=0.9, dash=1.5)
         else:
             pdf.rect(bx, by, bw, bh, 0, rgb=bg)
-        pdf.text_rgb(x + cw / 2, y, label, 6.5 if len(label) > 2 else 7, fg, bold=True, align="center")
+        size = 5.5 if cw < 13 else 6.5 if len(label) > 2 else 7
+        pdf.text_rgb(x + cw / 2, y, label, size, fg, bold=True, align="center")
 
     def table_head(y: float) -> float:
         pdf.rect(x0, y - head_h + 10, x1 - x0, head_h, 0, rgb=BEIGE_LIGHT)
@@ -258,11 +266,20 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
             x = x0 + name_w + i * cw
             c = (u.get("cells") or {}).get(d["date"])
             sp = (u.get("specials") or {}).get(d["date"])
+            subs = u["subs"].get(d["date"])
+            # Vertretung neben eigener (z. B. stundenweiser) Abwesenheit oder Sondertag:
+            # beide Kürzel teilen sich das Feld
+            w = cw / 2 if subs and (c or sp) else cw
+            if subs:
+                cell(x + cw - w, y, "vertretung", "V",
+                     all(s["s"] == "beantragt" for s in subs), w)
             if c:
                 cell(x, y, c["t"], CAL_SHORT.get(c["t"], "A") + ("½" if c.get("h") else ""),
-                     c.get("s") == "beantragt")
+                     c.get("s") == "beantragt", w)
             elif sp:
-                cell(x, y, "kanzlei", "*" + ("½" if sp.get("h") else ""))
+                cell(x, y, "kanzlei", "*" + ("½" if sp.get("h") else ""), cw=w)
+            elif subs:
+                pass
             elif d["date"] not in workdays:
                 pdf.rect(x, top_y - row_h, cw, row_h, 0.93)
         pdf.line(x0, top_y - row_h, x1, top_y - row_h, 0.3, gray=0.8)
@@ -278,6 +295,12 @@ def vacation_calendar_pdf(cal: dict, kanzlei: str, type_labels: dict[str, str]) 
         pdf.text_rgb(lx + 7, y, CAL_SHORT[k], 7, fg, bold=True, align="center")
         pdf.text(lx + 18, y, label, 7.5)
         lx += 18 + text_width(label, 7.5) + 14
+    if cal["substitutions"]:
+        bg, fg = CAL_COLORS["vertretung"]
+        pdf.rect(lx, y - 2.5, 14, 11, 0, rgb=bg)
+        pdf.text_rgb(lx + 7, y, "V", 7, fg, bold=True, align="center")
+        pdf.text(lx + 18, y, "vertritt jemanden", 7.5)
+        lx += 18 + text_width("vertritt jemanden", 7.5) + 14
     if specials:
         bg, fg = CAL_COLORS["kanzlei"]
         pdf.rect(lx, y - 2.5, 14, 11, 0, rgb=bg)
