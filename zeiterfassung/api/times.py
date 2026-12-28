@@ -453,6 +453,43 @@ def _set_day_break(c: sqlite3.Connection, *, actor: int, uid: int, day: date, mi
               reason=reason)
 
 
+@router.get("/days/{datum}/pausen")
+def recorded_breaks(datum: date, user_id: int | None = None, ohne: int | None = None,
+                    von: str | None = Query(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
+                    bis: str | None = Query(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$"),
+                    user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Schon erfasste Pausen eines Tages, damit vor dem Eintragen einer Pausendauer nachgefragt
+    werden kann (sonst zählt dieselbe Pause doppelt).
+
+    Mit von/bis wird der gerade eingegebene Abschnitt mitgerechnet: Durch ihn kann eine Lücke
+    entstehen, die ebenfalls als Pause zählt. ohne = Nummer des Abschnitts, der dabei ersetzt
+    wird. Gespeichert wird hier nichts."""
+    uid = user_id or user.id
+    if not user.can_view(uid):
+        raise HTTPException(403, "Keine Berechtigung.")
+    with db.conn() as c:
+        try:
+            day = Calculator(c, uid).days(datum, datum)[0]
+        except ValueError:
+            raise HTTPException(404, "Unbekannte Person.")
+        duration = _get_day_break(c, uid, datum)
+    # Ortszeit als "HH:MM"; ein laufender Abschnitt ist nach hinten offen
+    spans = [(e["start"][11:16], "24:00" if e["running"] else e["end"][11:16])
+             for e in day.entries if not e["missing_end"] and e["id"] != ohne]
+    if von:
+        spans.append((von, bis or "24:00"))
+    pauses, last = [], None
+    for s, e in sorted(spans):
+        if last is not None and s > last:
+            pauses.append({"von": last, "bis": s, "minuten": _hm_minutes(s) - _hm_minutes(last)})
+        last = e if last is None else max(last, e)
+    return {"date": datum.isoformat(), "pauses": pauses, "break_duration": duration}
+
+
+def _hm_minutes(hm: str) -> int:
+    return int(hm[:2]) * 60 + int(hm[3:5])
+
+
 @router.put("/days/{datum}/pause")
 def set_day_break(datum: date, data: DayBreakIn, user: CurrentUser = Depends(current_user),
                   db: Database = Depends(get_db)):
