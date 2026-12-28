@@ -983,16 +983,39 @@ function Do-Start([string]$at) {
         $script:Status = Invoke-Api 'POST' '/api/clock/start' $body
         Update-Ui
         $text = if ($at) { "Arbeitszeit läuft seit $at Uhr." } else { 'Arbeitszeit läuft.' }
+        $p = $null
         # Weiterarbeiten nach „Pause“: die Unterbrechung ist automatisch als Pause erfasst
         if ((Has-Prop $script:Status.today 'pauses') -and $script:Status.today.pauses) {
             $p = @($script:Status.today.pauses | Where-Object { $_.bis -eq $script:Status.running_since }) | Select-Object -First 1
             if ($p) { $text += " Pause $($p.minuten) Min. erfasst." }
         }
         Show-Balloon $text
+        # Dieselbe Pause wurde evtl. schon von Hand eingetragen
+        if ($p -and $script:Status.today.break_duration -gt 0) { Ask-ManualBreak $p }
     } catch {
         Show-Balloon $_.Exception.Message 'Error'
         Refresh-Status
     }
+}
+
+# Pause gerade gestempelt, obwohl für heute schon eine Pause von Hand eingetragen ist: fragen, ob
+# beide zählen. „Nein“ entfernt die von Hand eingetragene Pause.
+function Ask-ManualBreak($p) {
+    $day = [string]$script:Status.today.date
+    $manual = [int]$script:Status.today.break_duration
+    $text = "Ihre Pause von $(([string]$p.von).Substring(11, 5)) bis $(([string]$p.bis).Substring(11, 5)) Uhr " +
+        "($($p.minuten) Min.) wurde gerade automatisch erfasst. Für heute sind außerdem schon $manual Min. " +
+        "Pause von Hand eingetragen.`n`nWurden die von Hand eingetragenen $manual Min. zusätzlich gemacht?`n`n" +
+        "Ja = beide zählen`nNein = Eintrag von Hand wird entfernt"
+    $script:DialogOpen = $true
+    try {
+        $a = [System.Windows.Forms.MessageBox]::Show($text, "$AppName – Pause bereits eingetragen", 'YesNo',
+            'Question', 'Button1', 'DefaultDesktopOnly')
+    } finally { $script:DialogOpen = $false }
+    if ($a -ne 'No') { return }
+    [void](Invoke-Api 'PUT' "/api/days/$day/pause" @{ minutes = 0; reason = 'Pause war doppelt erfasst (bereits gestempelt)' })
+    Refresh-Status
+    Show-Balloon 'Von Hand eingetragene Pause entfernt.'
 }
 
 # Feierabend: Ist heute noch keine Pause erfasst, wird vorher nachgefragt (leer = keine Pause).

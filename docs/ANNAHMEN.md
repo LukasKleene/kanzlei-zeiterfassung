@@ -750,3 +750,16 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       entfällt.
     - Die Benachrichtigung über einen neuen Antrag bekommen Partner weiterhin erst, wenn die
       Vertretung geantwortet hat. Vorher stehen die Anträge unter „Warten noch auf die Vertretung“.
+
+## Rückfrage bei doppelt eingetragener Pause (0.2.65)
+
+137. **Ist an dem Tag schon eine Pause erfasst, fragt das Programm vor dem Eintragen einer weiteren
+    von Hand nach** (Wunsch Alexander 28.12.2026), ob sie zusätzlich gemacht wurde. „Nein“ trägt
+    sie nicht ein, „Zurück“ führt zur Eingabe. Annahmen:
+    - Das gilt überall, wo eine Pausendauer eingegeben wird: „+ Pause“, „Zeit nachtragen“,
+      „Korrigieren“ und Korrekturantrag. Beim Nachtragen zählt auch die Lücke, die durch den neuen
+      Abschnitt entsteht; „Nein“ speichert dort die Zeit ohne die zusätzliche Pause.
+    - Umgekehrte Reihenfolge (erst von Hand, dann „Weiterarbeiten“): Rückfrage direkt nach dem
+      Weiterarbeiten, im Browser und beim Uhr-Symbol. „Nein“ entfernt die gesamte von Hand
+      eingetragene Pausendauer des Tages; das steht im Änderungsprotokoll.
+    - Bereits doppelt eingetragene Pausen werden nicht automatisch bereinigt.
