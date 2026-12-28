@@ -2209,11 +2209,14 @@ const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 const fromMin = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
 /* Gleiche Regel wie fits() in checks.py: 0 bzw. 1440 = ab Arbeitsbeginn bzw. bis Arbeitsende */
-function slotFits(windows, [s, e]) {
+function slotFits(windows, [s, e], regular = false) {
   return windows.some((w) =>
     (s > 0 ? w.von <= s : w.from_start && w.von <= Math.max(e - 60, 0))
-    && (e < 1440 ? w.bis >= e : w.to_end && w.bis >= Math.min(s + 60, 1440)));
+    && ((e < 1440 ? w.bis >= e : w.to_end && w.bis >= Math.min(s + 60, 1440))
+      || (!regular && w.feierabend !== null)));
 }
+/* Ist laut Arbeitszeit jemand den ganzen Zeitraum da? Sonst geht es auch ohne Vertretung. */
+const someoneRegular = (sl, span) => sl.people.some((x) => slotFits(x.windows, span, true));
 const slotSpan = (sl) => (sl.von ? [toMin(sl.von), toMin(sl.bis)] : [0, 1440]);
 /* Zeitraum eines Teils ohne die Mittagspause am Rand; null = ungültig oder nur Mittagspause */
 function partSpan(need, sl, p) {
@@ -2246,8 +2249,9 @@ function slotChoice(need, sl, choices) {
   return c;
 }
 /* Auswahlliste für einen Zeitbereich oder einen Teil davon; o = Auswahl, at = data-Kennung */
-function subPicker(o, cands, at, before) {
-  if (o.v && !["keep", "all", "multi"].includes(o.v) && !cands.some((x) => String(x.id) === o.v)) o.v = "";
+function subPicker(o, cands, at, before, optional) {
+  if (o.v === "none" && !optional) o.v = "";
+  if (o.v && !["keep", "all", "multi", "none"].includes(o.v) && !cands.some((x) => String(x.id) === o.v)) o.v = "";
   if (o.v === "multi" && cands.length < 2) o.v = "";
   o.ids = o.ids.filter((id) => cands.some((x) => x.id === id));
   if (!cands.length && o.v !== "keep") return `<div class="small neg">niemand da, der vertreten könnte – geht mit Hinweis an die Partner</div>`;
@@ -2257,7 +2261,8 @@ function subPicker(o, cands, at, before) {
       ${before && before.status === "offen" && o.v === "" ? `<option value="" selected disabled>– bitte wählen –</option>` : ""}
       <optgroup label="Eine Person anfragen">${cands.map((x) => opt(String(x.id), x.name)).join("")}</optgroup>
       ${cands.length > 1 ? opt("multi", "Mehrere Personen auswählen …") : ""}
-      ${cands.length ? opt("all", `Alle, die da sind (${cands.length}) – wer zuerst zusagt`) : ""}
+      ${cands.length ? opt("all", `Alle, die infrage kommen (${cands.length}) – wer zuerst zusagt`) : ""}
+      ${optional ? opt("none", "Keine Vertretung – geht mit Hinweis an die Partner") : ""}
     </select>
     <div class="checklist" data-multi="${esc(at)}" ${o.v === "multi" ? "" : "hidden"}>${cands.map((x) =>
       `<label class="check"><input type="checkbox" data-mpick="${esc(at)}" value="${x.id}" ${o.ids.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div>`;
@@ -2279,7 +2284,7 @@ function substituteBoxHtml(need, choices) {
     if (!c.parts) {
       return `<div class="sub-slot"><div class="row"><b>${esc(sl.text)}</b><span class="spacer"></span>
           ${sl.people.length ? `<button type="button" class="link" data-split="${i}">nach Uhrzeit aufteilen</button>` : ""}</div>
-        ${declinedHtml(sl)}${subPicker(c, sl.candidates, String(i), sl)}</div>`;
+        ${declinedHtml(sl)}${subPicker(c, sl.candidates, String(i), sl, !someoneRegular(sl, slotSpan(sl)))}</div>`;
     }
     const locked = c.parts.some((p) => p.status === "bestaetigt");
     const same = need.slots.filter((x) => x !== sl && x.von === sl.von && x.bis === sl.bis && x.people.length
@@ -2291,7 +2296,7 @@ function substituteBoxHtml(need, choices) {
         : `<div class="sub-part"><div class="sub-times">
             <label>von<input type="time" data-time="${i}:${k}:von" value="${esc(p.von)}"></label>
             <label>bis<input type="time" data-time="${i}:${k}:bis" value="${esc(p.bis)}"></label></div>
-          <div class="sub-who">${declinedHtml(p)}${partSpan(need, sl, p) ? subPicker(p, partCands(need, sl, p), `${i}:${k}`, p)
+          <div class="sub-who">${declinedHtml(p)}${partSpan(need, sl, p) ? subPicker(p, partCands(need, sl, p), `${i}:${k}`, p, !someoneRegular(sl, partSpan(need, sl, p)))
             : `<div class="small neg">Bitte eine gültige Uhrzeit angeben (Mittagspause braucht keine Vertretung).</div>`}</div>
           ${c.parts.length > 1 ? `<button type="button" class="link danger" data-delpart="${i}:${k}" aria-label="Zeitraum entfernen" title="Zeitraum entfernen">✕</button>` : ""}</div>`)).join("")}
       <div class="row small"><button type="button" class="link" data-addpart="${i}">+ weiterer Zeitraum</button>
@@ -2306,7 +2311,7 @@ function substituteBoxHtml(need, choices) {
       Der Antrag geht erst an die Partner, wenn alle Angefragten selbst bestätigt haben.</p>
     ${many ? `<label class="small">Für alle Zeitbereiche gleich<select data-allslots>
       <option value="">– je Zeitbereich einzeln wählen –</option>
-      <option value="all">Alle, die da sind (je Zeitbereich)</option>
+      <option value="all">Alle, die infrage kommen (je Zeitbereich)</option>
       ${need.candidates.length ? `<optgroup label="Eine Person für alles">${need.candidates.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</optgroup>` : ""}
     </select></label>` : ""}
     <div class="sub-slots">${rows}</div></div>`;
@@ -2387,7 +2392,7 @@ function readSub(need, choices) {
     if (o.v === "keep") return;
     if (!o.v) throw new Error(`Bitte für ${text} eine Vertretung wählen.`);
     if (o.v === "multi" && !o.ids.length) throw new Error(`Bitte für ${text} mindestens eine Person ankreuzen.`);
-    out.push({ key, ...time, ...(o.v === "all" ? { all: true } : { ids: o.v === "multi" ? o.ids : [+o.v] }) });
+    out.push({ key, ...time, ...(o.v === "all" ? { all: true } : { ids: o.v === "multi" ? o.ids : o.v === "none" ? [] : [+o.v] }) });
   };
   for (const sl of need.slots) {
     if (sl.status === "bestaetigt") continue;

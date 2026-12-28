@@ -71,19 +71,21 @@ def test_substitution_needed_only_for_uncovered_hours(make_user):
     assert need["times"] == {THU: [["08:00", "12:00"]]}
     assert "08:00–12:00 Uhr" in need["days_text"]
     # Carl (Azubi, Do 07:30–12:30) deckt die Lücke, Dora (ab 13 Uhr) nicht, Bert auch nicht
+    # (späterer Beginn zählt weiterhin, früheres Ende nicht)
     assert [c["name"] for c in need["candidates"]] == ["Carl"]
     # Partner sehen den Problempunkt mit Uhrzeit
     probs = [x for x in chk["problems"] if x["code"] == "vertretung"]
     assert probs and "08:00–12:00 Uhr" in probs[0]["text"]
 
 
-def test_gap_at_end_of_day_and_no_candidate(make_user):
+def test_gap_at_end_of_day_earlier_end_is_no_obstacle(make_user):
     p = _empfang(make_user)
     body = {"type_code": "urlaub", "start_date": THU, "end_date": THU}
     # Bert beantragt: Anna ist Do 08–16 da, Bert 12–18 -> 16–18 fehlt jemand
     need = p["bert"].post("/api/absences/check", body).json()["substitution"]
     assert need["times"] == {THU: [["16:00", "18:00"]]}
-    assert need["candidates"] == []       # Dora arbeitet nur bis 17 Uhr
+    # Anna (bis 16), Carl (bis 12:30) und Dora (bis 17 Uhr) dürfen trotz früherem Ende
+    assert [c["name"] for c in need["candidates"]] == ["Anna", "Carl", "Dora"]
 
 
 def test_without_fixed_times_whole_day_logic_unchanged(make_user):

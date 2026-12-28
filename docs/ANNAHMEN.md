@@ -327,6 +327,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 83. **Als Vertretung kommt bei festen Zeiten nur infrage, wer die fehlenden Uhrzeiten selbst
     abdeckt** (z. B. Azubi Do 07:30–12:30 für die Lücke 08:00–12:00). Geplante Pausen werden bei der
     Prüfung nicht berücksichtigt (Annahme: Pausen werden untereinander abgestimmt).
+    *Seit 0.2.62 steht ein früheres Arbeitsende nicht mehr entgegen, siehe 134.*
 84. **Vorschläge nutzen die festen Zeiten:** beim Nachtragen (Beginn, Ende, Pause) und beim
     vergessenen Ausstempeln (Ende des Vortags).
 
@@ -654,7 +655,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       kommt, weiß das Programm aus den festen Arbeitszeiten im Sollzeit-Modell. Ohne feste
       Zeiten gilt jemand als ganztags da.
     - Neu: Für den ganzen Tag wird niemand mehr vorgeschlagen, der laut festen Zeiten nur einen
-      Teil davon da ist. Ist die Arbeitszeit der abwesenden Person nicht fest hinterlegt, dürfen
+      Teil davon da ist (*seit 0.2.62 nur noch bei späterem Beginn, siehe 134*). Ist die Arbeitszeit der abwesenden Person nicht fest hinterlegt, dürfen
       Beginn und Ende der Vertretung bis zu einer Stunde von der angenommenen Arbeitszeit abweichen.
     - Lücken sind nur erlaubt, wenn in dieser Zeit niemand da ist, der vertreten könnte. Sie
       gehen als Problempunkt an die Partner.
@@ -699,3 +700,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Für die Mindestbesetzung einer Gruppe zählt eine solche Vertretung nur, wenn sie dort
       Mitglied oder vertretungsberechtigt ist.
     - Bestehende Hilfsgruppen werden nicht automatisch umgestellt oder gelöscht.
+
+## Vertretung trotz früherem Arbeitsende (0.2.62)
+
+134. **Ein früheres reguläres Arbeitsende schließt niemanden als Vertretung aus** (Wunsch Alexander
+    28.12.2026). Wer an dem Tag arbeitet, kann auch dann angefragt werden und zusagen, wenn die
+    eigene feste Arbeitszeit vor der der abwesenden Person endet. Annahmen:
+    - Ein späterer Arbeitsbeginn und eigene Abwesenheiten schließen weiterhin aus (z. B. Azubis, die
+      erst nachmittags kommen: nur für den Nachmittag wählbar).
+    - Partner sehen beim Antrag einen Hinweis, wenn die reguläre Arbeitszeit der Vertretung früher
+      endet. Die Mindestbesetzung wird weiter nach den eingetragenen Arbeitszeiten geprüft.
+    - Ist laut Arbeitszeit niemand den ganzen Zeitraum da, kann der Antrag wie bisher auch ohne
+      Vertretung mit Hinweis an die Partner gehen („Keine Vertretung“ in der Auswahl).

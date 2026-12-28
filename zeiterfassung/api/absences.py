@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .. import audit, urlaub_start
 from ..calc import WEEKDAY_COLS, month_range
-from ..checks import (FOR_PARTNERS, can_cover, fmt_day_gaps, problems_for, public_label,
+from ..checks import (FOR_PARTNERS, can_cover, early_end, fmt_day_gaps, problems_for, public_label,
                       fits, run_checks, slot_key, slot_span, slot_text)
 from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
@@ -346,18 +346,25 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
     if confirmed:
         by_person: dict[str, list] = {}
         missing: dict[str, list] = {}
+        early: dict[str, list[str]] = {}
         for r in confirmed:
             by_person.setdefault(r["user_name"], []).append(r)
             span = None if r["von"] is None else (r["von"], r["bis"])
             if not can_cover(c, r["user_id"], date.fromisoformat(r["day"]), span,
                              absent_id=row["user_id"]):
                 missing.setdefault(r["user_name"], []).append(r)
+            elif end := early_end(c, r["user_id"], date.fromisoformat(r["day"]), slot_span(r),
+                                  row["user_id"]):
+                early.setdefault(r["user_name"], []).append(f"{fmt_d(r['day'])} bis {end} Uhr")
         ats = [r["at"] for r in confirmed if r["at"]]
         txt = (f"Vertretung ({group}): "
                + "; ".join(f"{n} für {_slots_text(rs)}" for n, rs in by_person.items())
                + (f" – bestätigt (zuletzt am {fmt_d(to_local_str(from_db(max(ats)))[:10])})."
                   if ats else " – bestätigt."))
         level = "info"
+        if early:
+            txt += " Reguläre Arbeitszeit endet früher: " + "; ".join(
+                f"{n} {', '.join(ts)}" for n, ts in early.items()) + "."
         if missing:
             txt += " Achtung: " + "; ".join(
                 f"{n} ist inzwischen selbst nicht da: {_slots_text(rs)}" for n, rs in missing.items()) + "."
@@ -372,7 +379,7 @@ def _substitute_problem(c, row, need: dict | None) -> list[dict]:
             done = [slot_span(r) for r in confirmed if r["day"] == sl["day"]]
             for part in open_parts(_need_span(sl), done, tuple(sl["work"])):
                 by_day.setdefault(d, []).append(part)
-                if not _cands(sl, part):
+                if not _cands(sl, part, regular=True):
                     nobody.setdefault(d, []).append(part)
         if by_day:
             txt = f"Vertretung ({group}) nötig für {fmt_day_gaps(by_day)}, aber nicht bestätigt"
@@ -403,8 +410,9 @@ def _part_span(sl: dict, ch: SlotChoice) -> tuple[int, int]:
     return trimmed[0]
 
 
-def _cands(sl: dict, part: tuple[int, int]) -> list[int]:
-    return [p["id"] for p in sl["people"] if fits(p["windows"], part)]
+def _cands(sl: dict, part: tuple[int, int], *, regular: bool = False) -> list[int]:
+    """Wer darf diesen Teil vertreten? regular=True: nur, wer laut Arbeitszeit durchgehend da ist."""
+    return [p["id"] for p in sl["people"] if fits(p["windows"], part, regular=regular)]
 
 
 def _splittable(sl: dict, part: tuple[int, int]) -> bool:
@@ -419,8 +427,9 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
     """Vertretung je Zeitbereich anfragen.
 
     choices: Auswahl je Zeitbereich (eine Person, mehrere oder alle, die können) – für den
-    ganzen Zeitbereich oder aufgeteilt nach Uhrzeit. Lücken sind nur erlaubt, wenn dann
-    niemand da ist; die Mittagspause muss nicht abgedeckt sein.
+    ganzen Zeitbereich oder aufgeteilt nach Uhrzeit. Lücken (auch ausdrücklich: ids leer) sind
+    nur erlaubt, wenn dann laut Arbeitszeit niemand durchgehend da ist; die Mittagspause muss
+    nicht abgedeckt sein.
     sub_id/team: gilt für alle übrigen noch nicht bestätigten Zeitbereiche.
     Bestätigte Zeitbereiche bleiben, solange die Person dann noch da ist; offene bleiben, wenn
     nichts Neues gewählt wurde. Zeitbereiche, für die niemand infrage kommt, gehen mit
@@ -462,13 +471,16 @@ def _assign_slots(c, row, need: dict, choices: list[SlotChoice], sub_id: int | N
         for part, ch in chosen:
             cands = _cands(sl, part)
             ids = cands if ch.all else list(dict.fromkeys(ch.ids))
+            if not ids and not _cands(sl, part, regular=True) and not _splittable(sl, part):
+                new.append((sl, part, [], False))      # bewusst ohne Vertretung an die Partner
+                continue
             if not ids or set(ids) - set(cands):
                 raise HTTPException(400, f"Für {slot_text(day, part)} kommt die gewählte Person "
                                          "nicht infrage (nicht vertretungsberechtigt oder selbst nicht da).")
             new.append((sl, part, ids, ch.all or len(ids) > 1))
         for part in open_parts(span, covered, tuple(sl["work"])):
             cands, text = _cands(sl, part), slot_text(day, part)
-            if not cands:
+            if not cands or not (team or sub_id in cands or _cands(sl, part, regular=True)):
                 if _splittable(sl, part):
                     raise HTTPException(400, f"Für {text} ist niemand durchgehend da. Bitte die "
                                              "Zeit auf mehrere Personen aufteilen.")
