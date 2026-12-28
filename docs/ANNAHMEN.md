@@ -633,6 +633,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 
 ## Überstunden je Abteilung (0.2.57)
 
+*Seit 0.2.63 durch die gemeinsame Übersicht ersetzt, siehe 135.*
+
 127. **Reiter „Überstunden je Abteilung“** in der Übersicht (Wunsch Alexander 23.12.2026), für
     Partner und Verwaltung. Abteilungen sind die Gruppen; Partner bilden wie in der Personenliste
     einen eigenen Block, wer keiner Gruppe angehört, steht unter „Ohne Gruppe“.
@@ -712,3 +714,21 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       endet. Die Mindestbesetzung wird weiter nach den eingetragenen Arbeitszeiten geprüft.
     - Ist laut Arbeitszeit niemand den ganzen Zeitraum da, kann der Antrag wie bisher auch ohne
       Vertretung mit Hinweis an die Partner gehen („Keine Vertretung“ in der Auswahl).
+
+## Eine Übersicht nach Gruppen (0.2.63)
+
+135. **Nur noch eine Übersichtsseite** (Wunsch Alexander 28.12.2026) statt der Reiter „Personen“ und
+    „Überstunden je Abteilung“: Mitarbeitende nach Gruppen mit Anwesenheit (seit wann), Stunden in
+    diesem Monat, Über-/Unterstunden in diesem Monat und aktuellem Überstundenkonto. Wochen- und
+    Tageswerte entfallen, Partner werden nicht angezeigt und nicht mitgerechnet. Filter: nur
+    Personen mit Überstunden bzw. Unterstunden in diesem Monat. Annahmen:
+    - „Aktuell“ heißt Stand gestern Abend, tagesgenau. Mit dem laufenden Tag stünde morgens jede
+      Person mit einem vollen Tag im Minus. „Meine Zeiten“ und die Startseite zeigen weiterhin den
+      Stand Ende der letzten Woche und können deshalb abweichen.
+    - Die Über-/Unterstunden zählen ab dem 1. des Monats, nicht nach ganzen Wochen. Bei frei
+      verteilten Wochenstunden gilt je Tag 1/5 des Wochensolls, mitten in der Woche kann der Wert
+      daher schwanken.
+    - Summen je Gruppe und gesamt bleiben erhalten und gelten für die angezeigten Personen. Wer in
+      mehreren Gruppen ist, steht in jeder davon, zählt gesamt aber nur einmal.
+    - Personen ohne Sollzeit stehen ohne Überstundenwerte in der Liste. Hinweise (z. B. fehlendes
+      Ende) stehen als Markierung neben dem Namen.

@@ -7,7 +7,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..calc import Calculator, month_range, month_week_diff
+from ..calc import Calculator, month_range
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import expiry_reminder
@@ -17,86 +17,46 @@ from ..timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_
 router = APIRouter(prefix="/api", tags=["Partner"])
 
 
+def _group_names(c) -> dict[int, list[str]]:
+    """Gruppennamen je Person, alphabetisch."""
+    names: dict[int, list[str]] = {}
+    for r in c.execute("""SELECT m.user_id, g.name FROM org_group_members m
+                          JOIN org_groups g ON g.id = m.group_id ORDER BY g.name"""):
+        names.setdefault(r["user_id"], []).append(r["name"])
+    return names
+
+
 @router.get("/partner/overview")
 def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    """Alle aktiven Personen mit Anwesenheit, Monatsstunden und Überstundenkonto.
+
+    Gearbeitete Stunden zählen bis jetzt. Über-/Unterstunden und Konto enden gestern: Mit dem
+    laufenden Tag stünde sonst jede Person morgens mit einem vollen Tag im Minus."""
     today = local_today()
-    first, last = month_range(today.strftime("%Y-%m"))
+    first, _ = month_range(today.strftime("%Y-%m"))
     out = []
     with db.conn() as c:
+        groups = _group_names(c)
         users = c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall()
         for u in users:
             calc = Calculator(c, u["id"])
             st = calc.status()
             month_days = calc.days(first, today)
-            sched = calc.schedule_for(today)
             out.append({
                 "id": u["id"],
                 "display_name": calc.user["display_name"],
                 "role": calc.user["role"],
                 "is_admin": bool(calc.user["is_admin"]),
-                "has_schedule": sched is not None,
+                "groups": groups.get(u["id"], []),
+                "has_schedule": calc.schedule_for(today) is not None,
                 "running": st["running"],
                 "running_since": st["running_since"],
-                "today_worked": st["today"]["net"],
-                "today_target": st["today"]["target"],
-                "week_worked": st["week"]["worked"],
-                "week_target": st["week"]["target"],
-                "today_hints": st["today"]["hints"],
-                "month_diff": month_week_diff(calc.weeks(first, today, today), first, last),
-                "balance": st["balance_until_last_week"],
+                "month_worked": sum(d.net for d in month_days if d.employed),
+                "month_diff": sum(d.diff for d in month_days if d.counts and d.date < today),
+                "balance": st["balance_until_yesterday"],
                 "open_hints": sum(len(d.hints) for d in month_days),
             })
     return out
-
-
-@router.get("/partner/ueberstunden")
-def overtime_by_group(user: CurrentUser = Depends(partner_or_admin),
-                      db: Database = Depends(get_db)):
-    """Überstunden je Gruppe (Abteilung) und für die ganze Kanzlei.
-
-    Wer in mehreren Gruppen ist, zählt in jeder davon, in der Gesamtsumme aber nur einmal.
-    Partner stehen wie in der Personenliste in einem eigenen Block. Personen ohne
-    Sollzeit-Modell bleiben außen vor: Ohne Soll wäre ihre ganze Arbeitszeit „Überstunden“."""
-    today = local_today()
-    first, last = month_range(today.strftime("%Y-%m"))
-    people, without_schedule = [], []
-    groups: dict[str, list[dict]] = {}
-    with db.conn() as c:
-        names: dict[int, list[str]] = {}
-        for r in c.execute("""SELECT m.user_id, g.name FROM org_group_members m
-                              JOIN org_groups g ON g.id = m.group_id ORDER BY g.name"""):
-            names.setdefault(r["user_id"], []).append(r["name"])
-        for u in c.execute("SELECT id FROM users WHERE active = 1 ORDER BY display_name").fetchall():
-            calc = Calculator(c, u["id"])
-            if calc.schedule_for(today) is None:
-                without_schedule.append(calc.user["display_name"])
-                continue
-            person = {
-                "id": u["id"], "display_name": calc.user["display_name"],
-                "month_diff": month_week_diff(calc.weeks(first, today, today), first, last),
-                "balance": calc.status()["balance_until_last_week"],
-            }
-            people.append(person)
-            own = (["Partner"] if calc.user["role"] == "partner"
-                   else names.get(u["id"]) or ["Ohne Gruppe"])
-            for name in own:
-                groups.setdefault(name, []).append(person)
-
-    def summary(members: list[dict]) -> dict:
-        balances = [m["balance"] for m in members]
-        return {
-            "persons": len(members),
-            "month_diff": sum(m["month_diff"] for m in members),
-            "balance": sum(balances),
-            "plus": sum(b for b in balances if b > 0),
-            "minus": sum(b for b in balances if b < 0),
-            "average": round(sum(balances) / len(balances)) if balances else 0,
-        }
-
-    rows = [{"name": name, **summary(m), "members": sorted(m, key=lambda x: -x["balance"])}
-            for name, m in groups.items()]
-    rows.sort(key=lambda g: (-g["balance"], g["name"]))
-    return {"groups": rows, "total": summary(people), "without_schedule": without_schedule}
 
 
 @router.get("/partner/anwesenheit")
