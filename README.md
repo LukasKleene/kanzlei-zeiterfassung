@@ -26,8 +26,8 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Mindestpausen** werden berechnet (wahlweise automatischer Abzug fehlender Pausen); gesetzliche
   Hinweistexte zeigt das Programm auf Wunsch der Kanzlei nicht an.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
-- **Partner-Übersicht**: wer arbeitet gerade, Tages- und Monatswerte, Überstundenstand, Hinweise.
-- **Überstunden je Abteilung**: Summe je Gruppe und für die ganze Kanzlei (Partner und Verwaltung).
+- **Übersicht** (Partner und Verwaltung): Mitarbeitende nach Gruppen mit Anwesenheit, Monatsstunden,
+  Über-/Unterstunden, Überstundenkonto und Summen; Filter nach Über- oder Unterstunden.
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und
   warum, mit Ampel bei Unterschreitung der Mindestbesetzung; aktualisiert sich selbst.
 - **Monatsnachweis als PDF** (eine Seite, ohne Wochenenden ohne Arbeitszeit, Wochen mit Abstand getrennt) zum Herunterladen.

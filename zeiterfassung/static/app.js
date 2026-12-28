@@ -1054,83 +1054,68 @@ async function viewAudit() {
 }
 
 /* --------------------------------------------------------- Partner-Übersicht */
-function partnerTabs(active) {
-  const t = [["#/partner", "Personen", "personen"], ["#/partner/abteilungen", "Überstunden je Abteilung", "abteilungen"]];
-  return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+/* Personen in Blöcke [Titel, Personen, Gruppenname] gliedern; leere Blöcke entfallen */
+function groupBlocks(users, namesOf) {
+  const staff = users.filter((u) => u.role !== "partner");
+  const names = [...new Set(staff.flatMap(namesOf))].sort((a, b) => a.localeCompare(b, "de"));
+  return [["Partner", users.filter((u) => u.role === "partner"), null],
+    ...names.map((n) => [n, staff.filter((u) => namesOf(u).includes(n)), n]),
+    ["Ohne Gruppe", staff.filter((u) => !namesOf(u).length), null]].filter(([, list]) => list.length);
 }
 
-/* Überstunden je Gruppe (Abteilung) und gesamt; Klick auf eine Abteilung klappt die Personen auf */
-async function viewPartnerGroups() {
-  const { groups, total, without_schedule: without } = await api("GET", "/api/partner/ueberstunden");
-  const month = todayIso().slice(0, 7);
-  const num = (min, cls = "") => `<td class="num ${cls} ${signClass(min)}">${fmtSigned(min)}</td>`;
-  const stat = (label, min, note) => `<div class="card stat"><div class="label">${label}</div>
-    <div class="value ${signClass(min)}">${fmtSigned(min)}</div><div class="muted small">${note}</div></div>`;
-  app.innerHTML = `
-    <h1>Übersicht</h1>${partnerTabs("abteilungen")}
-    <div class="grid stats">
-      ${stat("Überstunden gesamt", total.balance, `${total.persons} ${total.persons === 1 ? "Person" : "Personen"}, Stand Ende letzter Woche`)}
-      ${stat("davon Plusstunden", total.plus, "alle Konten im Plus")}
-      ${stat("davon Minusstunden", total.minus, "alle Konten im Minus")}
-      ${stat("Dieser Monat", total.month_diff, "abgeschlossene Wochen")}
-    </div>
-    <div class="card table-wrap">
-      <table>
-        <thead><tr><th>Abteilung</th><th class="num">Personen</th><th class="num hide-sm">Dieser Monat</th>
-          <th class="num">Überstunden</th><th class="num hide-sm">Ø je Person</th></tr></thead>
-        <tbody>${groups.map((g, i) => `
-          <tr class="clickable" data-group="${i}">
-            <td><button class="link" aria-expanded="false"><span aria-hidden="true">▸</span> <b>${esc(g.name)}</b></button></td>
-            <td class="num">${g.persons}</td>${num(g.month_diff, "hide-sm")}
-            ${num(g.balance)}${num(g.average, "hide-sm")}</tr>
-          ${g.members.map((m) => `<tr class="clickable member" data-of="${i}" data-user="${m.id}" hidden>
-            <td>${esc(m.display_name)}</td><td></td>${num(m.month_diff, "hide-sm")}
-            ${num(m.balance)}<td class="hide-sm"></td></tr>`).join("")}`).join("")}
-          <tr class="weekrow"><td>Gesamt</td><td class="num">${total.persons}</td>
-            ${num(total.month_diff, "hide-sm")}${num(total.balance)}${num(total.average, "hide-sm")}</tr>
-        </tbody>
-      </table>
-      <p class="muted small">Stand Ende letzter Woche, Überstunden und Minusstunden sind verrechnet. Klick auf eine Abteilung zeigt
-        die Personen. Wer in mehreren Abteilungen ist, zählt in jeder davon, in der Gesamtsumme nur einmal.</p>
-      ${without.length ? `<p class="muted small">Ohne Sollzeit und deshalb nicht mitgerechnet: ${esc(without.join(", "))}.</p>` : ""}
-    </div>`;
-  $$("[data-group]").forEach((tr) => tr.onclick = () => {
-    const btn = $("button", tr), open = btn.getAttribute("aria-expanded") !== "true";
-    btn.setAttribute("aria-expanded", open);
-    $("span", btn).textContent = open ? "▾" : "▸";
-    $$(`[data-of="${tr.dataset.group}"]`).forEach((r) => { r.hidden = !open; });
-  });
-  $$("[data-user]").forEach((tr) => tr.onclick = () => {
-    location.hash = `#/zeiten?monat=${month}&user=${tr.dataset.user}`;
-  });
-}
-
+/* Eine Seite für alles: Mitarbeitende nach Gruppe mit Anwesenheit, Monatsstunden und Überstunden.
+   Partner stehen hier nicht; ihre Zeiten sind über die Personenauswahl in „Meine Zeiten“ erreichbar. */
+const OVERVIEW_FILTERS = [
+  ["", "Alle", () => true],
+  ["plus", "Überstunden diesen Monat", (u) => u.has_schedule && u.month_diff > 0],
+  ["minus", "Unterstunden diesen Monat", (u) => u.has_schedule && u.month_diff < 0],
+];
 async function viewPartner(parts = []) {
-  if (parts[0] === "abteilungen") return viewPartnerGroups();
+  if (parts[0]) { location.replace("#/partner"); return; }   // alter Link „Überstunden je Abteilung“
   const [list, corr] = await Promise.all([api("GET", "/api/partner/overview"),
     state.me.role === "partner" ? api("GET", "/api/korrekturantraege?status=beantragt") : Promise.resolve([])]);
   const openCorr = corr.filter((r) => r.can_decide).length;
   state.users = list.map((u) => ({ id: u.id, name: u.display_name }));
   const month = todayIso().slice(0, 7);
+  const staff = list.filter((u) => u.role !== "partner");
+  const [filter, , matches] = OVERVIEW_FILTERS.find(([k]) => k === (query().filter || "")) || OVERVIEW_FILTERS[0];
+  const shown = staff.filter(matches);
+  const signed = (min) => `<td class="num ${signClass(min)}">${fmtSigned(min)}</td>`;
+  // Ohne Sollzeit wäre die ganze Arbeitszeit „Überstunden“: nicht anzeigen und nicht mitrechnen
+  const sums = (members) => {
+    const sum = (key, of) => of.reduce((n, u) => n + u[key], 0), rated = members.filter((u) => u.has_schedule);
+    return `<td class="num">${fmtMin(sum("month_worked", members))}</td>${signed(sum("month_diff", rated))}${signed(sum("balance", rated))}`;
+  };
+  const row = (u, group) => {
+    const others = u.groups.filter((n) => n !== group);
+    return `<tr class="clickable" data-user="${u.id}">
+      <td><b>${esc(u.display_name)}</b>
+        ${!u.has_schedule ? `<span class="badge warn" title="Ohne Sollzeit-Modell werden keine Überstunden gerechnet">keine Sollzeit</span>` : ""}
+        ${u.open_hints ? `<span class="badge warn" title="Hinweise in diesem Monat, z. B. fehlendes Ende">${u.open_hints} Hinweis${u.open_hints > 1 ? "e" : ""}</span>` : ""}
+        ${others.length ? `<div class="muted small">${group ? "auch " : ""}${esc(others.join(", "))}</div>` : ""}</td>
+      <td>${u.running ? `<span class="dot on"></span>seit ${esc(timeOf(u.running_since))}` : `<span class="dot"></span><span class="muted">nicht da</span>`}</td>
+      <td class="num">${fmtMin(u.month_worked)}</td>
+      ${u.has_schedule ? signed(u.month_diff) + signed(u.balance) : `<td class="num muted">–</td><td class="num muted">–</td>`}</tr>`;
+  };
   app.innerHTML = `
-    <h1>Übersicht</h1>${partnerTabs("personen")}
+    <h1>Übersicht</h1>
     ${openCorr ? `<div class="hint"><a href="#/korrekturen">${openCorr === 1 ? "1 offener Korrekturantrag" : `${openCorr} offene Korrekturanträge`} – ansehen und entscheiden →</a></div>` : ""}
+    <div class="row" role="group" aria-label="Personen filtern" style="margin-bottom:.8rem">
+      ${OVERVIEW_FILTERS.map(([k, label, test]) => `<a class="btn ${k === filter ? "primary" : ""}" ${k === filter ? `aria-current="true"` : ""}
+        href="#/partner${k ? `?filter=${k}` : ""}">${label} (${staff.filter(test).length})</a>`).join("")}
+    </div>
     <div class="card table-wrap">
-      <table>
-        <thead><tr><th>Name</th><th>Jetzt</th><th class="num">Diese Woche</th><th class="num hide-sm">Heute</th>
-          <th class="num">Überstunden</th><th class="hide-sm">Hinweise (Monat)</th></tr></thead>
-        <tbody>${list.map((u) => `
-          <tr class="clickable" data-user="${u.id}">
-            <td><b>${esc(u.display_name)}</b> ${u.role === "partner" ? `<span class="badge">Partner</span>` : ""}
-              ${!u.has_schedule ? `<span class="badge warn" title="Ohne Sollzeit-Modell wird kein Soll gerechnet">keine Sollzeit</span>` : ""}</td>
-            <td>${u.running ? `<span class="dot on"></span>seit ${esc(timeOf(u.running_since))}` : `<span class="dot"></span><span class="muted">–</span>`}</td>
-            <td class="num">${fmtMin(u.week_worked)}${u.week_target ? ` <span class="muted small">/ ${fmtMin(u.week_target)}</span>` : ""}</td>
-            <td class="num hide-sm">${fmtMin(u.today_worked)}</td>
-            <td class="num ${signClass(u.balance)}">${fmtSigned(u.balance)}</td>
-            <td class="hide-sm">${u.open_hints ? `<span class="badge warn">${u.open_hints} Hinweis${u.open_hints > 1 ? "e" : ""}</span>` : ""}</td>
-          </tr>`).join("")}</tbody>
-      </table>
-      <p class="muted small">Überstundenkonto: Stand Ende letzter Woche. Klick auf eine Zeile öffnet die Monatsansicht.</p>
+      ${shown.length ? `<table>
+        <thead><tr><th>Name</th><th>Anwesend</th><th class="num">Stunden<br>${monthLabel(month)}</th>
+          <th class="num">Über-/Unterstunden<br>${monthLabel(month)}</th><th class="num">Überstundenkonto<br>aktuell</th></tr></thead>
+        <tbody>${groupBlocks(shown, (u) => u.groups).map(([title, members, group]) => `
+          <tr class="grouphead"><th colspan="2" scope="rowgroup">${esc(title)} <span class="muted small">(${members.length})</span></th>${sums(members)}</tr>
+          ${members.map((u) => row(u, group)).join("")}`).join("")}
+          <tr class="weekrow total"><td colspan="2">Gesamt (${shown.length})</td>${sums(shown)}</tr></tbody>
+      </table>` : `<p class="muted">Keine Personen für diese Auswahl.</p>`}
+      <p class="muted small">Stunden: gearbeitete Zeit bis jetzt. Über-/Unterstunden und Überstundenkonto: Stand gestern Abend, der
+        heutige Tag zählt ab morgen mit. Summen gelten für die angezeigten Personen; wer in mehreren Gruppen ist, steht in jeder
+        davon und zählt unter „Gesamt“ nur einmal. Klick auf eine Person öffnet die Monatsansicht.</p>
     </div>
     ${state.me.role === "partner" ? `<p><a href="#/protokoll">→ Änderungsprotokoll aller Personen</a></p>` : ""}`;
   $$("[data-user]").forEach((tr) => tr.onclick = () => {
@@ -1421,11 +1406,7 @@ async function viewAdmin(parts) {
   const users = all.filter((u) => !u.deleted_at), deleted = all.filter((u) => u.deleted_at);
   // Blöcke: Partner zuerst, dann je Gruppe (Team) alphabetisch, dann Personen ohne Gruppe.
   // Wer in mehreren Gruppen ist, steht in jeder davon.
-  const blocks = [["Partner", users.filter((u) => u.role === "partner"), null]];
-  const groupNames = [...new Set(users.filter((u) => u.role !== "partner").flatMap((u) => u.groups.map((g) => g.name)))]
-    .sort((a, b) => a.localeCompare(b, "de"));
-  for (const g of groupNames) blocks.push([g, users.filter((u) => u.role !== "partner" && u.groups.some((x) => x.name === g)), g]);
-  blocks.push(["Ohne Gruppe", users.filter((u) => u.role !== "partner" && !u.groups.length), null]);
+  const blocks = groupBlocks(users, (u) => u.groups.map((g) => g.name));
   const row = (u, group) => {
     const others = u.groups.map((g) => g.name).filter((n) => n !== group);
     return `<tr class="clickable ${u.active ? "" : "off"}" data-id="${u.id}">
@@ -1441,7 +1422,7 @@ async function viewAdmin(parts) {
   app.innerHTML = `
     <h1>Verwaltung</h1>${adminTabs("personen")}
     <div class="row" style="margin-bottom:.8rem"><span class="spacer"></span><button class="primary" id="new">+ Person anlegen</button></div>
-    ${blocks.filter(([, list]) => list.length).map(([title, list, group]) => `<div class="card">
+    ${blocks.map(([title, list, group]) => `<div class="card">
       <h2>${esc(title)} <span class="muted small">(${list.filter((u) => u.active).length})</span></h2>
       <div class="table-wrap"><table>${head}<tbody>${list.map((u) => row(u, group)).join("")}</tbody></table></div></div>`).join("")}
     ${deleted.length ? `<details class="card"><summary><b>Gelöschte Personen</b> <span class="muted small">(${deleted.length})</span></summary>
