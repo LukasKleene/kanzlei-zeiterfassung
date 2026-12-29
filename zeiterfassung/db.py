@@ -600,6 +600,22 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (group_id, day)
     );
     """,
+    # ------------------------------------------------------------------ 22
+    # Langer Tag mit bis zu zwei Personen (Wunsch Alexander 29.12.2026): auch einzelne Tage
+    # können zwei Personen haben. long_days in azubi_group_plans enthält seither Listen; ältere
+    # Pläne mit einer einzelnen Person liest ausbildung.group_plan_dict weiterhin.
+    """
+    CREATE TABLE long_day_overrides_neu (
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        day      TEXT NOT NULL,
+        user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, day, user_id)
+    );
+    INSERT INTO long_day_overrides_neu (group_id, day, user_id)
+        SELECT group_id, day, user_id FROM long_day_overrides;
+    DROP TABLE long_day_overrides;
+    ALTER TABLE long_day_overrides_neu RENAME TO long_day_overrides;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

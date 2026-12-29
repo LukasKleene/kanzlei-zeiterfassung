@@ -19,7 +19,7 @@ import sqlite3
 from datetime import date
 from typing import Callable
 
-from .langtag import misses_evening
+from .langtag import Team, misses_evening
 from .timeutil import local_today
 from .vacation import (ACTIVE_STATUS, Person, Request, fmt_d, fmt_days, fmt_ranges,
                        has_staffing_limit, iter_dates, user_groups)
@@ -220,6 +220,13 @@ def check_training(ctx: Context) -> list[dict]:
         return out
     plan = {d: p for d in sorted(ctx.days) if (p := calc.plan_day(d))}
     late = [d for d, p in plan.items() if p.long and misses_evening(p, [row], d)]
+    if late:        # Bleibt eine zweite eingeteilte Person da, ist der Tag besetzt
+        teams: dict[int, Team] = {}
+        for d in list(late):
+            gid = calc.plans.pair(d)[0]["group_id"]
+            team = teams.get(gid) or teams.setdefault(gid, Team(ctx.conn, gid))
+            if team.staffed(d, without=calc.user_id):
+                late.remove(d)
     if late:
         out.append(_problem("langer_tag", "Langer Tag wäre nicht besetzt: "
                             + ", ".join(f"{WEEKDAYS[d.weekday()]} {fmt_d(d)} bis {plan[d].times['bis']} Uhr"

@@ -3626,8 +3626,8 @@ async function viewTrainingWeek() {
     if (!l) return `<td class="muted">–</td>`;
     const day = w.days[i].date;
     const who = l.gap === "niemand eingeteilt" ? `<span class="badge bad">niemand eingeteilt</span>`
-      : l.gap ? `<span class="badge bad">nicht besetzt</span><div class="small">${esc(l.name || "Die eingeteilte Person")} ${esc(GAP_TEXT[l.gap] || `ist ${l.gap}`)}</div>`
-      : `<b>${esc(l.name)}</b>`;
+      : (l.gap ? `<span class="badge bad">nicht besetzt</span>` : "") + l.people.map((p) => (p.why
+        ? `<div class="small">${esc(p.name || "Die eingeteilte Person")} ${esc(GAP_TEXT[p.why] || `ist ${p.why}`)}</div>` : `<div><b>${esc(p.name)}</b></div>`)).join("");
     return `<td>${who}${l.changed ? `<div class="small muted">geändert</div>` : ""}
       ${w.can_edit && day >= today ? `<div><button type="button" class="link small" style="padding-left:0" data-assign="${g.id}|${i}">${l.gap ? "Ersatz bestimmen" : "ändern"}</button></div>` : ""}</td>`;
   };
@@ -3653,7 +3653,7 @@ async function viewTrainingWeek() {
       <tbody>${g.rows.map((r) => `<tr><td class="${r.user_id === me ? "tp-me" : ""}">${esc(r.name)}</td>${r.cells.map((c) => cell(c, g)).join("")}</tr>`).join("")
         || `<tr><td colspan="6" class="muted">In dieser Woche gilt noch kein Plan.</td></tr>`}</tbody>
       ${g.long_until ? `<tfoot><tr><td><b>Langer Tag</b><div class="muted small">bis ${esc(g.long_until)} Uhr</div></td>${g.long.map((l, i) => longCell(g, l, i)).join("")}</tr></tfoot>` : ""}
-      </table></div></div>`).join("")
+      </table></div>${g.no_plan ? `<p class="muted small">Für Sie sind noch keine eigenen Zeiten eingetragen.</p>` : ""}</div>`).join("")
       : `<div class="card"><p class="muted">Noch kein Plan eingetragen.${isBoss() ? ` <a href="#/ausbildung/arbeitszeiten">Arbeitszeiten eintragen</a>` : ""}</p></div>`}
     ${others.length ? `<div class="card"><h2>Offene Tauschanfragen</h2><ul>${others.map((s) => `<li>${swapText(s)} <span class="muted small">· ${esc(s.partner)} hat noch nicht geantwortet</span></li>`).join("")}</ul></div>` : ""}`;
   const again = () => { updateBell(); return viewTrainingWeek(); };
@@ -3680,14 +3680,18 @@ async function viewTrainingWeek() {
     const [gid, i] = b.dataset.assign.split("|").map(Number);
     const g = w.groups.find((x) => x.id === gid), l = g.long[i], day = w.days[i].date;
     const people = g.rows.filter((r) => l.able.includes(r.user_id));
+    const now = l.people.filter((p) => !p.why).map((p) => p.user_id);
     openDialog({
       title: `Langer Tag am ${dayLong(day)}`,
       body: `<label>Wer bleibt bis ${esc(g.long_until)} Uhr?<select name="who">
-          ${people.map((r) => `<option value="${r.user_id}" ${r.user_id === l.user_id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
+          ${people.map((r) => `<option value="${r.user_id}" ${r.user_id === now[0] ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
           ${l.changed || !people.length ? `<option value="">wieder nach Wochenplan</option>` : ""}</select></label>
-        <p class="muted small">Gilt nur für diesen Tag. Zur Auswahl steht, wer dann in der Kanzlei sein kann. Beide Personen werden benachrichtigt.</p>`,
+        ${people.length > 1 ? `<label>Zweite Person (optional)<select name="who2"><option value="">keine</option>
+          ${people.map((r) => `<option value="${r.user_id}" ${r.user_id === now[1] ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>` : ""}
+        <p class="muted small">Gilt nur für diesen Tag. Zur Auswahl steht, wer dann in der Kanzlei sein kann. Wer dazukommt oder wegfällt, wird benachrichtigt.</p>`,
       onSubmit: async (f) => {
-        await api("PUT", "/api/ausbildung/langer-tag", { group_id: gid, day, user_id: f.who.value ? +f.who.value : null });
+        await api("PUT", "/api/ausbildung/langer-tag", { group_id: gid, day,
+          user_ids: f.who.value ? [f.who.value, f.who2?.value].filter(Boolean).map(Number) : [] });
         toast("Gespeichert."); again();
       },
     });
@@ -3733,6 +3737,8 @@ function readTimes(f, p, label, optional = false) {
   return t;
 }
 const timesText = (t) => (t ? `${t.von}–${t.bis}${t.pause ? `, ${t.pause} Min. Pause` : ""} (${fmtMin(fixedMinutes(t))} Std.)` : "wie an einem normalen Tag");
+/* Bleibt die Person laut Einteilung an diesem Wochentag lange? */
+const isLate = (plan, k, p) => (plan.long_days[k] || []).includes(p.user_id);
 /* Ein Wochentag im Plan einer Person: jede Uhrzeit ausgeschrieben, in zeitlicher Reihenfolge */
 function planDayCell(d, late, until) {
   if (d.kind === "frei") return `<span class="muted">frei</span>`;
@@ -3759,7 +3765,7 @@ async function viewTrainingSetup() {
         <tr><td>Vorgabe normaler Tag</td><td>${esc(timesText(c.normal))}</td></tr>
         <tr><td>Vorgabe langer Tag</td><td>${esc(timesText(c.long))}</td></tr>
         <tr><td>Vorgabe Schultage in den Ferien</td><td>${esc(timesText(c.ferien))}</td></tr>
-        <tr><td>Wer bleibt lange?</td><td>${WORKDAYS.map((k, i) => `${DAYNAMES[i]}: ${c.long_days[k] ? `<b>${esc(nameOf(g, c.long_days[k]))}</b>` : `<span class="neg">niemand</span>`}`).join(" · ")}</td></tr>
+        <tr><td>Wer bleibt lange?</td><td>${WORKDAYS.map((k, i) => `${DAYNAMES[i]}: ${c.long_days[k]?.length ? `<b>${esc(c.long_days[k].map((u) => nameOf(g, u)).join(" und "))}</b>` : `<span class="neg">niemand</span>`}`).join(" · ")}</td></tr>
       </tbody></table>
       ${g.plans.length > 1 || c.valid_from > todayIso() ? `<p class="muted small">Stände: ${g.plans.map((p) => `ab ${esc(fmtDate(p.valid_from))}${p.id === c.id ? " (angezeigt)" : ""} <button class="link small" data-gplan="${g.id}" data-pid="${p.id}">bearbeiten</button>${g.plans.length > 1 ? `<button class="link danger small" data-delg="${p.id}">entfernen</button>` : ""}`).join(" · ")}</p>`
         : `<p class="muted small">Gilt ab ${esc(fmtDate(c.valid_from))}. <button class="link danger small" data-delg="${c.id}">entfernen</button></p>`}
@@ -3770,7 +3776,7 @@ async function viewTrainingSetup() {
             ${p.plans.length > 1 ? `<div class="muted small">${p.plans.length} Stände</div>` : ""}
             ${p.current.from_group.length ? `<div class="small warn-text">noch Vorgaben der Gruppe</div>` : ""}
             ${p.ended ? `<div class="small neg">Plan endet: Sollzeit-Modell ab ${esc(fmtDate(p.ended))}</div>` : ""}${p.member ? "" : `<div class="small muted">nicht mehr in der Gruppe</div>`}</td>
-          ${WORKDAYS.map((k) => `<td class="small">${planDayCell(p.current.days[k], c.long_days[k] === p.user_id, c.long.bis)}</td>`).join("")}
+          ${WORKDAYS.map((k) => `<td class="small">${planDayCell(p.current.days[k], isLate(c, k, p), c.long.bis)}</td>`).join("")}
           <td class="num small">Schulzeit ${sum(p.planned_school, p.weekly_minutes)}<br>Ferien ${sum(p.planned_ferien, p.weekly_minutes)}<br><span class="muted">von ${fmtMin(p.weekly_minutes)}</span></td>
           <td><button class="link" data-pplan="${g.id}|${p.user_id}">bearbeiten</button></td></tr>`
           : `<tr><td><b>${esc(p.display_name)}</b></td><td colspan="6" class="muted">noch kein Plan</td><td><button class="link" data-pplan="${g.id}|${p.user_id}">eintragen</button></td></tr>`).join("")}</tbody></table></div>
@@ -3795,8 +3801,9 @@ async function viewTrainingSetup() {
         ${timesFields("long", "Langer Tag", base?.long || { bis: "18:00" })}
         ${timesFields("ferien", "Schultage in den Ferien", base?.ferien, "Leer = wie an einem normalen Tag.")}
         <div class="label-like tp-label">Wer bleibt an welchem Tag lange?</div>
-        ${WORKDAYS.map((k, i) => `<label class="tp-line"><span>${DAYNAMES[i]}</span><select name="long_${k}"><option value="">niemand</option>
-          ${g.persons.map((p) => `<option value="${p.user_id}" ${base?.long_days[k] === p.user_id ? "selected" : ""}>${esc(p.display_name)}</option>`).join("")}</select></label>`).join("")}
+        <p class="muted small" style="margin:0 0 .4rem">Eine Person genügt. Eine zweite können Sie zusätzlich eintragen; gewarnt wird erst, wenn keine von beiden da ist.</p>
+        ${WORKDAYS.map((k, i) => `<div class="tp-line"><span>${DAYNAMES[i]}</span>${[0, 1].map((n) => `<select name="long${n}_${k}" aria-label="${DAYNAMES[i]}, ${n ? "zweite" : "erste"} Person"><option value="">${n ? "keine zweite Person" : "niemand"}</option>
+          ${g.persons.map((p) => `<option value="${p.user_id}" ${base?.long_days[k]?.[n] === p.user_id ? "selected" : ""}>${esc(p.display_name)}</option>`).join("")}</select>`).join("")}</div>`).join("")}
         <p class="muted small">Die Einteilung gilt auch in den Ferien.</p>`,
       onSubmit: async (f) => {
         const weekly = parseHours(f.weekly.value);
@@ -3805,7 +3812,7 @@ async function viewTrainingSetup() {
         await api("PUT", `/api/ausbildung/groups/${g.id}/plan`, {
           valid_from: f.valid_from.value, weekly_minutes: weekly, normal: readTimes(f, "normal", "Normaler Tag"),
           long: readTimes(f, "long", "Langer Tag"), ferien: readTimes(f, "ferien", "Schultage in den Ferien", true),
-          long_days: Object.fromEntries(WORKDAYS.map((k) => [k, f[`long_${k}`].value ? +f[`long_${k}`].value : null])),
+          long_days: Object.fromEntries(WORKDAYS.map((k) => [k, [f[`long0_${k}`].value, f[`long1_${k}`].value].filter(Boolean).map(Number)])),
         });
         toast("Gespeichert."); reload();
       },
@@ -3814,8 +3821,8 @@ async function viewTrainingSetup() {
   const personDialog = (g, p, plan) => {
     const base = plan || p.current;
     const dayOf = (k) => base?.days[k] || { kind: "kanzlei" };
-    const std = (k) => (g.current.long_days[k] === p.user_id ? g.current.long : g.current.normal);
-    const holidayStd = (k) => (g.current.long_days[k] === p.user_id ? g.current.long : g.current.ferien || g.current.normal);
+    const std = (k) => (isLate(g.current, k, p) ? g.current.long : g.current.normal);
+    const holidayStd = (k) => (isLate(g.current, k, p) ? g.current.long : g.current.ferien || g.current.normal);
     const timeInputs = (n, von, bis) => `<label>von<input type="time" name="${n}_von" value="${esc(von || "")}"></label><label>bis<input type="time" name="${n}_bis" value="${esc(bis || "")}"></label>`;
     const pauseInput = (n, v) => `<label>Pause (Min.)<input type="number" min="0" max="240" name="${n}_pause" value="${esc(v ?? 0)}"></label>`;
     const spanMinutes = (von, bis) => (von && bis ? fixedMinutes({ von, bis, pause: 0 }) : 0);
@@ -3825,7 +3832,7 @@ async function viewTrainingSetup() {
         <div class="form-grid"><label>gültig ab<input type="date" name="valid_from" required value="${esc(base ? base.valid_from : g.current.valid_from)}"></label>
           <label>Wochenstunden, falls abweichend<input name="weekly" inputmode="decimal" placeholder="wie die Gruppe (${esc(fmtMin(g.current.weekly_minutes))})" value="${base?.weekly_minutes ? esc(fmtMin(base.weekly_minutes)) : ""}"></label></div>
         ${base ? `<p class="muted small">Mit demselben Datum ändern Sie diesen Stand, auch rückwirkend. Ein anderes Datum legt einen neuen Stand an, z. B. zum neuen Schulhalbjahr.</p>` : ""}
-        ${WORKDAYS.map((k, i) => { const d = dayOf(k), late = g.current.long_days[k] === p.user_id; return `<div class="tp-day" data-day="${k}">
+        ${WORKDAYS.map((k, i) => { const d = dayOf(k), late = isLate(g.current, k, p); return `<div class="tp-day" data-day="${k}">
           <label class="tp-line"><span>${DAYNAMES[i]}</span><select name="kind_${k}">${Object.entries(PLAN_KINDS).map(([v, l]) => `<option value="${v}" ${v === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
             <span class="tp-sum muted small" data-sum></span></label>
           ${late ? `<p class="small" style="margin:0 0 .3rem"><b>Langer Tag:</b> Bitte bis ${esc(g.current.long.bis)} Uhr eintragen.</p>` : ""}

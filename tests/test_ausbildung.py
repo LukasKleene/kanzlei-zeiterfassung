@@ -34,7 +34,8 @@ def plan(ids, **kw):
     return {"valid_from": "2026-01-05", "weekly_minutes": 2400,
             "normal": {"von": "08:00", "bis": "16:30", "pause": 30},
             "long": {"von": "09:30", "bis": "18:00", "pause": 30}, "ferien": None,
-            "long_days": dict(zip(["mon", "tue", "wed", "thu", "fri"], ids))} | kw
+            "long_days": dict(zip(["mon", "tue", "wed", "thu", "fri"],
+                                  [i if isinstance(i, list) else [i] for i in ids]))} | kw
 
 
 def office(von, bis, pause=30, kind="kanzlei"):
@@ -173,10 +174,10 @@ def test_gap_reported_and_resolved(azubis):
     assert [x["gap"] for x in w["groups"][0]["long"]] == ["abwesend", None, "abwesend", None, None]
     assert azubis["a"] not in w["groups"][0]["long"][0]["able"]
     r = admin.put("/api/ausbildung/langer-tag", {"group_id": azubis["gid"], "day": day(0),
-                                                 "user_id": azubis["a"]})
+                                                 "user_ids": [azubis["a"]]})
     assert r.status_code == 400
     r = admin.put("/api/ausbildung/langer-tag", {"group_id": azubis["gid"], "day": day(0),
-                                                 "user_id": azubis["b"]})
+                                                 "user_ids": [azubis["b"]]})
     assert r.status_code == 200, r.text
     assert "Langer Tag nicht besetzt" in titles(chef)
     assert any("Sie sind eingeteilt" in t for t in titles(azubis["ben"]))
@@ -204,7 +205,7 @@ def test_swap_day_for_day(azubis):
     assert any("übernimmt Ihren langen Tag" in t for t in titles(anna))
     assert "Langer Tag getauscht: Anna und Ben" in titles(chef)
     w = ben.get(f"/api/ausbildung/woche?woche={day(0)}").json()
-    assert [x["user_id"] for x in w["groups"][0]["long"]] == [azubis["b"], azubis["b"], azubis["a"],
+    assert [x["people"][0]["user_id"] for x in w["groups"][0]["long"]] == [azubis["b"], azubis["b"], azubis["a"],
                                                               azubis["a"], azubis["a"]]
     with azubis["db"].conn() as c:
         assert Calculator(c, azubis["b"]).fixed_window(MON) == (570, 1080)
@@ -224,7 +225,7 @@ def test_swap_one_way_decline_and_stale(azubis):
     assert r.status_code == 400
     sid = anna.post("/api/ausbildung/tausch", body).json()["id"]
     azubis["admin"].put("/api/ausbildung/langer-tag", {"group_id": gid, "day": day(0),
-                                                       "user_id": azubis["b"]})
+                                                       "user_ids": [azubis["b"]]})
     assert ben.post(f"/api/ausbildung/tausch/{sid}/antwort", {"accept": True}).status_code == 409
     assert any("hat sich erledigt" in t for t in titles(anna))
 
@@ -335,11 +336,11 @@ def test_own_times_every_day(azubis):
     assert cells[1]["school_times"] == {"von": "08:00", "bis": "15:00"}
     # Ben übernimmt Montag und bekommt den langen Tag der Vorgabe, Anna den normalen
     assert admin.put("/api/ausbildung/langer-tag",
-                     {"group_id": gid, "day": day(0), "user_id": b}).status_code == 200
+                     {"group_id": gid, "day": day(0), "user_ids": [b]}).status_code == 200
     assert windows(a)[0] == (480, 990) and windows(b)[0] == (570, 1080)
     # Anna übernimmt Freitag
     assert admin.put("/api/ausbildung/langer-tag",
-                     {"group_id": gid, "day": day(4), "user_id": a}).status_code == 200
+                     {"group_id": gid, "day": day(4), "user_ids": [a]}).status_code == 200
     assert windows(a)[4] == (570, 1080)
 
 
@@ -384,3 +385,115 @@ def test_plans_from_first_version_still_work(azubis):
             (570, 1080), None, None, (840, 1080), (480, 990)]
     assert azubis["chef"].get("/api/ausbildung/setup").status_code == 200
     assert azubis["chef"].get(f"/api/ausbildung/woche?woche={day(0)}").status_code == 200
+
+
+def test_two_people_on_long_day(azubis):
+    """Zwei Personen eingeteilt, besetzt schon mit einer: Warnung erst, wenn beide fehlen."""
+    admin, chef, a, b, gid = (azubis[k] for k in ("admin", "chef", "a", "b", "gid"))
+    url = f"/api/ausbildung/groups/{gid}/plan"
+    assert admin.put(url, plan([[a, b], b, a, a, b])).status_code == 200
+    assert admin.put(url, plan([[a, b, azubis["p"]]])).status_code == 400
+    with azubis["db"].conn() as c:
+        assert [Calculator(c, u).fixed_window(MON) for u in (a, b)] == [(570, 1080)] * 2
+
+    def monday():
+        return chef.get(f"/api/ausbildung/woche?woche={day(0)}").json()["groups"][0]["long"][0]
+    assert [p["user_id"] for p in monday()["people"]] == [a, b]
+    # Anna fehlt: kein Problempunkt, keine Meldung
+    body = {"type_code": "urlaub", "start_date": day(0), "end_date": day(0)}
+    r = admin.post("/api/absences/check", body | {"user_id": a}).json()
+    assert "langer_tag" not in {p["code"] for p in r["problems"]}
+    azubis["anna"].post("/api/absences", body | {"type_code": "krank"})
+    m = monday()
+    assert m["gap"] is None and [p["why"] for p in m["people"]] == ["abwesend", None]
+    assert not [t for t in titles(chef) if "nicht besetzt" in t]
+    # jetzt auch Ben: Problempunkt und nach der Krankmeldung die Warnung
+    r = admin.post("/api/absences/check", body | {"user_id": b}).json()
+    assert "langer_tag" in {p["code"] for p in r["problems"]}
+    azubis["ben"].post("/api/absences", body | {"type_code": "krank"})
+    assert monday()["gap"] == "abwesend" and "Langer Tag nicht besetzt" in titles(chef)
+
+
+def test_two_people_single_day_and_swap(azubis, make_user):
+    admin, anna, a, b, gid = (azubis[k] for k in ("admin", "anna", "a", "b", "gid"))
+    cem, c_id = make_user("cem", group_ids=[gid])
+    assert admin.put(f"/api/ausbildung/groups/{gid}/plan", plan([[a, b], b, a, a, c_id])).status_code == 200
+
+    def people(i):
+        w = azubis["chef"].get(f"/api/ausbildung/woche?woche={day(0)}").json()
+        return [p["user_id"] for p in w["groups"][0]["long"][i]["people"]]
+    # Ben ist montags schon eingeteilt, also bleibt nur Cem zum Tauschen
+    opts = anna.get(f"/api/ausbildung/tausch/moeglich?group_id={gid}&give_day={day(0)}").json()
+    assert [o["user_id"] for o in opts] == [c_id]
+    sid = anna.post("/api/ausbildung/tausch", {"group_id": gid, "give_day": day(0),
+                                               "partner_id": c_id, "take_day": day(4)}).json()["id"]
+    assert cem.post(f"/api/ausbildung/tausch/{sid}/antwort", {"accept": True}).status_code == 200
+    assert sorted(people(0)) == sorted([b, c_id]) and people(4) == [a]
+    # einzelner Tag mit zwei Personen, zurück nach Wochenplan
+    body = {"group_id": gid, "day": day(4)}
+    assert admin.put("/api/ausbildung/langer-tag", body | {"user_ids": [b, c_id]}).status_code == 200
+    assert sorted(people(4)) == sorted([b, c_id])
+    assert admin.put("/api/ausbildung/langer-tag", body | {"user_ids": [a, b, c_id]}).status_code == 400
+    assert admin.put("/api/ausbildung/langer-tag", body).status_code == 200
+    assert people(4) == [c_id]
+
+
+def test_single_person_plans_from_before_still_work(azubis):
+    import json
+    with azubis["db"].tx() as c:
+        c.execute("UPDATE azubi_group_plans SET long_days = ?",
+                  (json.dumps({"mon": azubis["b"], "tue": azubis["b"]}),))
+        assert langtag.Team(c, azubis["gid"]).assigned(MON) == [azubis["b"]]
+        assert langtag.Team(c, azubis["gid"]).assigned(MON + timedelta(days=2)) == []
+
+
+def test_migration_keeps_single_days(tmp_path):
+    import sqlite3
+    from zeiterfassung import db as dbmod
+    path = tmp_path / "alt.db"
+    c = sqlite3.connect(path, isolation_level=None)
+    for sql in dbmod.MIGRATIONS[:21]:
+        for stmt in dbmod._split_sql(sql):
+            c.execute(stmt)
+    c.execute("PRAGMA user_version = 21")
+    c.execute("INSERT INTO org_groups (id, name, kind) VALUES (1, 'Auszubildende', 'team')")
+    c.execute("INSERT INTO users (id, username, display_name, password_hash, role, created_at, tracking_start) "
+              "VALUES (7, 'anna', 'Anna', 'x', 'employee', 'x', '2026-01-01')")
+    c.execute("INSERT INTO long_day_overrides (group_id, day, user_id) VALUES (1, '2027-01-11', 7)")
+    c.close()
+    dbmod.migrate(path)
+    c = sqlite3.connect(path)
+    assert c.execute("SELECT group_id, day, user_id FROM long_day_overrides").fetchall() == [
+        (1, "2027-01-11", 7)]
+    c.close()
+
+
+def test_all_group_members_see_but_cannot_change(azubis, make_user):
+    """Wer neu in die Gruppe kommt, sieht den Plan sofort, auch ohne eigene Zeiten."""
+    admin, a, b, gid = (azubis[k] for k in ("admin", "a", "b", "gid"))
+    neu, n = make_user("neu", group_ids=[gid])
+    assert neu.get("/api/me").json()["user"]["ausbildungsplan"]
+    w = neu.get(f"/api/ausbildung/woche?woche={day(0)}").json()
+    assert not w["can_edit"] and w["mine"] == []
+    assert w["groups"][0]["no_plan"] and {r["user_id"] for r in w["groups"][0]["rows"]} >= {a, b}
+    # nichts davon dürfen Mitglieder ändern, auch nicht am eigenen Plan
+    for api, uid in ((neu, n), (azubis["anna"], a)):
+        body = {"group_id": gid, "valid_from": "2026-01-05", "days": SCHOOL}
+        assert api.put(f"/api/ausbildung/persons/{uid}/plan", body).status_code == 403
+        assert api.put(f"/api/ausbildung/groups/{gid}/plan", plan([uid])).status_code == 403
+        assert api.put("/api/ausbildung/langer-tag",
+                       {"group_id": gid, "day": day(0), "user_ids": [uid]}).status_code == 403
+        assert api.delete("/api/ausbildung/groups/plan/1").status_code == 403
+        assert api.delete("/api/ausbildung/persons/plan/1").status_code == 403
+    # ohne Plan kein Tausch, mit Plan geht es
+    ask = {"group_id": gid, "give_day": day(0), "partner_id": n}
+    assert azubis["anna"].post("/api/ausbildung/tausch", ask).status_code == 400
+    days = {k: office("08:00", "16:30") for k in SCHOOL}
+    assert admin.put(f"/api/ausbildung/persons/{n}/plan", {
+        "group_id": gid, "valid_from": "2026-01-05", "days": days}).status_code == 200
+    r = azubis["anna"].post("/api/ausbildung/tausch", ask)
+    assert r.status_code == 200, r.text
+    assert neu.post(f"/api/ausbildung/tausch/{r.json()['id']}/antwort", {"accept": True}).status_code == 200
+    # außerhalb der Gruppe: weder sehen noch anfragen
+    assert azubis["otto"].get("/api/ausbildung/woche").json()["groups"] == []
+    assert azubis["otto"].post("/api/ausbildung/tausch", ask).status_code == 403
