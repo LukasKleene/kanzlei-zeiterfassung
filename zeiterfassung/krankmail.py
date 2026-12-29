@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import sqlite3
+import ssl
 import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -48,6 +49,7 @@ SOURCE = "E-Mail"                         # erscheint im Protokoll als Herkunft
 MAX_PAST_DAYS = 14                        # Beginn höchstens so weit zurück
 MAX_FUTURE_DAYS = 14                      # Beginn höchstens so weit voraus
 MAX_LENGTH_DAYS = 70                      # längerer Zeitraum = unplausibel, Partner prüfen
+TEXT_MAX = 20_000                         # mehr Mailtext wird nicht ausgewertet
 BODY_KEEP = 2000                          # so viel Mailtext wird gespeichert
 
 KEYWORDS = re.compile(r"krank|arbeitsunf[äa]hig|\bau\b|\baub\b|krankschreib|krankgeschrieben|"
@@ -75,6 +77,23 @@ UNTIL = re.compile(r"(?:\b(?:bis|einschließlich|einschl\.|inkl\.)|[\s.][-–]|^
 
 
 # ----------------------------------------------------------------- Mailtext
+_BLOCK = re.compile(r"<(script|style)", re.I)
+_BLOCK_END = {t: re.compile(rf"</{t}>", re.I) for t in ("script", "style")}
+
+
+def _without_blocks(text: str) -> str:
+    """Entfernt <script>/<style>-Blöcke in einem Durchgang. Ein einzelner regulärer Ausdruck
+    bräuchte bei einer böswillig gebauten Mail Stunden und hielte so lange den Server auf."""
+    out, pos = [], 0
+    while m := _BLOCK.search(text, pos):
+        out.append(text[pos:m.start()])
+        end = _BLOCK_END[m.group(1).lower()].search(text, m.end())
+        if end is None:                      # nie geschlossen: Rest gehört zum Block
+            return " ".join(out)
+        pos = end.end()
+    return " ".join(out + [text[pos:]])
+
+
 def mail_text(msg: EmailMessage, with_signature: bool = False) -> str:
     """Nur der neue Text der Mail: ohne zitierte Vorgänger und (Standard) ohne Signatur-Anhang."""
     part = msg.get_body(preferencelist=("plain", "html"))
@@ -85,9 +104,10 @@ def mail_text(msg: EmailMessage, with_signature: bool = False) -> str:
     except (LookupError, UnicodeError):
         text = part.get_payload(decode=True).decode("latin-1", "replace")
     if part.get_content_type() == "text/html":
-        text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+        text = _without_blocks(text)
         text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", text)
-        text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+        text = html.unescape(re.sub(r"<[^<>]+>", " ", text))
+    text = text[:TEXT_MAX]
     lines = []
     for line in text.replace("\r", "").split("\n"):
         s = line.strip()
@@ -340,7 +360,7 @@ def process_message(conn: sqlite3.Connection, raw: bytes) -> dict:
     if since and received < since - timedelta(minutes=5):
         return {"status": "doppelt"}          # lag schon vor dem Einschalten im Postfach
     ref = received.astimezone(TZ).date()
-    subject = str(msg.get("Subject") or "").strip()
+    subject = str(msg.get("Subject") or "").strip()[:1000]
     body = mail_text(msg)
     text = f"{subject}\n{body}"
     addrs = [a for _, a in getaddresses([str(msg.get("From") or "")]) if "@" in a]
@@ -621,9 +641,11 @@ class MailError(RuntimeError):
 def _open(s: MailSettings) -> imaplib.IMAP4:
     if s.port == 143:
         m = imaplib.IMAP4(s.server, s.port, timeout=30)
-        m.starttls()
+        m.starttls(ssl_context=ssl.create_default_context())
     else:
-        m = imaplib.IMAP4_SSL(s.server, s.port, timeout=30)
+        # Ohne eigenen Kontext prüft imaplib das Zertifikat des Servers nicht
+        m = imaplib.IMAP4_SSL(s.server, s.port, timeout=30,
+                              ssl_context=ssl.create_default_context())
     return m
 
 
@@ -656,7 +678,6 @@ def _connect(s: MailSettings) -> imaplib.IMAP4:
 def explain(ex: BaseException, s: MailSettings, step: str) -> str:
     """Übersetzt technische Fehler in einen Hinweis, was zu prüfen ist."""
     import socket
-    import ssl
     raw = f"{type(ex).__name__}: {ex}"
     txt = str(ex).lower()
     if step == "anmelden" and isinstance(ex, imaplib.IMAP4.error):

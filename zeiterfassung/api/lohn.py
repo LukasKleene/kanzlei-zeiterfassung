@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .. import audit
-from ..db import Database
+from ..db import Database, get_setting
 from ..deps import CurrentUser, admin, get_db, partner_or_admin
 from ..krankmail import lohn_ref
 from ..lohnmail import SICK_TYPES, SendError, SmtpSettings, draft, last_report, record, \
@@ -48,6 +48,31 @@ def _settings(c) -> dict:
         "SELECT * FROM settings WHERE key LIKE 'smtp_%' OR key LIKE 'lohn_%'")}
 
 
+def _mail_domain(server: str) -> str:
+    """„smtp.ionos.de“ und „imap.ionos.de“ gehören zum selben Anbieter; IP-Adressen nur zu sich."""
+    server = server.lower().rstrip(".")
+    return server if server.replace(".", "").isdigit() else ".".join(server.split(".")[-2:])
+
+
+def _check_server(c, old: dict, new: dict) -> None:
+    """Gespeicherte Passwörter gehen nur an den Server, für den sie eingegeben wurden."""
+    server = new["smtp_server"]
+    if not server:
+        return
+    if new["smtp_benutzer"]:
+        if ("smtp_passwort" not in new and old.get("smtp_passwort")
+                and server.lower() != old.get("smtp_server", "").lower()):
+            raise HTTPException(400, "Bei einem anderen Mailserver bitte auch das Passwort neu "
+                                     "eingeben.")
+    elif server.lower() != old.get("smtp_server", "").lower() or old.get("smtp_benutzer"):
+        # Ohne eigenen Benutzer wird der Zugang des Krankmeldungs-Postfachs verwendet
+        imap = get_setting(c, "krankmail_server") or ""
+        if get_setting(c, "krankmail_passwort") and _mail_domain(server) != _mail_domain(imap):
+            raise HTTPException(400, f"Der Zugang des Krankmeldungs-Postfachs gilt nur für den "
+                                     f"Anbieter {_mail_domain(imap)}. Für {server} bitte eigenen "
+                                     "Benutzer und eigenes Passwort angeben.")
+
+
 @router.get("/settings")
 def get_settings(user: CurrentUser = Depends(admin), db: Database = Depends(get_db)):
     with db.conn() as c:
@@ -80,6 +105,7 @@ def put_settings(data: LohnSettingsIn, user: CurrentUser = Depends(admin),
         new["smtp_passwort"] = data.passwort
     with db.tx() as c:
         old = _settings(c)
+        _check_server(c, old, new)
         for k, v in new.items():
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
         mask = lambda k, v: "••••" if k == "smtp_passwort" and v else v   # noqa: E731

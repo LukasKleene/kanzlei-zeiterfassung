@@ -31,6 +31,7 @@ param(
     [int]$Port = 0
 )
 $ErrorActionPreference = 'Stop'
+if ($Ziel.TrimEnd('\') -match '^[A-Za-z]:$') { throw 'Bitte als Ziel einen eigenen Ordner angeben, kein ganzes Laufwerk.' }
 $Quelle = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $TaskName = 'Kanzlei-Zeiterfassung'
 
@@ -70,6 +71,18 @@ if ($AlteVersion) { Write-Host "Bisher installiert:  $AlteVersion" }
 Write-Host "Port:                $Port"
 Write-Host "Installiere nach $Ziel ..."
 New-Item -ItemType Directory -Force -Path "$Ziel\programm", "$Ziel\daten" | Out-Null
+
+# Nur Administratoren dürfen Programm und Startdatei ändern: Der Server läuft mit Systemrechten.
+# Ein Ordner direkt unter C:\ erbt sonst Schreibrechte für alle, die sich hier anmelden können.
+& icacls.exe $Ziel /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Die Zugriffsrechte für $Ziel konnten nicht gesetzt werden." }
+& icacls.exe $Ziel /setowner '*S-1-5-32-544' /Q | Out-Null
+foreach ($p in "$Ziel\programm", "$Ziel\venv", "$Ziel\server-starten.cmd") {
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    & icacls.exe $p /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    & icacls.exe $p /reset /T /C /Q | Out-Null      # eigene Rechte entfernen, vom Ordner erben
+    if ($LASTEXITCODE -ne 0) { Write-Host "Hinweis: Die Zugriffsrechte in $p konnten nicht überall gesetzt werden." -ForegroundColor Yellow }
+}
 
 # ---------------------------------------------------------------------------
 # Laufenden Server sicher beenden (bei Aktualisierung)
@@ -209,7 +222,10 @@ try {
 
 # Datenordner nur für Administratoren und SYSTEM
 icacls "$Ziel\daten" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
-if ($eigenesKonto) { icacls "$Ziel\daten" /grant:r "$($Konto):(OI)(CI)F" | Out-Null }
+if ($eigenesKonto) {
+    icacls "$Ziel\daten" /grant:r "$($Konto):(OI)(CI)F" | Out-Null
+    icacls $Ziel /grant "$($Konto):(OI)(CI)RX" | Out-Null
+}
 
 # Textdatei mit dem Installationsbefehl zum Kopieren: im Programmordner und auf dem Desktop
 try {

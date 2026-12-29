@@ -118,6 +118,7 @@ class BackupManager:
             try:
                 src.backup(dst)   # konsistente Kopie, auch während der Server läuft
                 dst.execute("PRAGMA journal_mode = DELETE")   # eine einzige, eigenständige Datei
+                _strip_secrets(dst)
             finally:
                 dst.close()
                 src.close()
@@ -192,6 +193,7 @@ class BackupManager:
             raise ValueError("Diese Sicherung gibt es nicht (mehr).")
         with _lock:
             sessions = _read_sessions(self.db_path)
+            secrets = _read_secrets(self.db_path)
             tmp = self.data_dir / f".wiederherstellung-{os.getpid()}.tmp"
             tmp.unlink(missing_ok=True)
             with open(src_path, "rb") as fi, open(tmp, "wb") as fo:
@@ -215,16 +217,53 @@ class BackupManager:
         from .db import migrate
         migrate(self.db_path)
         _write_sessions(self.db_path, sessions)
+        _write_secrets(self.db_path, secrets)
         if after_restore:
             after_restore()
         return before
 
 
+# Passwörter der Postfächer. Sie gehören nicht in die Sicherungen, die oft auf einem NAS liegen.
+SECRET_KEYS = ("krankmail_passwort", "smtp_passwort")
+
+
+def _strip_secrets(c: sqlite3.Connection) -> None:
+    """Entfernt Postfach-Passwörter und Anmeldungen aus der Kopie. VACUUM schreibt die Datei
+    neu, damit auch früher gelöschte Werte nicht als Reste darin stehen bleiben."""
+    from .db import username_key
+    c.create_function("username_key", 1, username_key, deterministic=True)
+    c.execute("DELETE FROM sessions")
+    c.execute(f"DELETE FROM settings WHERE key IN ({', '.join('?' * len(SECRET_KEYS))})", SECRET_KEYS)
+    c.commit()
+    c.execute("VACUUM")
+
+
+def _read_secrets(db_path: Path) -> list[tuple]:
+    c = sqlite3.connect(str(db_path), timeout=30)
+    try:
+        return c.execute(f"SELECT key, value FROM settings WHERE value != '' AND key IN "
+                         f"({', '.join('?' * len(SECRET_KEYS))})", SECRET_KEYS).fetchall()
+    except sqlite3.DatabaseError:
+        return []
+    finally:
+        c.close()
+
+
+def _write_secrets(db_path: Path, secrets: list[tuple]) -> None:
+    c = sqlite3.connect(str(db_path), timeout=30)
+    try:
+        with c:
+            c.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", secrets)
+    finally:
+        c.close()
+
+
 def _read_sessions(db_path: Path) -> list[tuple]:
     c = sqlite3.connect(str(db_path), timeout=30)
     try:
-        return c.execute("SELECT token_hash, user_id, kind, label, created_at, expires_at, "
-                         "last_seen_at FROM sessions").fetchall()
+        return c.execute("SELECT s.token_hash, s.user_id, s.kind, s.label, s.created_at, "
+                         "s.expires_at, s.last_seen_at, u.created_at FROM sessions s "
+                         "JOIN users u ON u.id = s.user_id").fetchall()
     except sqlite3.DatabaseError:
         return []
     finally:
@@ -234,15 +273,16 @@ def _read_sessions(db_path: Path) -> list[tuple]:
 def _write_sessions(db_path: Path, sessions: list[tuple]) -> None:
     """Übernimmt die Anmeldungen von vor der Wiederherstellung – sonst müssten sich alle neu
     anmelden und jedes Tray-Programm neu eingerichtet werden. Nur für Personen, die es in der
-    Sicherung gibt."""
+    Sicherung gibt. Die Nummer allein genügt nicht: Sie kann nach „Testdaten löschen“ neu
+    vergeben sein, dann landete die Anmeldung im Konto einer anderen Person."""
     c = sqlite3.connect(str(db_path), timeout=30, isolation_level=None)
     try:
         c.execute("BEGIN IMMEDIATE")
-        users = {r[0] for r in c.execute("SELECT id FROM users")}
+        users = {tuple(r) for r in c.execute("SELECT id, created_at FROM users")}
         c.execute("DELETE FROM sessions")
         c.executemany("INSERT OR REPLACE INTO sessions (token_hash, user_id, kind, label, created_at, "
                       "expires_at, last_seen_at) VALUES (?,?,?,?,?,?,?)",
-                      [s for s in sessions if s[1] in users])
+                      [s[:7] for s in sessions if (s[1], s[7]) in users])
         c.execute("COMMIT")
     finally:
         c.close()

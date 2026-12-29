@@ -118,6 +118,8 @@ def test_clock_in_next_day_starts_fresh_and_asks_only_for_end(app, make_user):
 
 def test_no_entry_over_midnight(app, make_user):
     mia, _ = make_user()
+    with app.state.db.tx() as c:      # festes Datum: ohne Korrekturfrist prüfen
+        c.execute("UPDATE settings SET value = '0' WHERE key = 'korrektur_werktage'")
     r = mia.post("/api/entries", {"start": "2026-11-30T22:00", "end": "2026-12-01T01:00"})
     assert r.status_code == 400 and "Mitternacht" in r.json()["detail"]
     r = mia.post("/api/entries", {"start": "2026-11-30T22:00", "end": "2026-11-30T23:59"})
@@ -127,6 +129,8 @@ def test_no_entry_over_midnight(app, make_user):
 def test_suggestion_counts_earlier_work_and_caps_at_10h(app, make_user):
     mia, mia_id = make_user()
     day = date(2026, 11, 30)   # Montag, 8 h Soll
+    with app.state.db.tx() as c:      # festes Datum: ohne Korrekturfrist prüfen
+        c.execute("UPDATE settings SET value = '0' WHERE key = 'korrektur_werktage'")
     mia.post("/api/entries", {"start": "2026-11-30T07:00", "end": "2026-11-30T12:00"})
     eid = _running_since(app, mia_id, "2026-11-30T12:30")
     with app.state.db.conn() as c:

@@ -111,10 +111,11 @@ Damit alle die Zeiterfassung ohne IP-Adresse und ohne Portnummer erreichen:
 (`server.txt`) und in Browser-Lesezeichen anpassen. War bisher Port 8080 eingestellt, bleibt
 er bei einer Aktualisierung ohne `-Port` erhalten.
 
-## 4. HTTPS (optional)
+## 4. HTTPS (empfohlen)
 
-Im Kanzleinetz funktioniert alles mit `http://`. HTTPS verschlüsselt zusätzlich die
-Anmeldedaten im Netz.
+Im Kanzleinetz funktioniert alles mit `http://`. Dann gehen Passwörter, Personal- und
+Krankheitsdaten aber unverschlüsselt durchs Netz, und das Uhr-Symbol kann nicht prüfen, ob seine
+Updates wirklich vom Zeiterfassungs-Server kommen. HTTPS schließt beides.
 
 1. Zertifikat für den Namen `zeiterfassung` (und ggf. den vollen Namen, z. B.
    `zeiterfassung.fritz.box`) erstellen – am besten von einer **internen Zertifizierungsstelle**,
@@ -338,6 +339,22 @@ startet nach Neustart von selbst ✔ · kein Standby ✔ · Sicherungsordner auf
 Datenträger eingetragen, „Jetzt sichern“ erfolgreich ✔ · Ordner `daten` in Kanzlei-Sicherung ✔.
 
 ---
+
+## Anhang: Sicherheit, Prüfliste für den IT-Betreuer
+
+- **Zugriffsrechte:** Das Installationsskript lässt nur Administratoren den Programmordner ändern
+  und nur sie den Datenordner lesen. Kontrolle: `icacls C:\Kanzlei-Zeiterfassung` darf für
+  „Benutzer“ nur `RX` zeigen und „Authentifizierte Benutzer“ gar nicht.
+- **Sicherungsordner** (NAS, zweite Festplatte): Dort liegen alle Personal- und Krankheitsdaten
+  unverschlüsselt. Die Freigabe nur für das Konto des Servers und die Administratoren öffnen.
+- **HTTPS** einrichten (Abschnitt 4).
+- **Netz:** Port 80/443 des Servers nie im Router nach außen freigeben, Gäste-WLAN getrennt halten.
+- **Updates** kommen aus dem GitHub-Konto der Kanzlei und laufen mit Administratorrechten. Das Konto
+  braucht deshalb Zwei-Faktor-Anmeldung. Windows und Python auf dem Server aktuell halten.
+- **Postfach-Passwörter** stehen seit 0.2.71 nicht mehr in den Sicherungen. Nach dem Einspielen auf
+  einem neuen Server bitte unter *Krankmeldung per E-Mail* und *Lohnbuchhaltung* neu eingeben.
+  Ältere Sicherungen enthalten sie noch, bis sie nach der eingestellten Aufbewahrungszeit gelöscht
+  werden.
 
 ## Anhang: Betrieb mit Docker (Linux)
 

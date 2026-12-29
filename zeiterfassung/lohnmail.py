@@ -158,10 +158,11 @@ def _open(s: SmtpSettings) -> smtplib.SMTP:
     if smtp.has_extn("starttls"):
         smtp.starttls(context=ssl.create_default_context())
         smtp.ehlo()
-    elif s.port != 25:
+    else:
         smtp.quit()
         raise SendError(f"{s.server} bietet auf Port {s.port} keine Verschlüsselung (STARTTLS) "
-                        "an. Bitte Port 587 oder 465 verwenden.")
+                        "an. Passwort und Krankmeldung gingen unverschlüsselt durchs Netz. "
+                        "Bitte Port 587 oder 465 verwenden.")
     return smtp
 
 
