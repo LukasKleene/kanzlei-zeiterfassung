@@ -246,7 +246,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     # Samstag/Sonntag nur zeigen, wenn dort etwas erfasst ist (damit keine Arbeitszeit fehlt)
     def shown(d: dict) -> bool:
         return d["weekday"] not in ("Sa", "So") or bool(
-            d["entries"] or d["worked"] or d["credited"] or d["hints"])
+            d["entries"] or d["worked"] or d["credited"] or d.get("school") or d["hints"])
     n_shown = sum(1 for d in days if shown(d))
     week_gap = 10.0                     # Abstand zwischen den Wochen
     n_rows = n_shown + len(weeks) + sum(1 for w in weeks if w["complete"])
@@ -261,7 +261,7 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
                 y = _week_row(pdf, d, weeks, cols, x0, y, row_h, size, last=i == len(days) - 1,
                               gap=week_gap)
             continue
-        off = not d["target"] and not d["worked"]
+        off = not d["target"] and not d["net"]
         if off:
             pdf.rect(x0, y - row_h / 2 + 3, W - 2 * MARGIN, row_h, 0.965)
         g = 0.45 if off else 0.0
@@ -269,16 +269,19 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
         spans = ", ".join(f"{e['start'][11:16]}–{e['end'][11:16] if e['end'] else 'läuft'}"
                           for e in d["entries"])
         if not spans:
-            spans = d["holiday"] or d["special"] or (d["absence"] or {}).get("label") or ""
+            spans = d["holiday"] or d["special"] or (d["absence"] or {}).get("label") \
+                or (f"Berufsschule ({_hm(d['school'])} Std.)" if d.get("school") else "")
         pdf.text(cols["zeiten"], y, fit(spans, size, cols["pause"] - cols["zeiten"] - 40), size,
                  gray=g)
         if d["breaks"]:
             pdf.text(cols["pause"], y, _hm(d["breaks"]), size, align="right")
-        if d["worked"]:
+        if d["net"]:
             pdf.text(cols["ist"], y, _hm(d["net"]), size, align="right")
         info = []
         if d["entries"] and (d["holiday"] or d["special"]):
             info.append(d["holiday"] or d["special"])
+        if d["entries"] and d.get("school"):
+            info.append(f"Berufsschule {_hm(d['school'])}")
         if d["hints"]:
             hint_days.append(d)
             info.append(f"Hinweis ({len(hint_days)})")

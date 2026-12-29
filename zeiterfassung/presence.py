@@ -23,7 +23,7 @@ from .calc import Calculator
 from .config import TZ
 from .checks import slot_span, support_members
 from .timeutil import day_bounds_utc, from_db, local_today, now_utc, to_db, to_local_str
-from .zeitfenster import LUNCH
+from .zeitfenster import LUNCH, fmt_hm
 
 KRANK = {"krank", "kind_krank"}
 
@@ -63,6 +63,9 @@ def person_status(c, user_id: int, day: date, now: datetime) -> dict | None:
         out["status"] = "urlaub" if t == "urlaub" else "krank" if t in KRANK else "abwesend"
         out["detail"] = absence["label"] + (f" {absence['zeit']}" if absence.get("zeit")
                                             else " (halber Tag)" if half else "")
+    elif calc.at_school(day) and not d.worked and d.target:
+        out["status"] = "frei"
+        out["detail"] = "Berufsschule"
     elif d.target == 0:
         out["status"] = "frei"
         out["detail"] = d.holiday or d.special or "kein Arbeitstag"
@@ -70,6 +73,8 @@ def person_status(c, user_id: int, day: date, now: datetime) -> dict | None:
         out["status"] = "fehlt"
         if d.worked:
             out["detail"] = "heute schon gearbeitet, gerade ausgestempelt"
+        elif d.school and (w := calc.fixed_window(day)):
+            out["detail"] = f"Berufsschule, ab {fmt_hm(w[0])} Uhr in der Kanzlei"
     return out
 
 

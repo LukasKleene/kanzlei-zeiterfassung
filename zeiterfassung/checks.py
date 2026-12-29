@@ -19,6 +19,7 @@ import sqlite3
 from datetime import date
 from typing import Callable
 
+from .langtag import misses_evening
 from .timeutil import local_today
 from .vacation import (ACTIVE_STATUS, Person, Request, fmt_d, fmt_days, fmt_ranges,
                        has_staffing_limit, iter_dates, user_groups)
@@ -142,6 +143,7 @@ def run_checks(conn: sqlite3.Connection, req: Request) -> dict:
             # Gruppenkollegen (nur in Gruppen mit Untergrenze) – ohne Status und ohne Art (außer „Urlaub“).
             problems += check_groups(ctx, ACTIVE_STATUS, audience=FOR_PARTNERS)
             problems += check_groups(ctx, ("genehmigt",), audience=FOR_SELF)
+            problems += check_training(ctx)
         problems += check_configured_rules(ctx)
         problems += check_own_substitutions(ctx)
         if req.start_date < local_today() and ctx.type["needs_approval"]:
@@ -150,7 +152,7 @@ def run_checks(conn: sqlite3.Connection, req: Request) -> dict:
     need = None
     if not errors and ctx.type["needs_approval"]:
         need = substitution_need(ctx)
-    minutes = sum(round(f * ctx.person.calc.day_base(d)) for d, f in ctx.days.items())
+    minutes = sum(ctx.person.calc.absence_cost(d, f) for d, f in ctx.days.items())
     return {"days": ctx.total, "minutes": minutes, "errors": errors, "problems": problems,
             "days_by_year": _by_year(ctx.days), "after": ctx.after, "substitution": need}
 
@@ -210,6 +212,26 @@ def check_entitlement(ctx: Context) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------- Auszubildende
+def check_training(ctx: Context) -> list[dict]:
+    """Ausbildungsplan: Wäre ein langer Tag unbesetzt? Liegen Schultage im Zeitraum?"""
+    calc, row, out = ctx.person.calc, ctx.req.as_row(), []
+    if not calc.plans.persons:
+        return out
+    plan = {d: p for d in sorted(ctx.days) if (p := calc.plan_day(d))}
+    late = [d for d, p in plan.items() if p.long and misses_evening(p, [row], d)]
+    if late:
+        out.append(_problem("langer_tag", "Langer Tag wäre nicht besetzt: "
+                            + ", ".join(f"{WEEKDAYS[d.weekday()]} {fmt_d(d)} bis {plan[d].times['bis']} Uhr"
+                                        for d in late)
+                            + ". Bitte tauschen oder Ersatz bestimmen."))
+    school = [d for d, p in plan.items() if p.school]
+    if school:
+        out.append(_problem("berufsschule", f"Berufsschule im Zeitraum: {fmt_ranges(school)}. "
+                            "Urlaub oder Freizeitausgleich befreit nicht vom Unterricht.", "info"))
+    return out
+
+
 # ------------------------------------------------------------- Uhrzeiten
 def fmt_gaps(gaps: list[Window]) -> str:
     return fmt_spans(gaps)
@@ -235,8 +257,8 @@ def own_span(ctx: "Context", d: date) -> tuple[Window | None, bool]:
     Sonst ganzer Tag – andere gelten dann ebenfalls als den ganzen Tag da."""
     row = ctx.req.as_row()
     span = absence_span(row, d)
-    if span is None:
-        return None, False
+    if span is None or ctx.person.calc.at_school(d):
+        return None, False               # am Schultag fehlt in der Kanzlei niemand
     fixed = ctx.person.window(d)
     if fixed:
         return intersect(span, fixed), True

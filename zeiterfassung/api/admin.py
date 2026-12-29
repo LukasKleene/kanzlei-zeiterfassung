@@ -14,9 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import audit
-from ..calc import first_entry_date
+from ..calc import Calculator, first_entry_date
 from ..db import AUDIT_TRIGGERS, DEFAULT_SETTINGS, Database
 from ..deps import CurrentUser, admin, get_db, partner
+from ..langtag import drop_stale_swaps, group_ids, sync_gaps
 from ..notify import notify
 from ..security import generate_initial_password, hash_password
 from ..timeutil import local_today, now_utc, to_db
@@ -298,6 +299,12 @@ def list_users(user: CurrentUser = Depends(admin), db: Database = Depends(get_db
             s = c.execute("SELECT * FROM work_schedules WHERE user_id = ? AND valid_from <= ? "
                           "ORDER BY valid_from DESC LIMIT 1", (r["id"], today)).fetchone()
             d["weekly_minutes"] = sum(s[x] for x in DAYS) if s else None
+            # Auszubildende: Wochenstunden aus dem Ausbildungsplan, solange er gilt
+            calc = Calculator(c, r["id"])
+            d["ausbildungsplan"] = calc.plan_day(local_today()) is not None
+            if d["ausbildungsplan"]:
+                plan = calc.schedule_for(local_today())
+                d["weekly_minutes"] = sum(plan[x] for x in DAYS)
             d["groups"] = groups.get(r["id"], [])
             d["startsaldo"] = saldo.get(r["id"])
             d["first_entry"] = _iso(first_entry_date(c, r["id"]))
@@ -482,6 +489,10 @@ def delete_user(user_id: int, data: ConfirmIn, user: CurrentUser = Depends(admin
                    link="#/urlaub")
         c.execute("UPDATE users SET active = 0, deleted_at = ?, deleted_by = ? WHERE id = ?",
                   (now, user.id, user_id))
+        # Lange Tage der Person: offene Tauschanfragen schließen
+        for gid in group_ids(c):
+            drop_stale_swaps(c, gid)
+        sync_gaps(c)
         new = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
                   entity_id=user_id, action="geloescht",
@@ -724,7 +735,9 @@ MOVEMENT_TABLES = {"notifications": "benachrichtigungen", "correction_requests":
                    "absence_sub_slots": "vertretungen",
                    # vor absences: sick_mails verweist auf Abwesenheiten
                    "sick_mails": "krankmeldungs_mails", "payroll_reports": "lohnmeldungen",
-                   "absences": "abwesenheiten",
+                   "absences": "abwesenheiten", "long_day_swaps": "tauschanfragen",
+                   "long_day_overrides": "umbesetzte_lange_tage",
+                   "long_day_gap_notices": "gemeldete_luecken",
                    "day_breaks": "pausen_ohne_uhrzeit",
                    "time_entries": "zeiteintraege", "vacation_expiry_notices": "resturlaub_hinweise",
                    "export_runs": "exporte", "period_locks": "monatsabschluesse"}
