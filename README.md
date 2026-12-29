@@ -59,7 +59,8 @@ Inhalte aus dem Internet zur Laufzeit.
   Abweichungen (Resturlaub bei Einführung, Zusatzurlaub, Korrekturen).
 - **Krankheit, Kind krank, Sonderurlaub, Fortbildung, Überstundenabbau** erfassen. Krankheit im
   Urlaub wird nicht als Urlaub gezählt (§ 9 BUrlG).
-- Urlaub, Krankheit usw. **erfüllen die Sollzeit** im Überstundenkonto; Überstundenabbau mindert das Konto.
+- Urlaub, Krankheit usw. **erfüllen die Sollzeit** im Überstundenkonto; Überstundenabbau
+  mindert ebenfalls das Wochensoll, wird aber vom Überstundenkonto abgezogen.
 - **Partner-Ansichten**: offene Anträge, Jahresübersicht aller Personen (Anspruch, Übertrag,
   genommen, geplant, beantragt, Rest, Krankheitstage), Abwesenheitskalender je Monat, nach Gruppen gegliedert
   (je Gruppe und für die Partner bei Mitarbeitenden ausblendbar); wer jemanden vertritt, ist dort mit „V“ eingetragen.

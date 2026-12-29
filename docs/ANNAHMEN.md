@@ -817,3 +817,14 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     sein kann. Wird eine offene Anfrage durch eine Änderung unmöglich, schließt das Programm sie.
 143. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
     „abwesend“ (gar nicht, wenn die Gruppe im Kalender ausgeblendet ist).
+
+## Überstundenabbau mindert das Soll (0.2.69)
+
+144. **Wie Urlaub, nur vom Überstundenkonto (Wunsch Alexander 29.12.2026):** Genehmigter
+    Überstundenabbau senkt das Soll von Woche und Monat (Startseite, „Meine Zeiten“,
+    Nachweis-PDF). Wer sonst sein Soll arbeitet, hat in der Woche 0 Über-/Unterstunden statt eines
+    Minus. Die Stunden gehen genau einmal vom Überstundenkonto ab und stehen in der Wochenzeile als
+    „Überstundenabbau: −8:00“. Der Kontostand ändert sich gegenüber früher nicht. In der Übersicht
+    der Partner zählt Überstundenabbau nicht als Unterstunden des Monats, nur der Kontostand sinkt.
+    Wird an dem Tag doch gearbeitet, zählt diese Zeit als Überstunden. Berufsschule am selben Tag
+    findet statt und mindert den Abbau (wie bisher).
