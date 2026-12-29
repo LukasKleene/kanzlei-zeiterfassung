@@ -301,6 +301,19 @@ Lohnbuchhaltung trägt die Verwaltung auf derselben Seite ein; ohne eigenen SMTP
 der Zugang des Krankmeldungs-Postfachs verwendet. Test in PowerShell:
 `Test-NetConnection smtp.ionos.de -Port 587`.
 
+### E-Mail an Partner (optional)
+
+Partner können Nachrichten zusätzlich per E-Mail bekommen. Der Versand nutzt den Postausgang der
+Lohnbuchhaltung (siehe oben):
+
+1. Urlaub › Lohnbuchhaltung: SMTP-Server, Port, Absender-Adresse, Benutzer und Passwort eintragen,
+   *Anmeldung testen*.
+2. Verwaltung › E-Mail an Partner › *Einstellen*: E-Mail-Adresse und je Ereignis *keine E-Mail*,
+   *sofort* oder *täglich gesammelt* wählen, speichern.
+3. *Test-Mail senden* und im Postfach des Partners nachsehen (auch im Spam-Ordner).
+
+Scheitert ein Versand, steht der Grund auf derselben Seite; der Server versucht es bis zu 7 Tage weiter.
+
 ## 7. Tray-Programm auf den Arbeitsplätzen
 
 Siehe [TRAY-PROGRAMM.md](TRAY-PROGRAMM.md). Kurz: `http://zeiterfassung/api/tray/paket.zip` im

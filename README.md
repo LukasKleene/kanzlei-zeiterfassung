@@ -53,7 +53,9 @@ Inhalte aus dem Internet zur Laufzeit.
   - Bei Unterschreitung der **Mindestbesetzung** nennt der Hinweis die genaue Uhrzeit.
 - **Entscheidung durch die Partner**: genehmigen oder ablehnen mit Kommentar; das Ergebnis geht
   an die antragstellende Person zurück. Über eigene Anträge entscheidet ein anderer Partner.
-- **Benachrichtigungen** im Programm (Glocke oben rechts). E-Mail ist vorbereitet, aber noch nicht aktiv.
+- **Benachrichtigungen** im Programm (Glocke oben rechts). Partner bekommen sie
+  auf Wunsch zusätzlich **per E-Mail** – je Partner und Ereignis einstellbar: sofort, täglich gesammelt
+  oder gar nicht (Verwaltung › E-Mail an Partner).
 - **Urlaubskonto** je Person und Jahr: Anspruch aus dem Sollzeit-Modell (Teilzeit, Wechsel im
   Jahr, Ein-/Austritt anteilig), **Übertrag** des Resturlaubs mit einstellbarem Verfall-Stichtag,
   Abweichungen (Resturlaub bei Einführung, Zusatzurlaub, Korrekturen).

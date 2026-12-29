@@ -12,13 +12,14 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit, schulferien
 from .api import absences, admin, ausbildung, backups as backups_api, auth, corrections, \
-    krankmail as krankmail_api, lohn, org, partner, \
+    krankmail as krankmail_api, lohn, org, partner, partnermail as partnermail_api, \
     special_days, times, tray
 from .merge import merge_all
 from .backup import BackupManager, BackupThread
 from .config import Config, load_config
 from .db import Database
 from .krankmail import KrankMailThread
+from .partnermail import PartnerMailThread
 from .security import Throttle, generate_initial_password, hash_password
 from .timeutil import local_today, now_utc, to_db
 
@@ -74,17 +75,21 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        backup = mail = None
+        backup = mail = partner_mail = None
         if start_backups:
             backup = BackupThread(backups)
             backup.start()
             mail = KrankMailThread(db)     # tut nichts, solange der Abruf ausgeschaltet ist
             mail.start()
+            partner_mail = PartnerMailThread(db)   # nur, wenn Partner E-Mails eingestellt haben
+            partner_mail.start()
         yield
         if backup:
             backup.stop_event.set()
         if mail:
             mail.stop_event.set()
+        if partner_mail:
+            partner_mail.stop_event.set()
 
     app = FastAPI(title="Kanzlei-Zeiterfassung", version=__version__, lifespan=lifespan,
                   # Keine Schnittstellen-Beschreibung ausliefern: Die Seite lädt Skripte aus dem
@@ -126,7 +131,8 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
 
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
               org.router, special_days.router, corrections.router, backups_api.router, tray.router,
-              krankmail_api.router, lohn.router, ausbildung.router):
+              krankmail_api.router, lohn.router, ausbildung.router,
+              partnermail_api.router):
         app.include_router(r)
 
     @app.get("/api/health")

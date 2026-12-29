@@ -1050,7 +1050,7 @@ const ENTITIES = {
 };
 const FIELD_LABELS = {
   beginn: "Beginn", ende: "Ende", notiz: "Notiz", display_name: "Name", username: "Benutzername",
-  email: "E-Mail", personnel_number: "Personalnummer", role: "Rolle", is_admin: "Verwaltung",
+  email: "E-Mail", email_ereignisse: "E-Mail bei", email_sammelzeit: "Uhrzeit Sammelmail", email_mit_namen: "Namen in der E-Mail", personnel_number: "Personalnummer", role: "Rolle", is_admin: "Verwaltung",
   active: "aktiv", deleted_at: "gelöscht am", gruppen: "Gruppen", ab: "rechnet ab", startsaldo_minuten: "Startsaldo (Min.)",
   offene_antraege_zurueckgenommen: "offene Anträge zurückgenommen", ueberstundenkonto_ab: "Überstundenkonto ab",
   sicherung: "Sicherung vorher", benachrichtigungen: "Benachrichtigungen", korrekturantraege: "Korrekturanträge",
@@ -1487,6 +1487,7 @@ function adminTabs(active) {
     ["#/urlaub/start", "Urlaub-Start", "urlaubstart"],
     ["#/verwaltung/einstellungen", "Einstellungen", "einstellungen"],
     ["#/urlaub/krankmeldungen", "Krankmeldung per E-Mail", "krankmail"],
+    ["#/verwaltung/partnermail", "E-Mail an Partner", "partnermail"],
     ["#/verwaltung/sicherung", "Datensicherung", "sicherung"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
@@ -1503,6 +1504,7 @@ async function viewAdmin(parts) {
   if (!state.me.is_admin) { app.innerHTML = `<div class="error">Nur für die Verwaltung.</div>`; return; }
   if (parts[0] === "person") return viewAdminPerson(+parts[1]);
   if (parts[0] === "einstellungen") return viewAdminSettings();
+  if (parts[0] === "partnermail") return viewAdminPartnerMail();
   if (parts[0] === "sicherung") return viewAdminBackups();
   if (parts[0] === "startsalden") return viewAdminStartsalden();
   if (parts[0] === "sondertage") { location.hash = "#/urlaub/sondertage"; return; }  // alter Link
@@ -1910,6 +1912,63 @@ async function viewAdminStartsalden() {
       viewAdminStartsalden();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   };
+}
+
+/* E-Mail an Partner: je Partner und Ereignis aus / sofort / täglich gesammelt */
+const MAIL_MODES = [["aus", "keine E-Mail"], ["sofort", "sofort"], ["taeglich", "täglich gesammelt"]];
+async function viewAdminPartnerMail() {
+  const d = await api("GET", "/api/admin/partnermail");
+  const count = (p, m) => d.categories.filter((c) => p.modes[c.key] === m).length;
+  const summary = (p) => [count(p, "sofort") ? `${count(p, "sofort")} sofort` : "",
+    count(p, "taeglich") ? `${count(p, "taeglich")} täglich um ${esc(p.daily_time)} Uhr` : ""].filter(Boolean).join(", ");
+  const status = d.smtp_ready
+    ? `<p class="small">Versand über <b>${esc(d.smtp_server)}</b>, Absender <b>${esc(d.smtp_sender)}</b>.
+        <a href="#/urlaub/lohn">Postausgang ändern</a></p>`
+    : `<div class="error">Der Postausgang ist noch nicht eingerichtet. Bitte zuerst unter <a href="#/urlaub/lohn">Urlaub › Lohnbuchhaltung</a>
+        SMTP-Server, Absender-Adresse, Benutzer und Passwort eintragen. Solange gehen keine E-Mails raus.</div>`;
+  app.innerHTML = `
+    <h1>Verwaltung</h1>${adminTabs("partnermail")}
+    <div class="card">
+      <h2>E-Mail an Partner</h2>
+      <p class="muted small">Alle Nachrichten stehen weiterhin im Programm (Glocke). Hier legen Sie je Partner fest, wozu es zusätzlich
+        eine E-Mail gibt und ob sie sofort oder einmal am Tag gesammelt kommt.</p>
+      ${status}
+      ${d.last_error ? `<div class="error">Letzter Versand fehlgeschlagen (${esc(fmtDateTime(d.last_error_at))}): ${esc(d.last_error)}</div>` : ""}
+      ${d.partners.length ? `<div class="table-wrap"><table><thead><tr><th>Partner</th><th>E-Mail-Adresse</th><th>E-Mail bei</th><th></th></tr></thead><tbody>
+        ${d.partners.map((p) => `<tr><td><b>${esc(p.display_name)}</b></td>
+          <td>${p.email ? esc(p.email) : `<span class="badge warn">fehlt</span>`}</td>
+          <td>${summary(p) || `<span class="muted">keine E-Mails</span>`}</td>
+          <td><button data-pm="${p.user_id}">Einstellen</button>
+            <button data-pmtest="${p.user_id}" ${p.email && d.smtp_ready ? "" : "disabled"}>Test-Mail senden</button></td></tr>`).join("")}
+        </tbody></table></div>` : `<p class="muted">Es gibt noch keine Partner.</p>`}
+    </div>`;
+  app.querySelectorAll("[data-pmtest]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api("POST", `/api/admin/partnermail/${b.dataset.pmtest}/test`); toast(r.message); }
+    catch (ex) { toast(ex.message, "error"); }
+    b.disabled = false;
+  });
+  app.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => {
+    const p = d.partners.find((x) => x.user_id === +b.dataset.pm);
+    openDialog({
+      title: `E-Mail an ${p.display_name}`,
+      body: `<label>E-Mail-Adresse<input type="email" name="email" value="${esc(p.email || "")}"></label>
+        <div class="row small"><span>Alle auf:</span>${MAIL_MODES.map(([k, l]) => `<button type="button" class="link" data-all="${k}">${l}</button>`).join("")}</div>
+        <div class="table-wrap"><table><tbody>${d.categories.map((c) => `<tr><td><label for="pm_${c.key}">${esc(c.label)}</label></td>
+          <td><select id="pm_${c.key}" name="m_${c.key}">${MAIL_MODES.map(([k, l]) =>
+            `<option value="${k}" ${p.modes[c.key] === k ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div>
+        <label>Uhrzeit für „täglich gesammelt“<input type="time" name="zeit" value="${esc(p.daily_time)}" required style="max-width:10rem"></label>
+        <label class="check"><input type="checkbox" name="namen" ${p.with_names ? "checked" : ""}> Namen und Zeitraum in der E-Mail nennen</label>
+        <p class="muted small">Ohne Häkchen steht in der E-Mail nur, dass etwas wartet. Bei Krankheit werden Name und Zeitraum nie genannt.</p>`,
+      onSubmit: async (f) => {
+        await api("PUT", `/api/admin/partnermail/${p.user_id}`, { email: f.email.value.trim(), daily_time: f.zeit.value,
+          with_names: f.namen.checked, modes: Object.fromEntries(d.categories.map((c) => [c.key, f[`m_${c.key}`].value])) });
+        toast("Gespeichert."); viewAdminPartnerMail();
+      },
+    });
+    $("#dialog").querySelectorAll("[data-all]").forEach((x) => x.onclick = () =>
+      $("#dialog").querySelectorAll("select").forEach((sel) => { sel.value = x.dataset.all; }));
+  });
 }
 
 async function viewAdminBackups() {
@@ -3148,6 +3207,7 @@ async function viewPayroll(jahr) {
   };
   const settings = s ? `<form class="card" id="lohnset" style="max-width:720px">
       <h2>Versand an die Lohnbuchhaltung</h2>
+      <p class="muted small">Der Postausgang gilt auch für die <a href="#/verwaltung/partnermail">E-Mails an Partner</a>.</p>
       <div class="form-grid">
         <label>E-Mail der Lohnbuchhaltung<input name="empfaenger" value="${esc(s.empfaenger)}" placeholder="lohn@steuerbuero.de"></label>
         <label>Kopie an (optional)<input name="cc" value="${esc(s.cc)}"></label>

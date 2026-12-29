@@ -870,3 +870,13 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Tages für alle, auch in den Ferien; niemand ist in der Kanzlei, einen langen Tag gibt es nicht,
     offene Tauschanfragen dafür erledigen sich. Die Schulzeit zählt als Arbeitszeit, wahlweise mit
     anderer Stundenzahl. Die Gruppe wird benachrichtigt. Nicht an Wochenenden und Feiertagen.
+
+## E-Mail an Partner (0.2.75)
+
+152. **E-Mail an Partner** (Wunsch Alexander 29.12.2026): je Partner und Ereignis „keine E-Mail“,
+    „sofort“ oder „täglich gesammelt“ (eigene Uhrzeit je Partner), Versand über den Postausgang der
+    Lohnbuchhaltung. **Annahmen:** Anfangs ist alles aus, die Verwaltung stellt es ein. In der
+    Mail stehen weder Namen noch Zeiträume, weil sie das Kanzleinetz verlässt; je Partner
+    zuschaltbar, bei Krankheit nie. Was vor dem Versand schon gelesen oder erledigt ist, kommt nicht
+    mehr per E-Mail. Die Sammelmail kommt an jedem Tag, an dem es etwas Neues gibt. Bei einer Störung
+    wird der Versand bis zu 7 Tage lang wiederholt.
