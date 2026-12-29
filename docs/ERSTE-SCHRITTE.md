@@ -63,6 +63,8 @@
 - **Mitarbeitende**: Urlaub › **Urlaub beantragen** (bzw. „Krankheit melden“, „Andere
   Abwesenheit“). Beim Ausfüllen zeigt das Programm sofort Arbeitstage, Resturlaub und mögliche
   Problempunkte. Die Entscheidung erscheint unter der Glocke oben rechts und in der Liste.
+- **Urlaub für vergangene Tage**: Das Programm fragt vor dem Absenden nach, ob Datum und Jahr
+  stimmen. Eintragen ist trotzdem möglich.
 - **Genehmigten Urlaub stornieren**: bis zum Tag vor Urlaubsbeginn selbst möglich, über
   **Stornieren** auf der Startseite („Mein genehmigter Urlaub“), unter Urlaub › Mein Urlaub oder
   per Klick auf den eigenen Eintrag im Kalender. Die Partner werden benachrichtigt. Ab dem ersten

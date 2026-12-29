@@ -778,3 +778,14 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Vertretung nicht. Die Beteiligten sehen sie immer.
     - Wird der Urlaub storniert oder ist die Vertretung in der Zeit selbst abwesend, entfällt der
       Eintrag.
+
+## Rückfrage bei Urlaub in der Vergangenheit (0.2.67)
+
+139. **Wer Urlaub für vergangene Tage einträgt, wird vor dem Absenden gefragt, ob Datum und Jahr
+    stimmen** (Wunsch Alexander 29.12.2026). Eintragen bleibt möglich. Annahmen:
+    - Die Rückfrage kommt, wenn der erste Tag vor heute liegt, auch wenn Partner oder Verwaltung
+      für andere eintragen.
+    - Sie gilt für alle genehmigungspflichtigen Arten (auch Sonderurlaub, Überstundenabbau usw.),
+      nicht für Krankheit, die üblicherweise nachträglich gemeldet wird.
+    - Bei vergangenem genehmigtem Urlaub steht unter Mein Urlaub, dass nur Partner oder Verwaltung
+      ihn stornieren können. Die Regel selbst (Nr. 35) ist unverändert.
