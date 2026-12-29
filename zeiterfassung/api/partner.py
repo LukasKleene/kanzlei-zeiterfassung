@@ -52,7 +52,9 @@ def overview(user: CurrentUser = Depends(partner_or_admin), db: Database = Depen
                 "running": st["running"],
                 "running_since": st["running_since"],
                 "month_worked": sum(d.net for d in month_days if d.employed),
-                "month_diff": sum(d.diff for d in month_days if d.counts and d.date < today),
+                # Überstundenabbau mindert das Soll und ist kein Minus des Monats; vom Konto
+                # ("balance") ist er abgezogen
+                "month_diff": sum(d.diff + d.reduced for d in month_days if d.counts and d.date < today),
                 "balance": st["balance_until_yesterday"],
                 "open_hints": sum(len(d.hints) for d in month_days),
             })

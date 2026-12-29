@@ -961,7 +961,8 @@ async function viewMonth() {
   // Zweite Zeile je abgeschlossener Woche: Überstunden dieser Woche und Kontostand danach
   const overtimeRow = (w) => `<tr class="weekrow overtime"><td colspan="4">Überstunden diese Woche:
       <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>${w.account === "teilweise"
-        ? ` <span class="muted">(fürs Konto ${fmtSigned(w.account_diff)})</span>` : ""}${w.balance_after != null
+        ? ` <span class="muted">(fürs Konto ${fmtSigned(w.account_diff)})</span>` : ""}${w.account_reduced
+        ? ` · Überstundenabbau: <span class="neg">${fmtSigned(-w.account_reduced)}</span>` : ""}${w.balance_after != null
         ? ` · Überstundenkonto nach Ende der Woche: <span class="${signClass(w.balance_after)}">${fmtSigned(w.balance_after)}</span>` : ""}</td></tr>`;
   const rows = rep.days.map((d, i) => {
     const off = !d.target && !d.net;
@@ -1003,7 +1004,8 @@ async function viewMonth() {
     </div>
     <div class="grid">
       <div class="card stat"><div class="label">Soll im Monat</div><div class="value">${fmtMin(rep.totals.target_full_month)}</div>
-        ${rep.totals.credited_full_month ? `<div class="muted small">gemindert um Urlaub/Krankheit u. Ä.: ${fmtMin(rep.totals.credited_full_month)}</div>` : ""}</div>
+        ${rep.totals.credited_full_month ? `<div class="muted small">gemindert um Urlaub/Krankheit u. Ä.: ${fmtMin(rep.totals.credited_full_month)}</div>` : ""}
+        ${rep.totals.reduced_full_month ? `<div class="muted small">gemindert um Überstundenabbau: ${fmtMin(rep.totals.reduced_full_month)}</div>` : ""}</div>
       <div class="card stat"><div class="label">Gearbeitet im Monat</div><div class="value">${fmtMin(rep.totals.worked)}</div></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(rep.balance?.total)}">${rep.balance ? fmtSigned(rep.balance.total) : "–"}</div>

@@ -34,7 +34,7 @@ Korrekturen automatisch auf alle Folgejahre. Die Tabelle `vacation_accounts` aus
 nie befüllt und mit Migration 2 durch `vacation_adjustments` ersetzt.
 
 Die Tagesberechnung berücksichtigt **genehmigte** Abwesenheiten: Urlaub, Krankheit usw. schreiben
-die Sollzeit gut, Überstundenabbau nicht (verringert also das Konto). Krankheit geht anderen
+die Sollzeit gut, Überstundenabbau nicht (mindert das Wochensoll und verringert das Konto). Krankheit geht anderen
 Abwesenheiten am selben Tag vor.
 
 ## Vorbereitet für Etappe 3 (Exporte)
