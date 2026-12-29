@@ -3229,6 +3229,7 @@ async function viewPayroll(jahr) {
     <h1>Urlaub &amp; Abwesenheit</h1>${vacationTabs("lohn")}
     <div class="card">
       <div class="row"><h2 style="margin:0">Krankmeldungen an die Lohnbuchhaltung</h2><span class="spacer"></span>
+        <button id="lohntpl">E-Mail-Vorlage ändern</button>
         <button data-y="${jahr - 1}">← ${jahr - 1}</button><b style="padding:0 .6rem">${jahr}</b><button data-y="${jahr + 1}">${jahr + 1} →</button></div>
       <p class="muted small">Alle eingetragenen Krankheitstage (auch von Hand eingetragene). „Mail vorbereiten“ öffnet eine fertige Mail mit Name,
         Personalnummer, Art, Zeitraum und Arbeitstagen, die vor dem Senden angepasst werden kann. Ändert sich eine gemeldete Krankmeldung
@@ -3237,6 +3238,7 @@ async function viewPayroll(jahr) {
         <tbody>${list.map(row).join("")}</tbody></table></div>` : `<p class="muted">Keine Krankmeldungen in ${jahr}.</p>`}
     </div>${settings}`;
   app.querySelectorAll("[data-y]").forEach((b) => b.onclick = () => { location.hash = `#/urlaub/lohn/${b.dataset.y}`; });
+  $("#lohntpl").onclick = () => editPayrollTemplates();
   app.querySelectorAll("[data-lohn]").forEach((b) => b.onclick = async () => {
     const id = +b.dataset.lohn;
     const d = await api("GET", `/api/lohn/entwurf/${id}`);
@@ -3273,6 +3275,47 @@ async function viewPayroll(jahr) {
     try { await save(); const r = await api("POST", "/api/lohn/test"); toast(r.message); }
     catch (ex) { err.textContent = ex.message; err.hidden = false; }
   };
+}
+
+/* Vorlagen der Mail an die Lohnbuchhaltung: je Anlass Betreff und Text mit Platzhaltern und Vorschau */
+async function editPayrollTemplates() {
+  const { vorlagen, standard, platzhalter } = await api("GET", "/api/lohn/vorlagen");
+  const KINDS = { meldung: "Krankmeldung", aenderung: "Änderung", storno: "Stornierung" };
+  let kind = "meldung", target = null;
+  const dlg = openDialog({
+    title: "E-Mail-Vorlage für die Lohnbuchhaltung",
+    body: `<label>Vorlage für<select name="kind">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+      <label>Betreff<input name="betreff" maxlength="200"></label>
+      <label>Text<textarea name="text" rows="13" maxlength="10000" style="font-family:inherit"></textarea></label>
+      <p class="muted small" style="margin-bottom:.3rem">Platzhalter werden beim Vorbereiten der Mail automatisch ausgefüllt. Anklicken fügt sie an der Schreibmarke ein:</p>
+      <div class="row" style="gap:.35rem;flex-wrap:wrap">${platzhalter.map((p) => `<button type="button" class="small" data-ph="${esc(p.name)}" title="${esc(p.hinweis)}">{${esc(p.name)}}</button>`).join("")}</div>
+      <p class="small"><button type="button" class="link" data-std>Standardtext wiederherstellen</button></p>
+      <details open><summary>Vorschau mit Beispieldaten</summary>
+        <div class="small" style="border:1px solid var(--line);border-radius:6px;padding:.6rem .8rem;margin-top:.4rem;overflow-wrap:anywhere">
+          <b data-pv-betreff></b><div data-pv-text style="white-space:pre-wrap;margin-top:.5rem"></div></div></details>`,
+    onSubmit: async () => {
+      await api("PUT", "/api/lohn/vorlagen", vorlagen);
+      toast("Vorlage gespeichert.");
+    },
+  });
+  const f = $("form", dlg);
+  const values = Object.fromEntries(platzhalter.map((p) => [p.name.toLowerCase(), p.beispiel]));
+  const fill = (t) => t.replace(/\{([^{}\n]*)\}/g, (all, n) => values[n.trim().replace(/\s+/g, " ").toLowerCase()] ?? all);
+  const preview = () => {
+    $("[data-pv-betreff]", dlg).textContent = fill(f.betreff.value || standard[kind].betreff);
+    $("[data-pv-text]", dlg).textContent = fill(f.text.value || standard[kind].text);
+  };
+  const show = () => { f.betreff.value = vorlagen[kind].betreff; f.text.value = vorlagen[kind].text; preview(); };
+  const keep = () => { vorlagen[kind] = { betreff: f.betreff.value, text: f.text.value }; preview(); };
+  target = f.text;
+  for (const el of [f.betreff, f.text]) { el.oninput = keep; el.onfocus = () => { target = el; }; }
+  f.kind.onchange = () => { kind = f.kind.value; show(); };
+  dlg.querySelectorAll("[data-ph]").forEach((b) => b.onclick = () => {
+    target.setRangeText(`{${b.dataset.ph}}`, target.selectionStart, target.selectionEnd, "end");
+    target.focus(); keep();
+  });
+  $("[data-std]", dlg).onclick = () => { vorlagen[kind] = { ...standard[kind] }; show(); };
+  show();
 }
 
 /* Krankmeldung per E-Mail: eingegangene Mails (Partner/Verwaltung), Postfach-Zugang (Verwaltung) */

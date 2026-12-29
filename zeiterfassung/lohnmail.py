@@ -3,7 +3,8 @@
 Partner/Verwaltung sehen unter Urlaub › Lohnbuchhaltung alle Krankheitstage (Krankheit und
 Kind krank) mit Stand der Meldung: noch nicht gemeldet, gemeldet, geändert seit Meldung,
 storniert nach Meldung. Je Eintrag gibt es eine vorgefertigte Mail (Name, Personalnummer, Art,
-Zeitraum, Arbeitstage), die vor dem Versand angepasst werden kann. Versand über SMTP beim
+Zeitraum, Arbeitstage) nach änderbarer Vorlage (lohnvorlage.py), die vor dem Versand angepasst
+werden kann. Versand über SMTP beim
 Mailanbieter (nur ausgehend); ohne eigene SMTP-Zugangsdaten wird der Zugang des
 Krankmeldungs-Postfachs verwendet. Nichts wird automatisch verschickt.
 """
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
+from . import lohnvorlage
 from .db import get_setting
 from .timeutil import from_db, now_utc, to_db, to_local_str
 from .vacation import Person, fmt_d, fmt_days
@@ -26,8 +28,6 @@ from .vacation import Person, fmt_d, fmt_days
 SICK_TYPES = ("krank", "kind_krank")
 TYPE_TEXT = {"krank": "Arbeitsunfähigkeit (Krankheit)",
              "kind_krank": "Kind krank (Freistellung wegen Erkrankung des Kindes, § 45 SGB V)"}
-KIND_SUBJECT = {"meldung": "Krankmeldung", "aenderung": "Änderung Krankmeldung",
-                "storno": "Stornierung Krankmeldung"}
 
 
 def split_addresses(raw: str | None) -> list[str]:
@@ -65,36 +65,55 @@ def _period(s: str, e: str) -> str:
     return fmt_d(s) if s == e else f"{fmt_d(s)} bis {fmt_d(e)}"
 
 
-def draft(conn: sqlite3.Connection, a, rep=None) -> dict:
-    """Vorgefertigte Mail für eine Abwesenheit (Zeile aus absences mit Personendaten)."""
-    st = state_of(a, rep)
-    kind = {"offen": "meldung", "storniert": "storno"}.get(st, "aenderung")
-    if st == "geaendert" and rep is not None and rep["kind"] == "storno":
-        kind = "meldung"
+def _kind_of(state: str, rep) -> str:
+    """Art der nächsten Mail; bei „erneut senden“ dieselbe Art wie zuletzt."""
+    if state == "offen":
+        return "meldung"
+    if state == "storniert":
+        return "storno"
+    if state == "geaendert":
+        return "meldung" if rep["kind"] == "storno" else "aenderung"
+    return rep["kind"]
+
+
+def _previous(conn: sqlite3.Connection, a):
+    """Letzte Meldung mit anderen Angaben als jetzt (auch beim erneuten Senden einer Änderung)."""
+    return conn.execute(
+        """SELECT * FROM payroll_reports WHERE absence_id = ? AND kind != 'storno'
+             AND NOT (user_id = ? AND type_code = ? AND start_date = ? AND end_date = ?)
+           ORDER BY sent_at DESC, id DESC LIMIT 1""",
+        (a["id"], a["user_id"], a["type_code"], a["start_date"], a["end_date"])).fetchone()
+
+
+def draft(conn: sqlite3.Connection, a, rep=None, sender_name: str = "") -> dict:
+    """Mail für eine Abwesenheit (Zeile aus absences mit Personendaten) aus der Vorlage."""
+    kind = _kind_of(state_of(a, rep), rep)
     person = conn.execute("SELECT * FROM users WHERE id = ?", (a["user_id"],)).fetchone()
-    kanzlei = get_setting(conn, "kanzlei_name") or "Kanzlei"
-    days = sum(Person(conn, a["user_id"]).days_of(a).values())
     pnr = person["personnel_number"]
-    name = person["display_name"] + (f" (Pers.-Nr. {pnr})" if pnr else "")
-    subject = f"{KIND_SUBJECT[kind]}: {name}, {_period(a['start_date'], a['end_date'])}"
-    lines = ["Guten Tag,", ""]
-    if kind == "storno":
-        lines += ["die folgende Krankmeldung ist hinfällig und wird storniert:", ""]
-    elif kind == "aenderung":
-        lines += ["die folgende Krankmeldung hat sich geändert:", ""]
-    else:
-        lines += ["wir melden folgende Abwesenheit wegen Krankheit:", ""]
-    lines += [f"Name: {person['display_name']}",
-              f"Personalnummer: {pnr or '–'}",
-              f"Art: {TYPE_TEXT.get(a['type_code'], a['type_code'])}",
-              f"Zeitraum: {_period(a['start_date'], a['end_date'])}",
-              f"Arbeitstage: {fmt_days(days)}"]
-    if kind == "aenderung" and rep is not None:
-        lines.append(f"Bisher gemeldet: {_period(rep['start_date'], rep['end_date'])}"
-                     + (f" ({TYPE_TEXT.get(rep['type_code'], rep['type_code'])})"
-                        if rep["type_code"] != a["type_code"] else ""))
-    lines += ["", "Mit freundlichen Grüßen", kanzlei]
-    return {"kind": kind, "subject": subject, "body": "\n".join(lines),
+    name = person["display_name"]
+    before = "–"
+    prev = _previous(conn, a) if rep is not None else None
+    if prev is not None:
+        before = _period(prev["start_date"], prev["end_date"])
+        if prev["type_code"] != a["type_code"]:
+            before += f" ({TYPE_TEXT.get(prev['type_code'], prev['type_code'])})"
+    values = {
+        "Name": name,
+        "Name mit Personalnummer": name + (f" (Pers.-Nr. {pnr})" if pnr else ""),
+        "Personalnummer": pnr or "–",
+        "Art": TYPE_TEXT.get(a["type_code"], a["type_code"]),
+        "Zeitraum": _period(a["start_date"], a["end_date"]),
+        "Von": fmt_d(a["start_date"]),
+        "Bis": fmt_d(a["end_date"]),
+        "Arbeitstage": fmt_days(sum(Person(conn, a["user_id"]).days_of(a).values())),
+        "Bisher gemeldet": before,
+        "Kanzlei": get_setting(conn, "kanzlei_name") or "Kanzlei",
+        "Bearbeitet von": sender_name,
+    }
+    tpl = lohnvorlage.load(conn, kind)
+    return {"kind": kind,
+            "subject": " ".join(lohnvorlage.fill(tpl["betreff"], values).split()),
+            "body": lohnvorlage.fill(tpl["text"], values),
             "to": split_addresses(get_setting(conn, "lohn_empfaenger")),
             "cc": split_addresses(get_setting(conn, "lohn_cc"))}
 

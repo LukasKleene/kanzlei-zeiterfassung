@@ -871,6 +871,16 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     offene Tauschanfragen dafür erledigen sich. Die Schulzeit zählt als Arbeitszeit, wahlweise mit
     anderer Stundenzahl. Die Gruppe wird benachrichtigt. Nicht an Wochenenden und Feiertagen.
 
+## Vorlage für die Mail an die Lohnbuchhaltung (0.2.74)
+
+151. **Änderbare E-Mail-Vorlage** (Wunsch Alexander 29.12.2026): Unter Urlaub › Lohnbuchhaltung ›
+    „E-Mail-Vorlage ändern“ lassen sich Betreff und Text je Anlass (Krankmeldung, Änderung,
+    Stornierung) jederzeit anpassen, mit Platzhaltern wie {Name} und {Zeitraum} und einer Vorschau.
+    Vorbelegt ist der bisherige Text; er lässt sich wiederherstellen. **Annahmen:** Partner und
+    Verwaltung dürfen die Vorlage ändern, sie gilt für die ganze Kanzlei, Änderungen stehen im
+    Änderungsprotokoll. Unbekannte Platzhalter werden beim Speichern abgelehnt. Die einzelne Mail
+    bleibt vor dem Senden änderbar. „Erneut senden“ verwendet dieselbe Art wie die letzte Meldung.
+
 ## E-Mail an Partner (0.2.75)
 
 152. **E-Mail an Partner** (Wunsch Alexander 29.12.2026): je Partner und Ereignis „keine E-Mail“,
