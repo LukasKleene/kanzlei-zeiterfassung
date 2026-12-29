@@ -14,7 +14,7 @@ from ..deps import (DEVICE_SESSION_DAYS, SESSION_COOKIE, WEB_SESSION_DAYS, Curre
                     any_user, get_db)
 from ..security import DUMMY_HASH, MAX_PASSWORD_LENGTH, hash_password, new_token, password_problem, token_hash, verify_password
 from ..timeutil import from_db, now_utc, to_db
-from .ausbildung import has_plan
+from .ausbildung import plan_groups
 
 router = APIRouter(prefix="/api", tags=["Anmeldung"])
 
@@ -125,12 +125,12 @@ def me(user: CurrentUser = Depends(any_user), db: Database = Depends(get_db)):
         name = c.execute("SELECT value FROM settings WHERE key = 'kanzlei_name'").fetchone()
         first = korrektur.earliest_for(c, user)
         days = korrektur.workdays_setting(c)
-        training = has_plan(c, user.id)
+        training = bool(plan_groups(c, user.id))
     data = user_public(u)
     # Frühester Tag, den die Person selbst korrigieren darf (None = unbegrenzt)
     data["korrektur_ab"] = first.isoformat() if first else None
     data["korrektur_werktage"] = days
-    data["ausbildungsplan"] = training       # Auszubildende sehen den Wochenplan ihrer Gruppe
+    data["ausbildungsplan"] = training       # Mitglieder sehen den Wochenplan ihrer Gruppe
     return {"user": data, "kanzlei_name": name[0] if name else "Kanzlei",
             "version": __version__}
 

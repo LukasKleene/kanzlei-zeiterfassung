@@ -815,16 +815,20 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Berufsschule hin. Die Schule zählt neben Urlaub oder Krankheit nicht doppelt.
     - An ganzen Schultagen gilt die Person als nicht da (Vertretung, Mindestbesetzung, Anwesenheit),
       an halben ab dem eingetragenen Beginn.
-141. **Langer Tag:** Montag bis Freitag je eine Person, nicht an Feiertagen und Sondertagen. Fehlt sie
-    in der letzten Stunde, meldet das Programm Partnern und Verwaltung den unbesetzten Tag, und sie
-    bestimmen Ersatz. Enden ihre eigenen Zeiten vor dem Ende des langen Tages, steht das im
-    Wochenplan und unter Arbeitszeiten, ohne Nachricht. Beim Urlaubsantrag ist es ein Problempunkt. Automatisch eingeteilt wird
-    niemand.
+141. **Langer Tag:** Montag bis Freitag, nicht an Feiertagen und Sondertagen. Je Tag lassen sich bis
+    zu zwei Personen einteilen, besetzt ist er schon mit einer (Wunsch Alexander 29.12.2026, 0.2.72).
+    Fehlen alle Eingeteilten in der letzten Stunde, meldet das Programm Partnern und Verwaltung den
+    unbesetzten Tag, und sie bestimmen Ersatz. Beim Tausch wird nur die abgebende Person ersetzt.
+    Enden die eigenen Zeiten vor dem Ende des langen Tages, steht das im Wochenplan und unter
+    Arbeitszeiten, ohne Nachricht. Beim Urlaubsantrag ist ein unbesetzter langer Tag ein Problempunkt.
+    Automatisch eingeteilt wird niemand.
 142. **Tausch:** Tag gegen Tag oder Übernahme ohne Gegentag. Er gilt, sobald die andere Person
     bestätigt; die Partner werden nur informiert. Angeboten wird nur, wer an dem Tag am Abend da
     sein kann. Wird eine offene Anfrage durch eine Änderung unmöglich, schließt das Programm sie.
-143. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
-    „abwesend“ (gar nicht, wenn die Gruppe im Kalender ausgeblendet ist).
+143. **Einsicht:** Alle Mitglieder der Gruppe sehen ihren Wochenplan, ändern können ihn nur Partner
+    und Verwaltung (Wunsch Alexander 29.12.2026). Das gilt auch für Mitglieder ohne eigenen Plan;
+    tauschen kann, wer einen Plan hat. Abwesenheiten anderer sehen sie nur als „abwesend“ (gar nicht,
+    wenn die Gruppe im Kalender ausgeblendet ist).
 
 ## Überstundenabbau mindert das Soll (0.2.69)
 

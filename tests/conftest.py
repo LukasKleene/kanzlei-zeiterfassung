@@ -61,10 +61,11 @@ FULLTIME = {"valid_from": "2020-01-01", "mon": 480, "tue": 480, "wed": 480, "thu
 
 @pytest.fixture
 def make_user(app, admin_api):
-    def _make(username="mia", role="employee", schedule=FULLTIME, tracking_start="2026-01-01"):
+    def _make(username="mia", role="employee", schedule=FULLTIME, tracking_start="2026-01-01",
+              group_ids=()):
         r = admin_api.post("/api/admin/users", {
             "username": username, "display_name": username.title(), "role": role,
-            "tracking_start": tracking_start, "schedule": schedule})
+            "tracking_start": tracking_start, "schedule": schedule, "group_ids": list(group_ids)})
         assert r.status_code == 200, r.text
         data = r.json()
         api = Api(app)

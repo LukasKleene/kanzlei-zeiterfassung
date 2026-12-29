@@ -1,6 +1,7 @@
 """Lange Tage der Auszubildenden: Wer bleibt wann lange, wo fehlt jemand, wer tauscht mit wem?
 
-Eingeteilt wird je Wochentag im Gruppenplan (ausbildung.py), auch in den Schulferien
+Eingeteilt werden je Wochentag bis zu zwei Personen; besetzt ist der Tag schon mit einer
+(Wunsch Alexander 29.12.2026). Die Einteilung steht im Gruppenplan (ausbildung.py), auch in den Schulferien
 unverändert. Für einzelne Tage gilt stattdessen long_day_overrides: nach einem bestätigten
 Tausch oder wenn Partner bzw. Verwaltung Ersatz bestimmen.
 """
@@ -18,6 +19,7 @@ from .timeutil import local_today, now_utc, to_db
 from .zeitfenster import absence_span, hm, is_legacy_half, overlaps
 
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+MAX_PEOPLE = 2                    # so viele Personen lassen sich je langem Tag einteilen
 NOTICE_DAYS = 366                 # so weit im Voraus werden Lücken gemeldet
 
 
@@ -50,8 +52,10 @@ class Team:
         self.calcs = {u: Calculator(conn, u) for u in self.names}
         self.specials = {r["date"]: r["target_factor"] for r in conn.execute(
             "SELECT date, target_factor FROM special_days")}
-        self.overrides = {r["day"]: r["user_id"] for r in conn.execute(
-            "SELECT day, user_id FROM long_day_overrides WHERE group_id = ?", (group_id,))}
+        self.overrides: dict[str, list[int]] = {}
+        for r in conn.execute("SELECT day, user_id FROM long_day_overrides WHERE group_id = ? "
+                              "ORDER BY rowid", (group_id,)):
+            self.overrides.setdefault(r["day"], []).append(r["user_id"])
         self.plans = [group_plan_dict(r) for r in conn.execute(
             "SELECT * FROM azubi_group_plans WHERE group_id = ? ORDER BY valid_from", (group_id,))]
         self._abs: dict[int, list] = {}
@@ -81,10 +85,10 @@ class Team:
         return (d.weekday() < 5 and not holiday_name(d)
                 and self.specials.get(d.isoformat(), 1) >= 1 and self.group_plan(d) is not None)
 
-    def assigned(self, d: date) -> int | None:
+    def assigned(self, d: date) -> list[int]:
         gp = self.group_plan(d)
         return self.overrides.get(d.isoformat(),
-                                  gp["long_days"].get(ALL_DAYS[d.weekday()]) if gp else None)
+                                  gp["long_days"].get(ALL_DAYS[d.weekday()], []) if gp else [])
 
     def unable(self, uid: int, d: date) -> str | None:
         """Warum kann die Person am Tag d nicht lange bleiben? None = sie kann."""
@@ -99,15 +103,20 @@ class Team:
             return f"laut Plan nur bis {p.times['bis']} Uhr da"
         return None
 
+    def staffed(self, d: date, without: int | None = None) -> bool:
+        """Bleibt an dem Tag wenigstens eine eingeteilte Person lange (außer `without`)?"""
+        return any(u != without and not self.unable(u, d) for u in self.assigned(d))
+
     def gap(self, d: date) -> dict | None:
-        """Ist der lange Tag unbesetzt? {"reason", "user_id", "name"} oder None."""
-        if not self.needed(d):
+        """Ist der lange Tag unbesetzt? {"reason", "names"} oder None. Eine Person genügt."""
+        if not self.needed(d) or self.staffed(d):
             return None
-        uid = self.assigned(d)
-        if uid is None:
-            return {"reason": "niemand eingeteilt", "user_id": None, "name": None}
-        why = self.unable(uid, d)
-        return {"reason": why, "user_id": uid, "name": self.names.get(uid)} if why else None
+        who = self.assigned(d)
+        if not who:
+            return {"reason": "niemand eingeteilt", "names": ""}
+        whys = [self.unable(u, d) for u in who]
+        return {"reason": "abwesend" if "abwesend" in whys else whys[0],
+                "names": " und ".join(self.names.get(u, "nicht im Plan") for u in who)}
 
 
 def group_ids(conn: sqlite3.Connection) -> list[int]:
@@ -133,7 +142,7 @@ def sync_gaps(conn: sqlite3.Connection) -> None:
         if set(open_days) == known:
             continue
         ref = f"langtag:{gid}"
-        lines = [f"{day_text(d)} ({g['name']})" for d, g in open_days.items()]
+        lines = [f"{day_text(d)} ({g['names']})" for d, g in open_days.items()]
         more = f" und {len(lines) - 10} weitere" if len(lines) > 10 else ""
         title = ("Langer Tag nicht besetzt" if len(lines) == 1
                  else f"{len(lines)} lange Tage nicht besetzt")
@@ -176,26 +185,34 @@ def swap_problem(team: Team, requester: int, partner: int, give: date, take: dat
             return f"{day_text(d)} liegt in der Vergangenheit."
         if not team.needed(d):
             return f"Am {day_text(d)} gibt es keinen langen Tag."
-    if team.assigned(give) != requester:
+    if requester not in team.assigned(give):
         return f"Der lange Tag am {day_text(give)} ist nicht (mehr) bei der anfragenden Person."
+    if partner in team.assigned(give):
+        return f"{team.names[partner]} ist am {day_text(give)} schon eingeteilt."
     if team.unable(partner, give):
         return f"{team.names[partner]} ist am {day_text(give)} nachmittags nicht in der Kanzlei."
     if take is not None:
-        if team.assigned(take) != partner:
+        if partner not in team.assigned(take):
             return f"Der lange Tag am {day_text(take)} ist nicht (mehr) bei {team.names[partner]}."
+        if requester in team.assigned(take):
+            return f"Die anfragende Person ist am {day_text(take)} schon eingeteilt."
         if team.unable(requester, take):
             return (f"{team.names.get(requester, 'Die anfragende Person')} ist am "
                     f"{day_text(take)} nachmittags nicht in der Kanzlei.")
     return None
 
 
-def set_override(conn: sqlite3.Connection, gid: int, d: date, uid: int | None) -> None:
-    """Einzelnen langen Tag umbesetzen (None = wieder nach Wochenplan)."""
+def set_override(conn: sqlite3.Connection, gid: int, d: date, uids: list[int]) -> None:
+    """Einzelnen langen Tag umbesetzen ([] = wieder nach Wochenplan)."""
     conn.execute("DELETE FROM long_day_overrides WHERE group_id = ? AND day = ?",
                  (gid, d.isoformat()))
-    if uid is not None:
-        conn.execute("INSERT INTO long_day_overrides (group_id, day, user_id) VALUES (?, ?, ?)",
-                     (gid, d.isoformat(), uid))
+    conn.executemany("INSERT INTO long_day_overrides (group_id, day, user_id) VALUES (?, ?, ?)",
+                     [(gid, d.isoformat(), u) for u in uids])
+
+
+def replace_person(conn: sqlite3.Connection, team: Team, d: date, old: int, new: int) -> None:
+    """Tausch: `new` bleibt an diesem Tag statt `old` lange; eine zweite Person bleibt eingeteilt."""
+    set_override(conn, team.gid, d, [new if u == old else u for u in team.assigned(d)])
 
 
 def swap_ref(swap_id: int) -> str:

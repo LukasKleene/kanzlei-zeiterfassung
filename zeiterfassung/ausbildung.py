@@ -61,7 +61,9 @@ def times_minutes(t: dict) -> int:
 def group_plan_dict(r) -> dict:
     return {"id": r["id"], "group_id": r["group_id"], "valid_from": r["valid_from"],
             "weekly_minutes": r["weekly_minutes"], **json.loads(r["times"]),
-            "long_days": json.loads(r["long_days"])}
+            # Wochentag -> Personen (bis 0.2.71 stand dort eine einzelne Person)
+            "long_days": {k: v if isinstance(v, list) else [v]
+                          for k, v in json.loads(r["long_days"]).items() if v}}
 
 
 def person_plan_dict(r) -> dict:
@@ -138,7 +140,7 @@ def plan_day(gp: dict, pp: dict, wd: int, *, long: bool, holiday: str | None,
 
 def week_minutes(gp: dict, pp: dict, uid: int, *, holiday: bool) -> int:
     """Summe einer Woche laut Plan (Abgleich mit den Wochenstunden)."""
-    return sum(plan_day(gp, pp, i, long=gp["long_days"].get(DAYS[i]) == uid,
+    return sum(plan_day(gp, pp, i, long=uid in gp["long_days"].get(DAYS[i], []),
                         holiday="Ferien" if holiday else None).minutes for i in range(5))
 
 
@@ -156,7 +158,7 @@ class Plans:
             "SELECT * FROM azubi_person_plans WHERE user_id = ? ORDER BY valid_from", (user_id,))]
         self.groups: dict[int, list[dict]] = {}
         self.holidays: list = []
-        self.overrides: dict[tuple[int, str], int] = {}
+        self.overrides: dict[tuple[int, str], set[int]] = {}
         if not self.persons:
             return
         gids = {p["group_id"] for p in self.persons}
@@ -165,7 +167,7 @@ class Plans:
                 "SELECT * FROM azubi_group_plans WHERE group_id = ? ORDER BY valid_from", (gid,))]
             for r in conn.execute("SELECT day, user_id FROM long_day_overrides WHERE group_id = ?",
                                   (gid,)):
-                self.overrides[(gid, r["day"])] = r["user_id"]
+                self.overrides.setdefault((gid, r["day"]), set()).add(r["user_id"])
         self.holidays = conn.execute("SELECT * FROM school_holidays").fetchall()
 
     def pair(self, d: date) -> tuple[dict, dict] | None:
@@ -187,10 +189,10 @@ class Plans:
         if pr is None:
             return None
         gp, pp = pr
-        usual = gp["long_days"].get(ALL_DAYS[d.weekday()])
+        usual = gp["long_days"].get(ALL_DAYS[d.weekday()], [])
         if long is None:
-            long = self.overrides.get((gp["group_id"], d.isoformat()), usual) == self.user_id
-        return plan_day(gp, pp, d.weekday(), long=long, regular=usual == self.user_id,
+            long = self.user_id in self.overrides.get((gp["group_id"], d.isoformat()), usual)
+        return plan_day(gp, pp, d.weekday(), long=long, regular=self.user_id in usual,
                         holiday=holiday_on(self.holidays, d))
 
     def schedule(self, d: date, base, at: date | None = None) -> dict | None:

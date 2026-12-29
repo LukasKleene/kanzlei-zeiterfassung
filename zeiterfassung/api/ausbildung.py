@@ -1,6 +1,6 @@
 """Auszubildende: Arbeitszeitplan je Gruppe und Person, Schulferien, lange Tage, Tausch.
 
-Partner und Verwaltung tragen ein; die Auszubildenden sehen den Wochenplan ihrer Gruppe und
+Partner und Verwaltung tragen ein; alle Mitglieder der Gruppe sehen den Wochenplan und
 tauschen lange Tage untereinander (die andere Person bestätigt, die Partner werden informiert).
 """
 
@@ -16,12 +16,12 @@ from pydantic import BaseModel, Field, model_validator
 from .. import audit
 from ..ausbildung import (BEIDES, DAYS, FREI, KANZLEI, KINDS, SCHULE, group_plan_dict, holiday_on,
                           own_day, person_plan_dict, times_minutes, week_minutes)
-from ..calc import week_start
+from ..calc import Calculator, week_start
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
 from ..holidays import holiday_name
-from ..langtag import (WD, Team, day_text, drop_stale_swaps, group_ids, set_override, swap_problem,
-                       swap_ref, sync_gaps)
+from ..langtag import (MAX_PEOPLE, WD, Team, day_text, drop_stale_swaps, group_ids,
+                       replace_person, set_override, swap_problem, swap_ref, sync_gaps)
 from ..notify import notify, partner_ids, resolve
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..zeitfenster import hm
@@ -49,7 +49,7 @@ class GroupPlanIn(BaseModel):
     normal: Times
     long: Times
     ferien: Times | None = None                 # leer = wie ein normaler Tag
-    long_days: dict[str, int | None] = {}       # Wochentag -> Person
+    long_days: dict[str, list[int]] = {}        # Wochentag -> bis zu zwei Personen
 
 
 class DayIn(BaseModel):
@@ -79,7 +79,7 @@ class FerienIn(BaseModel):
 class LongDayIn(BaseModel):
     group_id: int
     day: date
-    user_id: int | None = None                  # None = wieder nach Wochenplan
+    user_ids: list[int] = []                    # leer = wieder nach Wochenplan
 
 
 class SwapIn(BaseModel):
@@ -142,7 +142,7 @@ def _plan_view(p: dict, gps: list[dict]) -> dict:
     need = {KANZLEI: ("von", "bis"), BEIDES: ("von", "bis", "school_von", "ferien"),
             SCHULE: ("school_von", "ferien"), FREI: ()}
     return p | {
-        "days": {k: own_day(gp, p, i, regular=gp["long_days"].get(k) == p["user_id"])
+        "days": {k: own_day(gp, p, i, regular=p["user_id"] in gp["long_days"].get(k, []))
                  for i, k in enumerate(DAYS)},
         "from_group": [k for k in DAYS if (e := raw.get(k) or {"kind": KANZLEI})
                        and not all(e.get(f) for f in need[e["kind"]])]}
@@ -160,6 +160,17 @@ def _name(c, uid: int | None) -> str | None:
     return r["display_name"] if r else None
 
 
+def _names(c, uids: list[int]) -> str | None:
+    return " und ".join(_name(c, u) or "?" for u in uids) or None
+
+
+def _people(uids: list[int]) -> list[int]:
+    uids = list(dict.fromkeys(uids))
+    if len(uids) > MAX_PEOPLE:
+        raise HTTPException(400, "Je Tag lassen sich höchstens zwei Personen einteilen.")
+    return uids
+
+
 def _t(t: dict | None) -> str | None:
     return f"{t['von']}–{t['bis']}, Pause {t['pause']} Min." if t else None
 
@@ -170,7 +181,7 @@ def _group_audit(c, p: dict | None) -> dict | None:
     return {"gruppe": _group_name(c, p["group_id"]), "valid_from": p["valid_from"],
             "weekly_minutes": p["weekly_minutes"], "normaler_tag": _t(p["normal"]),
             "langer_tag": _t(p["long"]), "ferientag": _t(p.get("ferien")),
-            "lange_tage": ", ".join(f"{WD[i]} {_name(c, p['long_days'][k])}"
+            "lange_tage": ", ".join(f"{WD[i]} {_names(c, p['long_days'][k])}"
                                     for i, k in enumerate(DAYS) if p["long_days"].get(k)) or None}
 
 
@@ -208,9 +219,20 @@ def _later_model(c, uid: int, valid_from: str) -> str | None:
                      "AND valid_from > ?", (uid, valid_from)).fetchone()[0]
 
 
-def has_plan(c, uid: int) -> bool:
-    return bool(c.execute("SELECT 1 FROM azubi_person_plans p JOIN azubi_group_plans g "
-                          "ON g.group_id = p.group_id WHERE p.user_id = ?", (uid,)).fetchone())
+def plan_groups(c, uid: int) -> list[int]:
+    """Gruppen, deren Wochenplan die Person sehen darf (Wunsch Alexander 29.12.2026): jedes
+    Mitglied einer Gruppe mit Plan, auch ohne eigenen Plan, und wessen eigener Plan noch gilt."""
+    gids = [r[0] for r in c.execute(
+        """SELECT m.group_id FROM org_group_members m JOIN org_groups g ON g.id = m.group_id
+           WHERE m.user_id = ? AND m.group_id IN (SELECT group_id FROM azubi_group_plans)
+           ORDER BY g.name""", (uid,))]
+    if c.execute("SELECT 1 FROM azubi_person_plans WHERE user_id = ?", (uid,)).fetchone():
+        calc = Calculator(c, uid)
+        today = local_today()
+        pr = calc.plans.pair(today) if calc.plan_day(today) else None
+        if pr and pr[0]["group_id"] not in gids:
+            gids.append(pr[0]["group_id"])
+    return gids
 
 
 # ---------------------------------------------------------------- Einrichtung
@@ -265,7 +287,7 @@ def save_group_plan(gid: int, data: GroupPlanIn, user: CurrentUser = Depends(par
     if unknown:
         raise HTTPException(400, "Lange Tage gibt es nur von Montag bis Freitag.")
     vf = data.valid_from.isoformat()
-    long_days = {k: v for k, v in data.long_days.items() if v}
+    long_days = {k: _people(v) for k, v in data.long_days.items() if v}
     with db.tx() as c:
         _group_name(c, gid)
         members = [r["user_id"] for r in c.execute(
@@ -275,7 +297,7 @@ def save_group_plan(gid: int, data: GroupPlanIn, user: CurrentUser = Depends(par
             raise HTTPException(400, "Die Gruppe hat noch keine Mitglieder.")
         allowed = set(members) | {r["user_id"] for r in c.execute(
             "SELECT user_id FROM azubi_person_plans WHERE group_id = ?", (gid,))}
-        if set(long_days.values()) - allowed:
+        if {u for v in long_days.values() for u in v} - allowed:
             raise HTTPException(400, "Lange Tage können nur Personen dieser Gruppe übernehmen.")
         _check_locked(c, vf)
         row = c.execute("SELECT * FROM azubi_group_plans WHERE group_id = ? AND valid_from = ?",
@@ -445,11 +467,7 @@ def delete_ferien(fid: int, user: CurrentUser = Depends(partner_or_admin),
 
 # ----------------------------------------------------------------- Wochenplan
 def _my_groups(c, user: CurrentUser) -> list[int]:
-    if user.sees_all:
-        return group_ids(c)
-    return [r[0] for r in c.execute(
-        """SELECT group_id FROM azubi_person_plans WHERE user_id = ? AND group_id IN
-             (SELECT group_id FROM azubi_group_plans) ORDER BY valid_from DESC LIMIT 1""", (user.id,))]
+    return group_ids(c) if user.sees_all else plan_groups(c, user.id)
 
 
 def _hidden(c, gid: int) -> bool:
@@ -461,7 +479,7 @@ def _hidden(c, gid: int) -> bool:
 def week(woche: date | None = Query(None), user: CurrentUser = Depends(current_user),
          db: Database = Depends(get_db)):
     """Wochenplan der Gruppe(n): wer ist wann in Schule und Kanzlei, wer bleibt lange?
-    Mitarbeitende sehen nur ihre eigene Gruppe, Abwesenheiten anderer ohne Grund (und gar nicht,
+    Mitarbeitende sehen nur die Gruppen, in denen sie Mitglied sind, Abwesenheiten anderer ohne Grund (und gar nicht,
     wenn die Gruppe im Kalender ausgeblendet ist)."""
     monday = week_start(woche or local_today())
     dates = [monday + timedelta(days=i) for i in range(5)]
@@ -498,29 +516,32 @@ def week(woche: date | None = Query(None), user: CurrentUser = Depends(current_u
                 if not team.needed(d):
                     long.append(None)
                     continue
-                uid, gap = team.assigned(d), team.gap(d)
-                if gap and private and gap["user_id"] not in (None, user.id) \
-                        and gap["reason"] == "abwesend":
-                    gap = None
-                long.append({"user_id": uid, "name": team.names.get(uid),
-                             "gap": gap["reason"] if gap else None,
+                gap = team.gap(d)
+                people = [{"user_id": u, "name": team.names.get(u), "why": team.unable(u, d)}
+                          for u in team.assigned(d)]
+                if private:
+                    for x in people:
+                        if x["why"] == "abwesend" and x["user_id"] != user.id:
+                            x["why"] = gap = None
+                long.append({"people": people, "gap": gap["reason"] if gap else None,
                              "changed": d.isoformat() in team.overrides,
                              "able": [u for u in team.names if not team.unable(u, d)]
                              if user.sees_all else None})
             gp = team.group_plan(dates[-1])
             groups.append({"id": gid, "name": _group_name(c, gid), "rows": rows, "long": long,
-                           "long_until": gp["long"]["bis"] if gp else None})
+                           "long_until": gp["long"]["bis"] if gp else None,
+                           "no_plan": not user.sees_all and user.id not in team.names})
         swaps = [_swap_view(r) for r in c.execute(
             SWAP_SQL + (" WHERE s.status = 'offen'" if user.sees_all else
                         " WHERE s.status = 'offen' AND ? IN (s.requester_id, s.partner_id)")
             + " ORDER BY s.give_day", () if user.sees_all else (user.id,))]
         # Kommende lange Tage der Person (zum Tauschen)
         mine = []
-        for gid in [] if user.sees_all and not has_plan(c, user.id) else _my_groups(c, user):
+        for gid in plan_groups(c, user.id):
             team = Team(c, gid)
             if user.id in team.names:
                 mine += [{"group_id": gid, "day": d.isoformat()} for d in _next_days(today, 28)
-                         if team.needed(d) and team.assigned(d) == user.id]
+                         if team.needed(d) and user.id in team.assigned(d)]
     return {"monday": monday.isoformat(), "days": days, "groups": groups, "swaps": swaps,
             "mine": mine, "can_edit": user.sees_all}
 
@@ -540,28 +561,28 @@ def assign_long_day(data: LongDayIn, user: CurrentUser = Depends(partner_or_admi
             raise HTTPException(400, "Der Tag liegt in der Vergangenheit.")
         if not team.needed(data.day):
             raise HTTPException(400, "An diesem Tag gibt es keinen langen Tag.")
-        if data.user_id is not None:
-            why = team.unable(data.user_id, data.day)
+        for uid in _people(data.user_ids):
+            why = team.unable(uid, data.day)
             if why:
-                raise HTTPException(400, f"{team.names.get(data.user_id, 'Diese Person')} kann an "
+                raise HTTPException(400, f"{team.names.get(uid, 'Diese Person')} kann an "
                                          f"diesem Tag nicht lange bleiben ({why}).")
         before = team.assigned(data.day)
-        set_override(c, data.group_id, data.day, data.user_id)
+        set_override(c, data.group_id, data.day, _people(data.user_ids))
         after = Team(c, data.group_id).assigned(data.day)
-        if before != after:
-            audit.log(c, actor_id=user.id, target_user_id=after, entity="langer_tag",
+        came = [u for u in after if u not in before]
+        gone = [u for u in before if u not in after]
+        if came or gone:
+            audit.log(c, actor_id=user.id, target_user_id=(came or gone)[0], entity="langer_tag",
                       entity_id=None, action="geaendert",
-                      old={"datum": data.day.isoformat(), "gruppe": name, "bleibt": _name(c, before)},
-                      new={"datum": data.day.isoformat(), "gruppe": name, "bleibt": _name(c, after)})
+                      old={"datum": data.day.isoformat(), "gruppe": name, "bleibt": _names(c, before)},
+                      new={"datum": data.day.isoformat(), "gruppe": name, "bleibt": _names(c, after)})
             link = f"#/ausbildung?woche={data.day.isoformat()}"
-            if after:
-                notify(c, [after], kind="langer_tag", link=link,
-                       title=f"Langer Tag am {day_text(data.day)}: Sie sind eingeteilt",
-                       body=f"Eingetragen von {user.display_name}.")
-            if before:
-                notify(c, [before], kind="langer_tag", link=link,
-                       title=f"Langer Tag am {day_text(data.day)}: Sie sind nicht mehr eingeteilt",
-                       body=f"Es übernimmt {_name(c, after)}." if after else None)
+            notify(c, came, kind="langer_tag", link=link,
+                   title=f"Langer Tag am {day_text(data.day)}: Sie sind eingeteilt",
+                   body=f"Eingetragen von {user.display_name}.")
+            notify(c, gone, kind="langer_tag", link=link,
+                   title=f"Langer Tag am {day_text(data.day)}: Sie sind nicht mehr eingeteilt",
+                   body=f"Eingeteilt: {_names(c, after)}." if after else None)
         _refresh(c)
     return {"ok": True}
 
@@ -655,12 +676,13 @@ def answer_swap(sid: int, data: AnswerIn, user: CurrentUser = Depends(current_us
         take = date.fromisoformat(r["take_day"]) if r["take_day"] else None
         note = (data.note or "").strip() or None
         if data.accept:
-            why = swap_problem(Team(c, r["group_id"]), r["requester_id"], user.id, give, take)
+            team = Team(c, r["group_id"])
+            why = swap_problem(team, r["requester_id"], user.id, give, take)
             if why:
                 raise HTTPException(409, f"Der Tausch geht nicht mehr: {why}")
-            set_override(c, r["group_id"], give, user.id)
+            replace_person(c, team, give, r["requester_id"], user.id)
             if take:
-                set_override(c, r["group_id"], take, r["requester_id"])
+                replace_person(c, team, take, user.id, r["requester_id"])
         status = "bestaetigt" if data.accept else "abgelehnt"
         c.execute("UPDATE long_day_swaps SET status = ?, decided_at = ? WHERE id = ?",
                   (status, to_db(now_utc()), sid))
