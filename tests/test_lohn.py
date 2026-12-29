@@ -185,3 +185,58 @@ def test_umlaut_password_and_auth_error(monkeypatch):
     assert fake.auth_args == ("PLAIN", "\0k@k.de\0Grün§".encode())
     with pytest.raises(lm.SendError, match="Anmeldung am Mailserver abgelehnt"):
         lm.send(lm.SmtpSettings("x", 587, "k@k.de", "falsch", "k@k.de"), ["a@b.de"], [], "t", "b")
+
+
+def test_templates(setup, admin_api, partner_api, smtp):
+    from zeiterfassung.lohnvorlage import DEFAULTS
+
+    db, uid, pid, mia_api = setup
+    _configure(admin_api)
+    assert mia_api.get("/api/lohn/vorlagen").status_code == 403
+    assert mia_api.put("/api/lohn/vorlagen", {}).status_code == 403
+    assert partner_api.get("/api/lohn/vorlagen").json()["vorlagen"] == DEFAULTS
+
+    with db.tx() as c:
+        c.execute("UPDATE users SET display_name = 'Mia {Art}' WHERE id = ?", (uid,))
+        aid = process_message(c, _mail("mia@kanzlei.de", "Bin bis Freitag krank"))["absence_id"]
+    new = {"meldung": {"betreff": "AU {name}", "text": "Hallo,\n{Von}–{Bis}, {Arbeitstage} Tage\n{Bearbeitet von}"}}
+    assert partner_api.put("/api/lohn/vorlagen", new).status_code == 200
+    d = partner_api.get(f"/api/lohn/entwurf/{aid}").json()
+    # Werte mit Klammern werden nicht noch einmal ersetzt
+    assert d["subject"] == "AU Mia {Art}"
+    assert d["body"].startswith("Hallo,\n09.12.2026–11.12.2026, 3 Tage\n") and "{" not in d["body"]
+    # andere Arten bleiben beim Standard, Änderung steht im Protokoll
+    assert partner_api.get("/api/lohn/vorlagen").json()["vorlagen"]["storno"] == DEFAULTS["storno"]
+    with db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE new_json LIKE '%lohn_vorlage_meldung%'"
+                         ).fetchone()[0] == 1
+
+    for bad in ("{Nmae}", "{Name", "Name}"):
+        r = partner_api.put("/api/lohn/vorlagen", {"storno": {"betreff": bad, "text": ""}})
+        assert r.status_code == 400 and "Platzhalter" in r.json()["detail"]
+    assert partner_api.put("/api/lohn/vorlagen", {"sonst": {}}).status_code == 422
+
+    # Leer = Standardtext
+    assert partner_api.put("/api/lohn/vorlagen", {"meldung": {}}).status_code == 200
+    assert partner_api.get("/api/lohn/vorlagen").json()["vorlagen"] == DEFAULTS
+
+
+def test_resend_keeps_kind(setup, admin_api, partner_api):
+    db, uid, pid, _ = setup
+    with db.tx() as c:
+        aid = process_message(c, _mail("mia@kanzlei.de", "Bin bis Freitag krank"))["absence_id"]
+    draft = lambda: partner_api.get(f"/api/lohn/entwurf/{aid}").json()   # noqa: E731
+    mark = lambda: partner_api.post("/api/lohn/als-gemeldet", {"absence_id": aid})   # noqa: E731
+    mark()
+    assert draft()["kind"] == "meldung"
+    with db.tx() as c:
+        c.execute("UPDATE absences SET end_date = '2026-12-15' WHERE id = ?", (aid,))
+    mark()
+    d = draft()
+    assert d["kind"] == "aenderung" and "Bisher gemeldet: 09.12.2026 bis 11.12.2026" in d["body"]
+    with db.tx() as c:
+        c.execute("UPDATE absences SET status = 'storniert' WHERE id = ?", (aid,))
+    mark()
+    assert draft()["kind"] == "storno"
+    mark()
+    assert partner_api.get("/api/lohn/krankmeldungen?jahr=2026").json()[0]["state"] == "erledigt"

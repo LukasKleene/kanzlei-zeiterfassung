@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import audit, lohnvorlage
 from ..db import Database, get_setting
 from ..deps import CurrentUser, admin, get_db, partner_or_admin
 from ..krankmail import lohn_ref
@@ -37,6 +39,12 @@ class SendIn(BaseModel):
     cc: str = Field("", max_length=1000)
     subject: str = Field(..., min_length=3, max_length=300)
     body: str = Field(..., min_length=3, max_length=20000)
+
+
+class TemplateIn(BaseModel):
+    """Leeres Feld = Standardtext."""
+    betreff: str = Field("", max_length=200)
+    text: str = Field("", max_length=10000)
 
 
 class MarkIn(BaseModel):
@@ -118,6 +126,47 @@ def put_settings(data: LohnSettingsIn, user: CurrentUser = Depends(admin),
     return {"ok": True}
 
 
+def _templates(c) -> dict:
+    return {kind: lohnvorlage.load(c, kind) for kind in lohnvorlage.DEFAULTS}
+
+
+@router.get("/vorlagen")
+def get_templates(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        return {"vorlagen": _templates(c), "standard": lohnvorlage.DEFAULTS,
+                "platzhalter": [{"name": k, "hinweis": hint, "beispiel": example}
+                                for k, (hint, example) in lohnvorlage.PLACEHOLDERS.items()]}
+
+
+@router.put("/vorlagen")
+def put_templates(data: dict[Literal["meldung", "aenderung", "storno"], TemplateIn],
+                  user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(get_db)):
+    """Vorlagen speichern; nicht mitgeschickte Arten bleiben unverändert."""
+    new = {}
+    for kind, tpl in data.items():
+        parts = {"betreff": " ".join(tpl.betreff.split()),
+                 "text": tpl.text.replace("\r\n", "\n").strip()}
+        for part, value in parts.items():
+            try:
+                lohnvorlage.check(value)
+            except ValueError as ex:
+                raise HTTPException(400, str(ex))
+            # Unveränderter Standardtext wird nicht gespeichert
+            new[lohnvorlage.setting_key(kind, part)] = (
+                "" if value == lohnvorlage.DEFAULTS[kind][part] else value)
+    with db.tx() as c:
+        old = _settings(c)
+        changed = [k for k in new if old.get(k, "") != new[k]]
+        for k in changed:
+            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, new[k]))
+        if changed:
+            audit.log(c, actor_id=user.id, target_user_id=None, entity="einstellungen",
+                      entity_id=None, action="geaendert",
+                      old={k: old.get(k) or "(Standardtext)" for k in changed},
+                      new={k: new[k] or "(Standardtext)" for k in changed})
+        return {"ok": True, "vorlagen": _templates(c)}
+
+
 @router.post("/test")
 def test(user: CurrentUser = Depends(admin), db: Database = Depends(get_db)):
     with db.conn() as c:
@@ -166,7 +215,7 @@ def get_draft(absence_id: int, user: CurrentUser = Depends(partner_or_admin),
               db: Database = Depends(get_db)):
     with db.conn() as c:
         a = _absence(c, absence_id)
-        d = draft(c, a, last_report(c, a["id"]))
+        d = draft(c, a, last_report(c, a["id"]), user.display_name)
     return d | {"to": ", ".join(d["to"]), "cc": ", ".join(d["cc"])}
 
 
