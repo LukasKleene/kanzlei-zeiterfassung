@@ -26,6 +26,8 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Mindestpausen** werden berechnet (wahlweise automatischer Abzug fehlender Pausen); gesetzliche
   Hinweistexte zeigt das Programm auf Wunsch der Kanzlei nicht an.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
+- **Ausbildung**: Arbeitszeitplan der Auszubildenden je Gruppe und Person mit Berufsschule, Schulferien und
+  langen Tagen; lange Tage lassen sich untereinander tauschen (die andere Person bestätigt).
 - **Übersicht** (Partner und Verwaltung): Mitarbeitende nach Gruppen mit Anwesenheit, Monatsstunden,
   Über-/Unterstunden, Überstundenkonto und Summen; Filter nach Über- oder Unterstunden.
 - **Anwesenheit je Gruppe** (nur Partner): wie viele aus jeder Gruppe gerade da sind, wer fehlt und

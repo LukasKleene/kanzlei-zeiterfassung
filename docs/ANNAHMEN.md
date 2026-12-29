@@ -778,3 +778,31 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Vertretung nicht. Die Beteiligten sehen sie immer.
     - Wird der Urlaub storniert oder ist die Vertretung in der Zeit selbst abwesend, entfällt der
       Eintrag.
+
+## Arbeitszeiten der Auszubildenden (0.2.67)
+
+139. **Plan je Gruppe und Person** (Wunsch Alexander 29.12.2026) unter *Ausbildung*. Partner und
+    Verwaltung tragen alles selbst ein: Wochenstunden, Uhrzeiten und Pausen für einen normalen Tag,
+    den langen Tag und Schultage in den Ferien, die Schultage je Person mit den angerechneten
+    Stunden sowie die Schulferien. Fest eingebaute Werte gibt es nicht.
+    - **Schulzeit zählt als Arbeitszeit** mit den eingetragenen Stunden, ohne Stempeln, nicht an
+      Feiertagen und nicht in den Ferien. Ob die Stunden § 15 BBiG entsprechen, prüft die Kanzlei.
+    - **In den Schulferien** sind ganze und halbe Schultage Kanzleitage. Die langen Tage bleiben
+      unverändert (Alexander 29.12.2026).
+    - **Soll:** Der Plan ersetzt das Sollzeit-Modell der Person, solange er gilt; die Urlaubstage pro
+      Jahr kommen weiter von dort. Ein später beginnendes Sollzeit-Modell beendet ihn (Übernahme
+      nach der Ausbildung). Abgerechnet wird je Woche. Feiertag, Urlaub und Krankheit mindern das
+      Wochensoll je Tag um Wochenstunden / Anzahl der nicht freien Tage, auch an Schultagen.
+    - **Annahme:** Ein Schultag im Urlaub kostet einen Urlaubstag; die Prüfung weist auf die
+      Berufsschule hin. Die Schule zählt neben Urlaub oder Krankheit nicht doppelt.
+    - An ganzen Schultagen gilt die Person als nicht da (Vertretung, Mindestbesetzung, Anwesenheit),
+      an halben ab dem eingetragenen Beginn.
+140. **Langer Tag:** Montag bis Freitag je eine Person, nicht an Feiertagen und Sondertagen. Fehlt sie
+    in der letzten Stunde, meldet das Programm Partnern und Verwaltung den unbesetzten Tag, und sie
+    bestimmen Ersatz. Beim Urlaubsantrag ist es ein Problempunkt. Automatisch eingeteilt wird
+    niemand.
+141. **Tausch:** Tag gegen Tag oder Übernahme ohne Gegentag. Er gilt, sobald die andere Person
+    bestätigt; die Partner werden nur informiert. Angeboten wird nur, wer an dem Tag am Abend da
+    sein kann. Wird eine offene Anfrage durch eine Änderung unmöglich, schließt das Programm sie.
+142. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
+    „abwesend“ (gar nicht, wenn die Gruppe im Kalender ausgeblendet ist).

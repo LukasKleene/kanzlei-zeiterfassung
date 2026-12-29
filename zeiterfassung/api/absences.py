@@ -17,6 +17,7 @@ from ..db import Database, get_setting
 from ..deps import CurrentUser, current_user, get_db, partner, partner_or_admin
 from ..expiry import candidates, decide as expiry_decide_one, expiry_date
 from ..holidays import holiday_name
+from ..langtag import sync_gaps
 from ..notify import notify, partner_ids, resolve
 from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
@@ -246,7 +247,7 @@ def _substitute_view(c, row) -> dict | None:
 def overtime_minutes(calc, days: dict) -> int:
     """Sollminuten der Abwesenheitstage – je Tag Anteil × Tagessoll laut Modell. Ohne feste
     Tage ist das 1/5 des Wochensolls je Werktag, eine ganze Woche kostet also genau das Wochensoll."""
-    return sum(round(f * calc.day_base(d)) for d, f in days.items())
+    return sum(calc.absence_cost(d, f) for d, f in days.items())
 
 
 def _public(row, people: _People, viewer: CurrentUser, *, checks: dict | None = None) -> dict:
@@ -728,6 +729,7 @@ def create(data: AbsenceIn, user: CurrentUser = Depends(current_user),
                    "Der Antrag wartet auf die Bestätigung der Vertretung." if waiting else
                    "Der Antrag liegt den Partnern vor.",
                    link=_cal_link(row) if status == "genehmigt" else _own_link(row))
+        sync_gaps(c)
         out = _public(row, _People(c), user)
     return out
 
@@ -852,6 +854,7 @@ def decide(absence_id: int, data: DecisionIn, user: CurrentUser = Depends(curren
                          "Vertretung festgelegt."
                          if data.approve and any(r["set_by"] for r in rs) else None),
                    link="#/urlaub/vertretung")
+        sync_gaps(c)
         out = _public(new, _People(c), user)
     return out
 
@@ -911,6 +914,7 @@ def cancel(absence_id: int, data: AbsenceCancelIn, user: CurrentUser = Depends(c
             notify(c, sorted(whom), kind="vertretung_entfaellt",
                    title=f"Vertretung entfällt: {row['user_name']} {_period(row)}",
                    link="#/urlaub/vertretung")
+        sync_gaps(c)
     return {"ok": True}
 
 

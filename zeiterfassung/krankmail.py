@@ -37,6 +37,7 @@ from . import audit
 from .checks import run_checks
 from .config import TZ
 from .db import Database, get_setting
+from .langtag import sync_gaps
 from .notify import notify, partner_ids, resolve
 from .timeutil import from_db, now_utc, to_db
 from .vacation import Request, fmt_d
@@ -569,6 +570,7 @@ def _tell(conn, user, partners, absence_id, type_code, start, end, mail_info, te
            title=f"Ihre Krankmeldung per E-Mail ist {verb}: {period}",
            body="Gute Besserung! Stimmt etwas nicht, bitte bei der Verwaltung melden.",
            link=link)
+    sync_gaps(conn)
 
 
 def mail_ref(mail_id: int) -> str:
@@ -890,6 +892,7 @@ def edit(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row, *, user_id:
     conn.execute("UPDATE sick_mails SET user_id = ?, note = ? WHERE absence_id = ?",
                  (user["id"], note, a["id"]))
     resolve(conn, mail_ref(mail_id))
+    sync_gaps(conn)
     return {"status": m["status"], "absence_id": a["id"], "note": note}
 
 
@@ -914,6 +917,7 @@ def withdraw(conn: sqlite3.Connection, mail_id: int, actor: sqlite3.Row) -> dict
     notify(conn, [a["user_id"]], kind="krankmeldung",
            title=f"{actor['display_name']} hat Ihre Krankmeldung zurückgenommen: {period}")
     note = f"Zurückgenommen von {actor['display_name']} ({period})."
+    sync_gaps(conn)
     conn.execute("UPDATE sick_mails SET status = 'ignoriert', note = ? WHERE absence_id = ?",
                  (note, a["id"]))
     resolve(conn, mail_ref(mail_id))

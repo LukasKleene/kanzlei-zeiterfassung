@@ -6,7 +6,8 @@ Begriffe:
   Pause      – Lücken zwischen den Abschnitten eines Tages plus eine ohne Uhrzeit
                eingetragene Pausendauer (wird von der Arbeitszeit abgezogen)
   Gutschrift – Sollzeit, die bei Abwesenheit (Urlaub, Krankheit …) als gearbeitet gilt
-  Differenz  – Ist (abzüglich Pausendauer, ggf. fehlender Pause) + Gutschrift − Soll
+  Schule     – Berufsschule laut Ausbildungsplan (ausbildung.py); zählt als Arbeitszeit
+  Differenz  – Ist (abzüglich Pausendauer, ggf. fehlender Pause) + Schule + Gutschrift − Soll
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+from .ausbildung import SCHULE, Plans
 from .config import TZ
 from .db import get_setting
 from .holidays import holiday_name
@@ -79,6 +81,7 @@ class DayResult:
     required_break: int = 0
     missing_break: int = 0
     deducted: int = 0
+    school: int = 0              # Berufsschule (zählt als Arbeitszeit, in net enthalten)
     net: int = 0
     diff: int = 0
     counts: bool = True          # zählt fürs Überstundenkonto
@@ -107,6 +110,7 @@ class DayResult:
             "required_break": self.required_break,
             "missing_break": self.missing_break,
             "deducted": self.deducted,
+            "school": self.school,
             "net": self.net,
             "diff": self.diff if self.counts else 0,
             "counts": self.counts,
@@ -131,6 +135,7 @@ class Calculator:
         self.schedules = conn.execute(
             "SELECT * FROM work_schedules WHERE user_id = ? ORDER BY valid_from", (user_id,)
         ).fetchall()
+        self.plans = Plans(conn, user_id)      # Auszubildende: Schule, Ferien, langer Tag
         # Überstundenkonto automatisch ab der ersten Zeiteintragung (None = noch keine Eintragung)
         self.auto_start = bool(self.user["tracking_auto"])
         self.first_entry = first_entry_date(conn, user_id) if self.auto_start else None
@@ -143,7 +148,49 @@ class Calculator:
         }
 
     # ------------------------------------------------------------- Bausteine
+    def plan_day(self, d: date):
+        """Tag laut Ausbildungsplan (ausbildung.PlanDay) oder None, wenn keiner gilt. Ein
+        Sollzeit-Modell, das nach dem Personenplan beginnt, beendet ihn."""
+        pr = self.plans.pair(d)
+        if pr is None:
+            return None
+        iso = d.isoformat()
+        if any(pr[1]["valid_from"] < s["valid_from"] <= iso for s in self.schedules):
+            return None
+        return self.plans.day(d)
+
+    def at_school(self, d: date) -> bool:
+        """Ganzer Berufsschultag: nicht in der Kanzlei (außer in den Schulferien)."""
+        p = self.plan_day(d) if self.plans.persons else None
+        return bool(p and p.kind == SCHULE)
+
+    def school_minutes(self, d: date) -> int:
+        """Berufsschule am Tag d, die als Arbeitszeit zählt (nicht an Feiertagen)."""
+        p = self.plan_day(d) if self.plans.persons else None
+        if not p or not p.school or holiday_name(d):
+            return 0
+        sp = self.specials.get(d.isoformat())
+        return round(p.school * (sp["target_factor"] if sp is not None else 1))
+
+    def absence_cost(self, d: date, fraction: float) -> int:
+        """Stunden, die eine Abwesenheit ohne Gutschrift (Überstundenabbau) vom Konto kostet.
+        Die Berufsschule des Tages findet trotzdem statt und zählt weiter."""
+        base = self.day_base(d)
+        return min(round(fraction * base), max(0, base - self.school_minutes(d)))
+
     def schedule_for(self, d: date):
+        """Sollzeit am Tag d: Ausbildungsplan, sonst Sollzeit-Modell (siehe _model_for)."""
+        base = self._model_for(d)
+        if not self.plans.persons:
+            return base
+        if self.plan_day(d) is not None:
+            return self.plans.schedule(d, base)
+        first = self.plans.first()
+        if base is None and first and week_start(first) <= d < first:
+            return self.plans.schedule(d, None, first)
+        return base
+
+    def _model_for(self, d: date):
         """Gültiges Sollzeit-Modell am Tag d. Wechselt das Modell mitten in der Woche (andere
         Stunden), zählt die Woche anteilig: Tage davor nach dem alten Modell. Gab es vorher gar
         kein Modell, gilt das erste für die ganze Woche, in der es beginnt
@@ -194,6 +241,9 @@ class Calculator:
         sched = self.schedule_for(d)
         if sched is None and self.schedules and self.first_entry and d >= self.first_entry:
             return self.schedules[0]
+        first = self.plans.first() if sched is None and self.first_entry else None
+        if first and self.first_entry <= d < first:
+            return self.plans.schedule(d, None, first)
         return sched
 
     def fixed_window(self, d: date) -> tuple[int, int] | None:
@@ -416,7 +466,13 @@ class Calculator:
         if r.missing_break and self.auto_deduct:
             threshold = 9 * 60 if r.required_break == 45 else 6 * 60
             r.deducted = max(0, min(r.missing_break, r.worked - threshold))
-        r.net = r.worked - r.deducted
+        # Berufsschule zählt als Arbeitszeit. Ist die Person abwesend (z. B. krank), füllt die
+        # Schule nur auf, was die Gutschrift übrig lässt – nie doppelt.
+        if self.plans.persons and r.employed:
+            r.school = self.school_minutes(d)
+            if r.credited:
+                r.school = min(r.school, max(0, r.target - r.credited))
+        r.net = r.worked - r.deducted + r.school
         r.diff = r.net + r.credited - r.target
         if r.missing_end:
             r.hints.append("Ende fehlt – Ausstempeln vergessen. Bitte das Ende nachtragen.")

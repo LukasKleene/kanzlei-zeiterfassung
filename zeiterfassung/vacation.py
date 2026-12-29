@@ -142,7 +142,7 @@ class Person:
         """Wann ist die Person am Tag d da? Arbeitszeit (feste Zeiten bzw. ganzer Tag) ohne
         die Zeiträume der übergebenen Abwesenheiten. Alter „halber Tag“ ohne Uhrzeit zählt als
         ganztägig abwesend. Leere Liste = nicht da."""
-        if not self.workday_fraction(d):
+        if not self.workday_fraction(d) or self.calc.at_school(d):
             return []
         win = self.window(d) if use_window else None
         parts = [win or DAY]

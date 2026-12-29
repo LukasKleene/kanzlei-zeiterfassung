@@ -543,6 +543,63 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE absence_sub_slots ADD COLUMN set_by INTEGER REFERENCES users(id);
     """,
+    # ------------------------------------------------------------------ 21
+    # Arbeitszeitplan der Auszubildenden (Wunsch Alexander 29.12.2026), siehe ausbildung.py und
+    # langtag.py. times/long_days/days sind JSON.
+    """
+    CREATE TABLE azubi_group_plans (
+        id             INTEGER PRIMARY KEY,
+        group_id       INTEGER NOT NULL REFERENCES org_groups(id),
+        valid_from     TEXT NOT NULL,
+        weekly_minutes INTEGER NOT NULL,
+        times          TEXT NOT NULL,
+        long_days      TEXT NOT NULL,
+        UNIQUE (group_id, valid_from)
+    );
+    CREATE TABLE azubi_person_plans (
+        id             INTEGER PRIMARY KEY,
+        user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        group_id       INTEGER NOT NULL REFERENCES org_groups(id),
+        valid_from     TEXT NOT NULL,
+        weekly_minutes INTEGER,
+        days           TEXT NOT NULL,
+        UNIQUE (user_id, valid_from)
+    );
+    CREATE TABLE school_holidays (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        end_date   TEXT NOT NULL
+    );
+    -- Wer an diesem einen Tag statt der eingeteilten Person lange bleibt (Tausch oder Ersatz)
+    CREATE TABLE long_day_overrides (
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        day      TEXT NOT NULL,
+        user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, day)
+    );
+    -- give_day: langer Tag der anfragenden Person; take_day: langer Tag der angefragten Person,
+    -- den sie im Gegenzug abgibt (NULL = Übernahme ohne Gegenleistung)
+    CREATE TABLE long_day_swaps (
+        id           INTEGER PRIMARY KEY,
+        group_id     INTEGER NOT NULL REFERENCES org_groups(id),
+        requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        partner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        give_day     TEXT NOT NULL,
+        take_day     TEXT,
+        status       TEXT NOT NULL DEFAULT 'offen'
+                     CHECK (status IN ('offen','bestaetigt','abgelehnt','zurueckgezogen','hinfaellig')),
+        note         TEXT,
+        created_at   TEXT NOT NULL,
+        decided_at   TEXT
+    );
+    -- Schon gemeldete unbesetzte lange Tage (damit dieselbe Lücke nicht zweimal gemeldet wird)
+    CREATE TABLE long_day_gap_notices (
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        day      TEXT NOT NULL,
+        PRIMARY KEY (group_id, day)
+    );
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

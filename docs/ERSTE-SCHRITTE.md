@@ -80,3 +80,19 @@
   gewünschten Tag. Auch stundenweise („nicht ganztägig“). Einträge eines Partners gelten sofort
   als genehmigt; die Person bekommt eine Benachrichtigung.
 - Urlaub, Krankheit usw. werden in **Meine Zeiten** als erfüllte Sollzeit gezählt.
+
+## 6. Auszubildende: Schule, Ferien, lange Tage (Partner oder Verwaltung)
+
+1. **Ausbildung › Arbeitszeiten**: Gruppe der Auszubildenden wählen und **Arbeitszeit eintragen**:
+   Wochenstunden, Uhrzeiten und Pausen für einen normalen und einen langen Tag, dazu, wer an
+   welchem Wochentag lange bleibt.
+2. In derselben Ansicht je Person **bearbeiten**: für jeden Wochentag „Kanzlei“, „ganzer Schultag“,
+   „erst Schule, dann Kanzlei“ oder „frei“, bei Schultagen mit den Stunden, die sie zählen. „Woche
+   laut Plan“ zeigt, ob die Wochenstunden erreicht werden. Zum neuen Schulhalbjahr einen neuen
+   Stand mit späterem „gültig ab“ eintragen.
+3. **Ausbildung › Schulferien**: Zeiträume eintragen. Schultage sind dann Kanzleitage.
+4. **Ausbildung › Wochenplan**: wer wann in Schule und Kanzlei ist. Ist ein langer Tag nicht besetzt,
+   meldet es die Glocke; mit **Ersatz bestimmen** teilen Sie jemanden für diesen Tag ein.
+
+**Auszubildende** sehen unter **Ausbildung** den Plan ihrer Gruppe und ihre nächsten langen Tage. Mit
+**Tauschen …** fragen sie eine andere Person an; der Tausch gilt, sobald diese bestätigt.

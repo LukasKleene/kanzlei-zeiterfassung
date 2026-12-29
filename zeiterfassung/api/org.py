@@ -233,6 +233,13 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
                  db: Database = Depends(get_db)):
     with db.tx() as c:
         old = _group(c, gid)
+        if c.execute("SELECT 1 FROM azubi_group_plans WHERE group_id = ? UNION "
+                     "SELECT 1 FROM azubi_person_plans WHERE group_id = ?", (gid, gid)).fetchone():
+            raise HTTPException(409, "Für diese Gruppe gibt es einen Arbeitszeitplan (Ausbildung). "
+                                     "Beim Löschen gingen die Sollzeiten verloren. Bitte die Gruppe "
+                                     "behalten oder zuerst die Pläne entfernen.")
+        for t in ("long_day_swaps", "long_day_overrides", "long_day_gap_notices"):
+            c.execute(f"DELETE FROM {t} WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM check_rules WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_support WHERE group_id = ? OR support_group_id = ?",
