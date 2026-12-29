@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audit
@@ -19,11 +19,12 @@ from .backup import BackupManager, BackupThread
 from .config import Config, load_config
 from .db import Database
 from .krankmail import KrankMailThread
-from .security import generate_initial_password, hash_password
+from .security import Throttle, generate_initial_password, hash_password
 from .timeutil import local_today, now_utc, to_db
 
 log = logging.getLogger("zeiterfassung")
 STATIC = Path(__file__).parent / "static"
+MAX_BODY = 2 * 1024 * 1024      # größte erlaubte Anfrage in Bytes (es gibt keine Datei-Uploads)
 
 
 def ensure_first_admin(db: Database, data_dir: Path, port: int = 8080) -> str | None:
@@ -85,23 +86,35 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
             mail.stop_event.set()
 
     app = FastAPI(title="Kanzlei-Zeiterfassung", version=__version__, lifespan=lifespan,
-                  docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+                  # Keine Schnittstellen-Beschreibung ausliefern: Die Seite lädt Skripte aus dem
+                  # Internet nach und zeigt jedem im Netz ohne Anmeldung alle Aufrufe.
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db = db
     app.state.config = config
     app.state.backups = backups
+    app.state.login_by_ip = Throttle(limit=50, minutes=auth.LOCK_MINUTES)
+    app.state.login_unknown = Throttle(limit=auth.MAX_FAILED, minutes=auth.LOCK_MINUTES)
+    app.state.password_change = Throttle(limit=auth.MAX_FAILED, minutes=auth.LOCK_MINUTES)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        # Zu große Anfragen gar nicht erst einlesen (sie belegen sonst den Arbeitsspeicher)
+        length = request.headers.get("content-length", "0")
+        if "transfer-encoding" in request.headers or not length.isdigit():
+            response = JSONResponse({"detail": "Anfrage ohne Längenangabe."}, 411)
+        elif int(length) > MAX_BODY:
+            response = JSONResponse({"detail": "Die Anfrage ist zu groß."}, 413)
+        else:
+            response = await call_next(request)
         h = response.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("Referrer-Policy", "no-referrer")
         h.setdefault("X-Frame-Options", "DENY")
-        if not request.url.path.startswith("/api/docs"):
-            # Nur eigene Dateien – keine externen Quellen (Kanzleinetz, Datenschutz)
-            h.setdefault("Content-Security-Policy",
-                         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                         "frame-ancestors 'none'")
+        # Nur eigene Dateien – keine externen Quellen (Kanzleinetz, Datenschutz)
+        h.setdefault("Content-Security-Policy",
+                     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                     "object-src 'none'; base-uri 'none'; form-action 'self'; "
+                     "frame-ancestors 'none'")
         if request.url.path.startswith("/api/"):
             h.setdefault("Cache-Control", "no-store")
         else:

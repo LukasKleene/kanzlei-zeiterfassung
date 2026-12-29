@@ -11,6 +11,7 @@ from .. import audit
 from ..backup import BackupManager, BackupSettings
 from ..db import Database
 from ..deps import CurrentUser, admin, get_db
+from ..notify import notify, partner_ids
 
 router = APIRouter(prefix="/api/admin/backups", tags=["Datensicherung"])
 
@@ -101,6 +102,11 @@ def restore(data: RestoreIn, request: Request, user: CurrentUser = Depends(admin
                       entity="datensicherung", entity_id=None, action="wiederhergestellt",
                       new={"sicherung": data.name, "durch": user.display_name},
                       reason="Datenbank aus einer Sicherung wiederhergestellt")
+            notify(c, partner_ids(c, exclude=user.id), kind="wiederherstellung",
+                   title=f"{user.display_name} hat eine Datensicherung wiederhergestellt",
+                   body=f"Eingespielt: {data.name}. Änderungen seit dieser Sicherung sind nicht mehr "
+                        "enthalten, auch Passwörter und Deaktivierungen. Bitte prüfen, ob "
+                        "ausgeschiedene Personen weiterhin inaktiv sind.")
 
     try:
         before = m.restore(data.name, after_restore=after)

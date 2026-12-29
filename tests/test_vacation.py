@@ -87,7 +87,8 @@ def test_request_approval_flow_with_notifications(make_user):
     # Beide Partner werden benachrichtigt
     for p in (paula, peter):
         n = p.get("/api/notifications").json()
-        assert n["unread"] == 1 and "Mia" in n["items"][0]["title"]
+        new = [x for x in n["items"] if x["kind"] == "antrag_neu"]
+        assert len(new) == 1 and "Mia" in new[0]["title"]
 
     pend = paula.get("/api/absences/pending").json()
     assert [x["id"] for x in pend] == [a["id"]] and pend[0]["can_decide"]

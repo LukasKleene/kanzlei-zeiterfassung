@@ -18,7 +18,7 @@ from ..calc import Calculator, first_entry_date
 from ..db import AUDIT_TRIGGERS, DEFAULT_SETTINGS, Database
 from ..deps import CurrentUser, admin, get_db, partner
 from ..langtag import drop_stale_swaps, group_ids, sync_gaps
-from ..notify import notify
+from ..notify import notify, partner_ids
 from ..security import generate_initial_password, hash_password
 from ..timeutil import local_today, now_utc, to_db
 
@@ -280,6 +280,26 @@ def _ensure_other_admin(c, user_id: int) -> None:
                                  "geben.")
 
 
+def _check_partner_access(c, actor: CurrentUser, target_id: int | None) -> bool:
+    """Wer Partnerrechte vergibt oder das Passwort eines Partners zurücksetzt, kann sich damit
+    Zugang zum Änderungsprotokoll verschaffen. Das dürfen deshalb nur Partner. Ausnahme: Es gibt
+    (noch) keinen anderen aktiven Partner mit Verwaltungsrecht, der es tun könnte, z. B. bei der
+    Einrichtung – dann geht es, und alle Partner werden benachrichtigt (Ergebnis True)."""
+    if actor.is_partner:
+        return False
+    if c.execute("SELECT 1 FROM users WHERE role = 'partner' AND is_admin = 1 AND active = 1 "
+                 "AND must_change_password = 0 AND id != ?", (target_id or -1,)).fetchone():
+        raise HTTPException(403, "Partnerrechte vergeben und Passwörter von Partnern zurücksetzen "
+                                 "kann nur ein Partner mit Verwaltungsrecht.")
+    return True
+
+
+def _tell_partners(c, actor: CurrentUser, target_id: int, title: str) -> None:
+    notify(c, [p for p in partner_ids(c) if p not in (actor.id, target_id)],
+           kind="partnerkonto", title=title, body="Details stehen im Änderungsprotokoll.",
+           link="#/protokoll")
+
+
 # -------------------------------------------------------------------- Personen
 @router.get("/users")
 def list_users(user: CurrentUser = Depends(admin), db: Database = Depends(get_db)):
@@ -320,6 +340,7 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
     tracking = data.tracking_start or max(data.entry_date or today, today)
     auto = data.tracking_start is None if data.tracking_auto is None else data.tracking_auto
     with db.tx() as c:
+        tell = data.role == "partner" and _check_partner_access(c, user, None)
         _check_username_free(c, data.username)
         group_ids = sorted(set(data.group_ids))
         names = [r["name"] for r in c.execute(
@@ -352,6 +373,9 @@ def create_user(data: UserCreate, user: CurrentUser = Depends(admin),
                   action="angelegt", new=_user_dict(row) | ({"gruppen": ", ".join(names)} if names else {}))
         if data.schedule:
             _insert_schedule(c, uid, data.schedule, user)
+        if tell:
+            _tell_partners(c, user, uid, f"{user.display_name} hat ein Partnerkonto angelegt: "
+                                         f"{data.display_name}")
     return {"user": _user_dict(row), "initial_password": pw}
 
 
@@ -366,6 +390,8 @@ def update_user(user_id: int, data: UserUpdate, user: CurrentUser = Depends(admi
             raise HTTPException(409, "Diese Person ist gelöscht. Bitte zuerst wiederherstellen.")
         if old["is_admin"] and (not data.is_admin or not data.active):
             _ensure_other_admin(c, user_id)
+        tell = (data.role == "partner" and old["role"] != "partner"
+                and _check_partner_access(c, user, user_id))
         # Alle Daten hängen an der internen Nummer (id), nicht am Namen: Zeiten,
         # Urlaub, Protokoll und angemeldete Geräte bleiben beim Umbenennen erhalten.
         username = data.username or old["username"]
@@ -389,6 +415,9 @@ def update_user(user_id: int, data: UserUpdate, user: CurrentUser = Depends(admi
             audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
                       entity_id=user_id, action="geaendert", old=_user_dict(old),
                       new=_user_dict(new))
+        if tell:
+            _tell_partners(c, user, user_id, f"{user.display_name} hat Partnerrechte vergeben an "
+                                             f"{data.display_name}")
     return _user_dict(new)
 
 
@@ -397,13 +426,18 @@ def reset_password(user_id: int, user: CurrentUser = Depends(admin),
                    db: Database = Depends(get_db)):
     pw = generate_initial_password()
     with db.tx() as c:
-        if not c.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
+        target = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
             raise HTTPException(404, "Unbekannte Person.")
+        tell = target["role"] == "partner" and _check_partner_access(c, user, user_id)
         c.execute("UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0,"
                   " locked_until = NULL WHERE id = ?", (hash_password(pw), user_id))
         c.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         audit.log(c, actor_id=user.id, target_user_id=user_id, entity="benutzer",
                   entity_id=user_id, action="passwort_zurueckgesetzt")
+        if tell:
+            _tell_partners(c, user, user_id, f"{user.display_name} hat das Passwort von "
+                                             f"{target['display_name']} zurückgesetzt")
     return {"initial_password": pw}
 
 

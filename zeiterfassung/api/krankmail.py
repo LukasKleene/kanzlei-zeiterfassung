@@ -59,6 +59,11 @@ def put_settings(data: MailSettingsIn, user: CurrentUser = Depends(admin),
         new["krankmail_passwort"] = data.passwort
     with db.tx() as c:
         old = _settings(c)
+        if (data.passwort is None and old.get("krankmail_passwort")
+                and new["krankmail_server"].lower() != old.get("krankmail_server", "").lower()):
+            # Sonst ließe sich das gespeicherte Passwort an einen fremden Server schicken
+            raise HTTPException(400, "Bei einem anderen Mailserver bitte auch das Passwort neu "
+                                     "eingeben.")
         pw_set = bool(new.get("krankmail_passwort", old.get("krankmail_passwort")))
         if data.aktiv and not (new["krankmail_server"] and new["krankmail_benutzer"] and pw_set):
             raise HTTPException(400, "Zum Einschalten bitte Server, Benutzer und Passwort angeben.")

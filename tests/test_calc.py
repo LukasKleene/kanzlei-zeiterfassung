@@ -147,7 +147,7 @@ def test_approved_vacation_credits_target(app, make_user):
 
 def test_pdf_text_wrap_fits_width():
     from zeiterfassung.pdf import text_width, wrap
-    name = "Brockmeier, Faulhaber, Rudolph, Wältring Rechtsanwälte und Notare"
+    name = "Mustermann, Beispielhaber, Musterfrau, Wäldner Rechtsanwälte und Notare"
     assert abs(text_width("Arbeitszeitnachweis", 16, bold=True) - 153.824) < 0.01   # Adobe-Metrik
     lines = wrap(name, 9.5, 200)
     assert len(lines) == 2 and " ".join(lines) == name

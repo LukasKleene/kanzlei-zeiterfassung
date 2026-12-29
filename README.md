@@ -84,7 +84,5 @@ python -m pytest                                  # automatische Tests
 KZ_DATEN=./daten python -m zeiterfassung          # Server auf http://localhost:8080
 ```
 
-Schnittstellenbeschreibung (für spätere Erweiterungen): `http://<server>:8080/api/docs`.
-
 Technik: Python 3.11+, FastAPI, SQLite (eine Datei, keine separate Datenbank),
 Web-Oberfläche ohne externe Bibliotheken, Tray-Programm in Windows PowerShell 5.1.

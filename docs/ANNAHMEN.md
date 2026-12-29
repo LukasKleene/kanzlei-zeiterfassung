@@ -836,3 +836,17 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     der Partner zählt Überstundenabbau nicht als Unterstunden des Monats, nur der Kontostand sinkt.
     Wird an dem Tag doch gearbeitet, zählt diese Zeit als Überstunden. Berufsschule am selben Tag
     findet statt und mindert den Abbau (wie bisher).
+
+## Sicherheit (0.2.71)
+
+145. **Partnerrechte:** Das Änderungsprotokoll sehen nur Partner. Deshalb können auch nur Partner mit
+    Verwaltungsrecht Partnerrechte vergeben und Passwörter von Partnern zurücksetzen. Gibt es keinen
+    anderen aktiven Partner mit Verwaltungsrecht (z. B. bei der Einrichtung), kann es die Verwaltung;
+    die Partner werden dann benachrichtigt. Alles andere an Partnerkonten pflegt die Verwaltung weiter.
+146. **Fehlversuche:** Nach 5 falschen Passwörtern ist ein Konto 10 Minuten gesperrt, nach 50 von
+    einem Rechner innerhalb von 10 Minuten dieser Rechner. Vorhandene Passwörter gelten weiter;
+    strengere Regeln (nicht leicht zu erraten, ohne Benutzernamen) gelten erst bei der nächsten Änderung.
+147. **Mailserver:** Wer den Server eines Postfachs ändert, gibt das Passwort neu ein. Das Zertifikat
+    des Mailservers wird geprüft, unverschlüsselter Versand ist nicht mehr möglich.
+148. **Wiederherstellung:** Alle anderen Partner werden benachrichtigt, wenn eine Sicherung
+    eingespielt wurde.
