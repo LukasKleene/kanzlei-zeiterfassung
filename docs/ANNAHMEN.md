@@ -779,9 +779,20 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Wird der Urlaub storniert oder ist die Vertretung in der Zeit selbst abwesend, entfällt der
       Eintrag.
 
-## Arbeitszeiten der Auszubildenden (0.2.67)
+## Rückfrage bei Urlaub in der Vergangenheit (0.2.67)
 
-139. **Plan je Gruppe und Person** (Wunsch Alexander 29.12.2026) unter *Ausbildung*. Partner und
+139. **Wer Urlaub für vergangene Tage einträgt, wird vor dem Absenden gefragt, ob Datum und Jahr
+    stimmen** (Wunsch Alexander 29.12.2026). Eintragen bleibt möglich. Annahmen:
+    - Die Rückfrage kommt, wenn der erste Tag vor heute liegt, auch wenn Partner oder Verwaltung
+      für andere eintragen.
+    - Sie gilt für alle genehmigungspflichtigen Arten (auch Sonderurlaub, Überstundenabbau usw.),
+      nicht für Krankheit, die üblicherweise nachträglich gemeldet wird.
+    - Bei vergangenem genehmigtem Urlaub steht unter Mein Urlaub, dass nur Partner oder Verwaltung
+      ihn stornieren können. Die Regel selbst (Nr. 35) ist unverändert.
+
+## Arbeitszeiten der Auszubildenden (0.2.68)
+
+140. **Plan je Gruppe und Person** (Wunsch Alexander 29.12.2026) unter *Ausbildung*. Partner und
     Verwaltung tragen alles selbst ein: Wochenstunden, Uhrzeiten und Pausen für einen normalen Tag,
     den langen Tag und Schultage in den Ferien, die Schultage je Person mit den angerechneten
     Stunden sowie die Schulferien. Fest eingebaute Werte gibt es nicht.
@@ -797,12 +808,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       Berufsschule hin. Die Schule zählt neben Urlaub oder Krankheit nicht doppelt.
     - An ganzen Schultagen gilt die Person als nicht da (Vertretung, Mindestbesetzung, Anwesenheit),
       an halben ab dem eingetragenen Beginn.
-140. **Langer Tag:** Montag bis Freitag je eine Person, nicht an Feiertagen und Sondertagen. Fehlt sie
+141. **Langer Tag:** Montag bis Freitag je eine Person, nicht an Feiertagen und Sondertagen. Fehlt sie
     in der letzten Stunde, meldet das Programm Partnern und Verwaltung den unbesetzten Tag, und sie
     bestimmen Ersatz. Beim Urlaubsantrag ist es ein Problempunkt. Automatisch eingeteilt wird
     niemand.
-141. **Tausch:** Tag gegen Tag oder Übernahme ohne Gegentag. Er gilt, sobald die andere Person
+142. **Tausch:** Tag gegen Tag oder Übernahme ohne Gegentag. Er gilt, sobald die andere Person
     bestätigt; die Partner werden nur informiert. Angeboten wird nur, wer an dem Tag am Abend da
     sein kann. Wird eine offene Anfrage durch eine Änderung unmöglich, schließt das Programm sie.
-142. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
+143. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
     „abwesend“ (gar nicht, wenn die Gruppe im Kalender ausgeblendet ist).

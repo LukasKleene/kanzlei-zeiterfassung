@@ -2221,7 +2221,7 @@ async function viewVacPerson(uid) {
             <a class="small" href="#/urlaub/antrag/${a.id}">drucken</a>
             ${a.waiting_substitute && (own || isBoss()) ? `<button class="link" data-resub="${a.id}">${a.substitute.status === "abgelehnt" ? "neue Vertretung anfragen" : "Vertretung ändern"}</button> ` : ""}
             ${canCancel(a) ? `<button class="danger small" data-storno="${a.id}">${a.status === "beantragt" && own ? "Zurückziehen" : "Stornieren"}</button>`
-              : own && a.status === "genehmigt" && a.end_date >= today ? `<div class="muted small">bereits begonnen – Stornieren<br>nur über Partner oder Verwaltung</div>` : ""}</td>
+              : own && a.status === "genehmigt" ? `<div class="muted small">${a.end_date < today ? "bereits vorbei" : "bereits begonnen"} – Stornieren<br>nur über Partner oder Verwaltung</div>` : ""}</td>
         </tr>`).join("")}</tbody></table>` : `<p class="muted">Keine Einträge.</p>`}
     </div>
     ${isBoss() ? `<div class="card">
@@ -2578,6 +2578,21 @@ async function viewVacSubstitutions() {
   });
 }
 
+/* Beginnt eine genehmigungspflichtige Abwesenheit vor heute, erst nachfragen (häufig falsches Jahr);
+   Eintragen bleibt möglich. Krankheit wird üblicherweise nachträglich erfasst: keine Rückfrage. */
+async function confirmPastAbsence(body, type) {
+  const today = todayIso();
+  if (!type?.needs_approval || body.start_date >= today) return true;
+  const span = body.start_date === body.end_date ? `am ${fmtDate(body.start_date)}`
+    : `vom ${fmtDate(body.start_date)} bis ${fmtDate(body.end_date)}`;
+  return await askDialog({
+    title: "Datum in der Vergangenheit",
+    body: `<p><b>${esc(type.label)} ${esc(span)}</b></p>
+      <p>${body.end_date < today ? "Dieser Zeitraum liegt" : "Der Beginn liegt"} in der Vergangenheit. Heute ist der ${esc(fmtDate(today))}. Stimmen Datum und Jahr?</p>`,
+    yes: "Ja, trotzdem eintragen", no: "Nein, Datum ändern", back: null,
+  }) === true;
+}
+
 /* Dialog: Urlaub beantragen / Krankheit melden / andere Abwesenheit – mit Live-Prüfung */
 /* pick = true (nur Partner/Verwaltung): Person im Dialog wählbar; userId vorbelegt oder leer.
    date: vorbelegter Tag (z. B. Klick im Kalender). */
@@ -2620,6 +2635,7 @@ async function absenceDialog({ userId, type, onDone, pick = false, date = null }
       const body = { ...readAbs(f), ...readSub(need, subChoices) };
       if (body._incomplete) throw new Error("Bitte bei „nicht ganztägig“ die Uhrzeiten von und bis angeben.");
       delete body._incomplete;
+      if (!await confirmPastAbsence(body, types.find((t) => t.code === body.type_code))) { f.start.focus(); return false; }
       const r = await api("POST", "/api/absences", body);
       toast(r.waiting_substitute ? "Antrag gestellt – zuerst muss die Vertretung bestätigen, danach geht er an die Partner."
         : r.status === "beantragt" ? "Antrag gestellt – die Partner werden benachrichtigt."
