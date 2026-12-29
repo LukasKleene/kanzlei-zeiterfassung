@@ -86,12 +86,13 @@
 ## 6. Auszubildende: Schule, Ferien, lange Tage (Partner oder Verwaltung)
 
 1. **Ausbildung › Arbeitszeiten**: Gruppe der Auszubildenden wählen und **Arbeitszeit eintragen**:
-   Wochenstunden, Uhrzeiten und Pausen für einen normalen und einen langen Tag, dazu, wer an
-   welchem Wochentag lange bleibt.
+   Wochenstunden, wer an welchem Wochentag lange bleibt, und Vorgaben für einen normalen und einen
+   langen Tag.
 2. In derselben Ansicht je Person **bearbeiten**: für jeden Wochentag „Kanzlei“, „ganzer Schultag“,
-   „erst Schule, dann Kanzlei“ oder „frei“, bei Schultagen mit den Stunden, die sie zählen. „Woche
-   laut Plan“ zeigt, ob die Wochenstunden erreicht werden. Zum neuen Schulhalbjahr einen neuen
-   Stand mit späterem „gültig ab“ eintragen.
+   „Schule und Kanzlei“ oder „frei“ wählen und die Uhrzeiten eintragen, von wann bis wann die
+   Person in der Schule und in der Kanzlei ist, bei Schultagen auch für die Ferien. Diese Zeiten
+   gelten, auch am langen Tag. Darunter steht, wie viele Stunden die Woche ergibt. Zum neuen
+   Schulhalbjahr einen neuen Stand mit späterem „gültig ab“ eintragen.
 3. **Ausbildung › Schulferien**: Zeiträume eintragen. Schultage sind dann Kanzleitage.
 4. **Ausbildung › Wochenplan**: wer wann in Schule und Kanzlei ist. Ist ein langer Tag nicht besetzt,
    meldet es die Glocke; mit **Ersatz bestimmen** teilen Sie jemanden für diesen Tag ein.

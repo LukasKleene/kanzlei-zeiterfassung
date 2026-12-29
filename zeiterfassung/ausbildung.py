@@ -2,12 +2,14 @@
 
 Alle Werte trägt die Kanzlei selbst ein, fest eingebaut ist nichts:
 
-  Gruppenplan  – gilt für eine ganze Gruppe ab einem Datum: Wochenstunden, Uhrzeiten an einem
-                 normalen Tag, am langen Tag und in den Ferien an Schultagen, dazu, wer an
-                 welchem Wochentag lange bleibt.
-  Personenplan – je Person ab einem Datum: was an welchem Wochentag ist (Kanzlei, ganzer
-                 Schultag, erst Schule dann Kanzlei, frei), mit eigenen Uhrzeiten und den Stunden,
-                 die der Schultag als Arbeitszeit zählt; wahlweise abweichende Wochenstunden.
+  Personenplan – je Person ab einem Datum: für jeden Wochentag, von wann bis wann sie in der
+                 Kanzlei und in der Schule ist, mit den Stunden, die der Schultag als Arbeitszeit
+                 zählt, und den Kanzleizeiten an Schultagen in den Ferien; wahlweise abweichende
+                 Wochenstunden. Diese Zeiten gelten, auch am langen Tag.
+  Gruppenplan  – für eine ganze Gruppe ab einem Datum: Wochenstunden, wer an welchem Wochentag
+                 lange bleibt, dazu Vorgaben für einen normalen und einen langen Tag. Die Vorgaben
+                 gelten nur, solange für eine Person noch nichts eingetragen ist, und an Tagen, an
+                 denen nach Tausch oder Ersatz jemand anderes lange bleibt als sonst.
   Schulferien  – freie Zeiträume. Schultage sind dann Kanzleitage. Die langen Tage bleiben gleich.
 
 Der Plan ersetzt für die Zeit, in der er gilt, das Sollzeit-Modell der Person: `Plans.schedule`
@@ -28,7 +30,7 @@ from .zeitfenster import hm
 DAYS = ["mon", "tue", "wed", "thu", "fri"]
 ALL_DAYS = DAYS + ["sat", "sun"]
 KANZLEI, SCHULE, BEIDES, FREI = "kanzlei", "schule", "beides", "frei"
-KINDS = {KANZLEI: "Kanzlei", SCHULE: "ganzer Schultag", BEIDES: "erst Schule, dann Kanzlei",
+KINDS = {KANZLEI: "Kanzlei", SCHULE: "ganzer Schultag", BEIDES: "Schule und Kanzlei",
          FREI: "frei"}
 
 
@@ -39,6 +41,7 @@ class PlanDay:
     school: int                     # Minuten Berufsschule, die als Arbeitszeit zählen
     long: bool                      # langer Tag dieser Person
     holiday: str | None             # Name der Schulferien
+    school_times: dict | None = None    # {"von", "bis"} in der Schule, wenn eingetragen
 
     @property
     def window(self) -> tuple[int, int] | None:
@@ -75,30 +78,62 @@ def _latest(rows: list[dict], iso: str) -> dict | None:
     return cur
 
 
-def plan_day(gp: dict, pp: dict, wd: int, *, long: bool, holiday: str | None) -> PlanDay:
-    """Ein Wochentag (0 = Montag) nach Gruppen- und Personenplan."""
+def own_day(gp: dict, pp: dict, wd: int, *, regular: bool) -> dict:
+    """Eintrag eines Wochentags mit allen Uhrzeiten der Person. Was für die Person noch nicht
+    eingetragen ist, kommt aus den Vorgaben der Gruppe (`regular`: sie bleibt an diesem Wochentag
+    laut Einteilung lange)."""
+    e = dict(pp["days"].get(DAYS[wd]) or {"kind": KANZLEI})
+    std = gp["long"] if regular else gp["normal"]
+    if e["kind"] in (KANZLEI, BEIDES):
+        pause = e.get("pause")
+        if pause is None:
+            pause = std["pause"] if e["kind"] == KANZLEI else 0
+        e |= {"von": e.get("von") or std["von"], "bis": e.get("bis") or std["bis"], "pause": pause}
+    if e["kind"] in (SCHULE, BEIDES):
+        e["school"] = e.get("school") or 0
+        e["ferien"] = dict(e.get("ferien") or (gp["long"] if regular else gp.get("ferien") or gp["normal"]))
+    return e
+
+
+def _switched(own: dict, gp: dict, e: dict, kind: str, long: bool) -> dict:
+    """Uhrzeiten an einem Tag, an dem nach Tausch oder Ersatz jemand anderes lange bleibt als
+    sonst: mit dem langen bzw. normalen Tag aus den Vorgaben der Gruppe. Passen die eigenen Zeiten
+    schon, bleiben sie. Neben der Schule ändert sich nur das Ende."""
+    late, normal = gp["long"], gp["normal"]
+    if (hm(own["bis"]) >= hm(late["bis"])) == long:
+        return own
+    if kind == KANZLEI:
+        return dict(late if long else normal)
+    if e.get("school_von") and hm(e["school_von"]) >= hm(own["bis"]):
+        return own                       # Schule erst nach der Kanzlei
+    t = own | {"bis": late["bis"] if long else normal["bis"]}
+    return t if times_minutes(t) > 0 else own
+
+
+def plan_day(gp: dict, pp: dict, wd: int, *, long: bool, holiday: str | None,
+             regular: bool | None = None) -> PlanDay:
+    """Ein Wochentag (0 = Montag) nach dem Plan der Person. `long`: bleibt an diesem Tag lange;
+    `regular`: laut Einteilung des Wochentags (weicht nach Tausch oder Ersatz davon ab)."""
     if wd > 4:
         return PlanDay(FREI, None, 0, False, holiday)
-    e = pp["days"].get(DAYS[wd]) or {"kind": KANZLEI}
-    kind, school = e["kind"], 0
-    normal, late = gp["normal"], gp["long"]
+    regular = long if regular is None else regular
+    e = own_day(gp, pp, wd, regular=regular)
+    kind = e["kind"]
     if kind == FREI:
         return PlanDay(FREI, None, 0, long, holiday)
+    school, hours = 0, None
     if kind in (SCHULE, BEIDES) and holiday:
-        return PlanDay(KANZLEI, dict(late if long else gp.get("ferien") or normal), 0, long, holiday)
-    if kind in (SCHULE, BEIDES):
-        school = e.get("school") or 0
-    if kind == SCHULE:
-        return PlanDay(kind, None, school, long, holiday)
-    if kind == BEIDES:
-        t = {"von": e["von"], "bis": late["bis"] if long else e.get("bis") or normal["bis"],
-             "pause": e.get("pause") or 0}
-    elif long:
-        t = dict(late)
+        kind, own = KANZLEI, e["ferien"]
     else:
-        t = {"von": e.get("von") or normal["von"], "bis": e.get("bis") or normal["bis"],
-             "pause": normal["pause"] if e.get("pause") is None else e["pause"]}
-    return PlanDay(kind, t, school, long, holiday)
+        if kind in (SCHULE, BEIDES):
+            school = e["school"]
+            hours = {"von": e["school_von"], "bis": e["school_bis"]} if e.get("school_von") else None
+        if kind == SCHULE:
+            return PlanDay(kind, None, school, long, holiday, hours)
+        own = {k: e[k] for k in ("von", "bis", "pause")}
+    if long != regular:
+        own = _switched(own, gp, e, kind, long)
+    return PlanDay(kind, dict(own), school, long, holiday, hours)
 
 
 def week_minutes(gp: dict, pp: dict, uid: int, *, holiday: bool) -> int:
@@ -145,15 +180,17 @@ class Plans:
                   if (g := self.groups[p["group_id"]])]
         return date.fromisoformat(starts[0]) if starts else None
 
-    def day(self, d: date, at: date | None = None) -> PlanDay | None:
-        """Plan am Tag d; `at`: nach dem Stand dieses Datums (Tage vor dem ersten Plan)."""
+    def day(self, d: date, at: date | None = None, long: bool | None = None) -> PlanDay | None:
+        """Plan am Tag d; `at`: nach dem Stand dieses Datums (Tage vor dem ersten Plan);
+        `long`: angenommen, die Person bliebe an diesem Tag lange (oder nicht)."""
         pr = self.pair(at or d)
         if pr is None:
             return None
         gp, pp = pr
-        late = self.overrides.get((gp["group_id"], d.isoformat()),
-                                  gp["long_days"].get(ALL_DAYS[d.weekday()]))
-        return plan_day(gp, pp, d.weekday(), long=late == self.user_id,
+        usual = gp["long_days"].get(ALL_DAYS[d.weekday()])
+        if long is None:
+            long = self.overrides.get((gp["group_id"], d.isoformat()), usual) == self.user_id
+        return plan_day(gp, pp, d.weekday(), long=long, regular=usual == self.user_id,
                         holiday=holiday_on(self.holidays, d))
 
     def schedule(self, d: date, base, at: date | None = None) -> dict | None:

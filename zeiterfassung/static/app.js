@@ -3586,7 +3586,7 @@ async function viewVacGroups() {
 /* Wochenplan der Auszubildenden (Schule, Kanzlei, langer Tag, Tausch); Partner und Verwaltung
    tragen zusätzlich Arbeitszeiten der Gruppe, Pläne je Person und Schulferien ein. */
 const WORKDAYS = DAYKEYS.slice(0, 5);
-const PLAN_KINDS = { kanzlei: "Kanzlei", schule: "ganzer Schultag", beides: "erst Schule, dann Kanzlei", frei: "frei" };
+const PLAN_KINDS = { kanzlei: "Kanzlei", schule: "ganzer Schultag", beides: "Schule und Kanzlei", frei: "frei" };
 const GAP_TEXT = { abwesend: "ist abwesend", Berufsschule: "hat ganztags Schule", frei: "hat an dem Tag frei", "nicht im Plan": "steht nicht mehr im Plan" };
 const dayShort = (iso) => `${WD[new Date(iso + "T12:00").getDay()]} ${fmtDate(iso).slice(0, 6)}`;
 const dayLong = (iso) => `${WD[new Date(iso + "T12:00").getDay()]} ${fmtDate(iso)}`;
@@ -3613,8 +3613,10 @@ async function viewTrainingWeek() {
   const cell = (c, g) => {
     if (!c) return `<td class="muted">–</td>`;
     const t = c.times ? `<div class="tp-time">${esc(c.times.von)}–${esc(c.times.bis)}</div>` : "";
+    const st = c.school_times, school = `<div class="tp-school"><span class="badge">Schule</span>${st ? ` <span class="small tp-time">${esc(st.von)}–${esc(st.bis)}</span>` : ""}</div>`;
+    const officeFirst = st && c.times && c.times.von < st.von;
     const body = c.kind === "frei" ? `<span class="muted">frei</span>`
-      : `${c.kind === "schule" ? `<span class="badge">Schule</span>` : c.kind === "beides" ? `<span class="badge">erst Schule</span>` : ""}${t}`;
+      : c.kind === "kanzlei" ? t : officeFirst ? t + school : school + t;
     return `<td class="${c.long ? "tp-long" : ""} ${c.away ? "tp-away" : ""}">${body}
       ${c.long ? `<div class="small"><b>langer Tag</b></div>` : ""}${c.away ? `<div class="small neg">${esc(c.away)}</div>` : ""}</td>`;
   };
@@ -3622,7 +3624,7 @@ async function viewTrainingWeek() {
     if (!l) return `<td class="muted">–</td>`;
     const day = w.days[i].date;
     const who = l.gap === "niemand eingeteilt" ? `<span class="badge bad">niemand eingeteilt</span>`
-      : l.gap ? `<span class="badge bad">nicht besetzt</span><div class="small">${esc(l.name || "Die eingeteilte Person")} ${esc(GAP_TEXT[l.gap] || l.gap)}</div>`
+      : l.gap ? `<span class="badge bad">nicht besetzt</span><div class="small">${esc(l.name || "Die eingeteilte Person")} ${esc(GAP_TEXT[l.gap] || `ist ${l.gap}`)}</div>`
       : `<b>${esc(l.name)}</b>`;
     return `<td>${who}${l.changed ? `<div class="small muted">geändert</div>` : ""}
       ${w.can_edit && day >= today ? `<div><button type="button" class="link small" style="padding-left:0" data-assign="${g.id}|${i}">${l.gap ? "Ersatz bestimmen" : "ändern"}</button></div>` : ""}</td>`;
@@ -3681,7 +3683,7 @@ async function viewTrainingWeek() {
       body: `<label>Wer bleibt bis ${esc(g.long_until)} Uhr?<select name="who">
           ${people.map((r) => `<option value="${r.user_id}" ${r.user_id === l.user_id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
           ${l.changed || !people.length ? `<option value="">wieder nach Wochenplan</option>` : ""}</select></label>
-        <p class="muted small">Gilt nur für diesen Tag. Zur Auswahl steht, wer dann in der Kanzlei ist. Beide Personen werden benachrichtigt.</p>`,
+        <p class="muted small">Gilt nur für diesen Tag. Zur Auswahl steht, wer dann in der Kanzlei sein kann. Beide Personen werden benachrichtigt.</p>`,
       onSubmit: async (f) => {
         await api("PUT", "/api/ausbildung/langer-tag", { group_id: gid, day, user_id: f.who.value ? +f.who.value : null });
         toast("Gespeichert."); again();
@@ -3729,11 +3731,17 @@ function readTimes(f, p, label, optional = false) {
   return t;
 }
 const timesText = (t) => (t ? `${t.von}–${t.bis}${t.pause ? `, ${t.pause} Min. Pause` : ""} (${fmtMin(fixedMinutes(t))} Std.)` : "wie an einem normalen Tag");
-const planDayText = (d) => {
-  const time = d.von || d.bis ? ` ${d.von || ""}–${d.bis || ""}` : "";
-  return d.kind === "beides" ? `Schule (${fmtMin(d.school)}), ab ${d.von}${d.bis ? ` bis ${d.bis}` : ""}`
-    : d.kind === "schule" ? `Schule (${fmtMin(d.school)})` : d.kind === "frei" ? "frei" : `Kanzlei${time}`;
-};
+/* Ein Wochentag im Plan einer Person: jede Uhrzeit ausgeschrieben, in zeitlicher Reihenfolge */
+function planDayCell(d, late, until) {
+  if (d.kind === "frei") return `<span class="muted">frei</span>`;
+  const line = (label, von, bis) => `<div><span class="muted">${label}</span> <span class="tp-time">${esc(von)}–${esc(bis)}</span></div>`;
+  const school = d.kind === "kanzlei" ? "" : d.school_von ? line("Schule", d.school_von, d.school_bis) : `<div class="muted">Schule</div>`;
+  const office = d.kind === "schule" ? "" : line("Kanzlei", d.von, d.bis);
+  return `${d.school_von && d.von < d.school_von ? office + school : school + office}
+    ${d.ferien ? `<div class="muted">in den Ferien <span class="tp-time">${esc(d.ferien.von)}–${esc(d.ferien.bis)}</span></div>` : ""}
+    ${!late ? "" : d.kind === "schule" ? `<div class="neg">langer Tag, aber ganztags Schule</div>`
+      : d.bis < until ? `<div class="neg">langer Tag, aber nur bis ${esc(d.bis)}</div>` : `<div><b>langer Tag</b></div>`}`;
+}
 
 async function viewTrainingSetup() {
   const s = await api("GET", "/api/ausbildung/setup");
@@ -3746,26 +3754,28 @@ async function viewTrainingSetup() {
       <div class="row"><h2 style="margin:0">${esc(g.name)}</h2><span class="spacer"></span><button class="primary" data-gplan="${g.id}">Arbeitszeit der Gruppe ändern …</button></div>
       <table class="tp-facts"><tbody>
         <tr><td>Wochenstunden</td><td><b>${fmtMin(c.weekly_minutes)}</b></td></tr>
-        <tr><td>Normaler Tag</td><td>${esc(timesText(c.normal))}</td></tr>
-        <tr><td>Langer Tag</td><td>${esc(timesText(c.long))}</td></tr>
-        <tr><td>Schultage in den Ferien</td><td>${esc(timesText(c.ferien))}</td></tr>
+        <tr><td>Vorgabe normaler Tag</td><td>${esc(timesText(c.normal))}</td></tr>
+        <tr><td>Vorgabe langer Tag</td><td>${esc(timesText(c.long))}</td></tr>
+        <tr><td>Vorgabe Schultage in den Ferien</td><td>${esc(timesText(c.ferien))}</td></tr>
         <tr><td>Wer bleibt lange?</td><td>${WORKDAYS.map((k, i) => `${DAYNAMES[i]}: ${c.long_days[k] ? `<b>${esc(nameOf(g, c.long_days[k]))}</b>` : `<span class="neg">niemand</span>`}`).join(" · ")}</td></tr>
       </tbody></table>
       ${g.plans.length > 1 || c.valid_from > todayIso() ? `<p class="muted small">Stände: ${g.plans.map((p) => `ab ${esc(fmtDate(p.valid_from))}${p.id === c.id ? " (angezeigt)" : ""} <button class="link small" data-gplan="${g.id}" data-pid="${p.id}">bearbeiten</button>${g.plans.length > 1 ? `<button class="link danger small" data-delg="${p.id}">entfernen</button>` : ""}`).join(" · ")}</p>`
         : `<p class="muted small">Gilt ab ${esc(fmtDate(c.valid_from))}. <button class="link danger small" data-delg="${c.id}">entfernen</button></p>`}
       <h2>Wochenplan je Person</h2>
+      <p class="muted small">Hier steht für jede Person, wann sie in der Schule und wann sie in der Kanzlei ist. Diese Zeiten gelten, auch am langen Tag.</p>
       <div class="table-wrap"><table><thead><tr><th>Person</th>${WORKDAYS.map((k, i) => `<th>${DAYNAMES[i]}</th>`).join("")}<th class="num">Woche laut Plan</th><th></th></tr></thead><tbody>
         ${g.persons.map((p) => p.current ? `<tr><td><b>${esc(p.display_name)}</b>${p.current.weekly_minutes ? `<div class="muted small">${fmtMin(p.current.weekly_minutes)} Std./Woche</div>` : ""}
             ${p.plans.length > 1 ? `<div class="muted small">${p.plans.length} Stände</div>` : ""}
+            ${p.current.from_group.length ? `<div class="small warn-text">noch Vorgaben der Gruppe</div>` : ""}
             ${p.ended ? `<div class="small neg">Plan endet: Sollzeit-Modell ab ${esc(fmtDate(p.ended))}</div>` : ""}${p.member ? "" : `<div class="small muted">nicht mehr in der Gruppe</div>`}</td>
-          ${WORKDAYS.map((k) => `<td class="small">${esc(planDayText(p.current.days[k]))}</td>`).join("")}
+          ${WORKDAYS.map((k) => `<td class="small">${planDayCell(p.current.days[k], c.long_days[k] === p.user_id, c.long.bis)}</td>`).join("")}
           <td class="num small">Schulzeit ${sum(p.planned_school, p.weekly_minutes)}<br>Ferien ${sum(p.planned_ferien, p.weekly_minutes)}<br><span class="muted">von ${fmtMin(p.weekly_minutes)}</span></td>
           <td><button class="link" data-pplan="${g.id}|${p.user_id}">bearbeiten</button></td></tr>`
           : `<tr><td><b>${esc(p.display_name)}</b></td><td colspan="6" class="muted">noch kein Plan</td><td><button class="link" data-pplan="${g.id}|${p.user_id}">eintragen</button></td></tr>`).join("")}</tbody></table></div>
       <p class="muted small">Überstunden rechnet das Programm wie bisher je Woche: gestempelte Zeit plus angerechnete Schulstunden gegen die Wochenstunden.
         Weicht „Woche laut Plan“ davon ab, entstehen jede Woche planmäßig Plus- oder Minusstunden.</p></div>`; }).join("")}
     <div class="card"><h2>${withPlan.length ? "Weitere Gruppe" : "Arbeitszeit für eine Gruppe eintragen"}</h2>
-      ${rest.length ? `<p class="muted small">Wählen Sie die Gruppe der Auszubildenden. Sie tragen Wochenstunden, Uhrzeiten und lange Tage einmal für alle ein und danach je Person die Schultage.</p>
+      ${rest.length ? `<p class="muted small">Wählen Sie die Gruppe der Auszubildenden. Sie tragen Wochenstunden, Vorgaben und lange Tage einmal für alle ein und danach für jede Person einen eigenen Wochenplan mit Schul- und Kanzleizeiten.</p>
         <div class="row"><select id="newgroup" aria-label="Gruppe">${rest.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>
         <button class="${withPlan.length ? "" : "primary"}" id="addplan">Arbeitszeit eintragen …</button></div>`
         : `<p class="muted">${withPlan.length ? "Alle Gruppen haben schon einen Plan." : `Es gibt noch keine Gruppe. <a href="#/urlaub/gruppen">Gruppe anlegen</a>`}</p>`}</div>`;
@@ -3778,6 +3788,7 @@ async function viewTrainingSetup() {
       body: `<div class="form-grid"><label>gültig ab<input type="date" name="valid_from" required value="${esc(plan ? plan.valid_from : base ? todayIso() : todayIso())}"></label>
           <label>Wochenstunden<input name="weekly" required inputmode="decimal" placeholder="z. B. 40 oder 38,5" value="${base ? esc(fmtMin(base.weekly_minutes)) : ""}"></label></div>
         ${plan ? `<p class="muted small">Mit demselben Datum ändern Sie diesen Stand, mit einem anderen Datum legen Sie einen neuen an.</p>` : base ? `<p class="muted small">Bis zum Tag davor gilt weiter der bisherige Stand.</p>` : ""}
+        <p class="muted small">Die Uhrzeiten sind Vorgaben: Sie gelten, bis Sie für eine Person eigene Zeiten eintragen, und an Tagen, an denen nach einem Tausch oder Ersatz jemand anderes lange bleibt.</p>
         ${timesFields("normal", "Normaler Tag", base?.normal)}
         ${timesFields("long", "Langer Tag", base?.long || { bis: "18:00" })}
         ${timesFields("ferien", "Schultage in den Ferien", base?.ferien, "Leer = wie an einem normalen Tag.")}
@@ -3800,30 +3811,42 @@ async function viewTrainingSetup() {
   };
   const personDialog = (g, p, plan) => {
     const base = plan || p.current;
+    const dayOf = (k) => base?.days[k] || { kind: "kanzlei" };
+    const std = (k) => (g.current.long_days[k] === p.user_id ? g.current.long : g.current.normal);
+    const holidayStd = (k) => (g.current.long_days[k] === p.user_id ? g.current.long : g.current.ferien || g.current.normal);
+    const timeInputs = (n, von, bis) => `<label>von<input type="time" name="${n}_von" value="${esc(von || "")}"></label><label>bis<input type="time" name="${n}_bis" value="${esc(bis || "")}"></label>`;
+    const pauseInput = (n, v) => `<label>Pause (Min.)<input type="number" min="0" max="240" name="${n}_pause" value="${esc(v ?? 0)}"></label>`;
+    const spanMinutes = (von, bis) => (von && bis ? fixedMinutes({ von, bis, pause: 0 }) : 0);
     const dlg = openDialog({
       title: `Wochenplan: ${p.display_name}`,
       body: `${p.plans.length > 1 ? `<label>Stand<select name="version">${p.plans.map((x) => `<option value="${x.id}" ${x.id === base.id ? "selected" : ""}>ab ${esc(fmtDate(x.valid_from))}</option>`).join("")}</select></label>` : ""}
         <div class="form-grid"><label>gültig ab<input type="date" name="valid_from" required value="${esc(base ? base.valid_from : g.current.valid_from)}"></label>
           <label>Wochenstunden, falls abweichend<input name="weekly" inputmode="decimal" placeholder="wie die Gruppe (${esc(fmtMin(g.current.weekly_minutes))})" value="${base?.weekly_minutes ? esc(fmtMin(base.weekly_minutes)) : ""}"></label></div>
         ${base ? `<p class="muted small">Mit demselben Datum ändern Sie diesen Stand, auch rückwirkend. Ein anderes Datum legt einen neuen Stand an, z. B. zum neuen Schulhalbjahr.</p>` : ""}
-        ${WORKDAYS.map((k, i) => { const d = base?.days[k] || { kind: "kanzlei" }; return `<div class="tp-day" data-day="${k}">
-          <label class="tp-line"><span>${DAYNAMES[i]}</span><select name="kind_${k}">${Object.entries(PLAN_KINDS).map(([v, l]) => `<option value="${v}" ${v === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-          <div class="tp-times"><label data-f="time">von<input type="time" name="von_${k}" value="${esc(d.von || "")}"></label>
-            <label data-f="time">bis<input type="time" name="bis_${k}" value="${esc(d.bis || "")}"></label>
-            <label data-f="time">Pause (Min.)<input type="number" min="0" max="240" name="pause_${k}" value="${esc(d.pause ?? "")}"></label>
-            <label data-f="school">Schule (Std.)<input name="school_${k}" inputmode="decimal" value="${d.school != null ? esc(fmtMin(d.school)) : ""}"></label></div></div>`; }).join("")}
-        <p class="muted small">„Schule (Std.)“ sind die Stunden, die der Schultag als Arbeitszeit zählt. Leere Uhrzeiten heißen: wie in der Gruppe. Am langen Tag und in den Ferien gelten die Zeiten der Gruppe automatisch;
-          nach einem halben Schultag bleibt der eigene Beginn, nur das Ende wird länger.</p>
+        ${WORKDAYS.map((k, i) => { const d = dayOf(k), late = g.current.long_days[k] === p.user_id; return `<div class="tp-day" data-day="${k}">
+          <label class="tp-line"><span>${DAYNAMES[i]}</span><select name="kind_${k}">${Object.entries(PLAN_KINDS).map(([v, l]) => `<option value="${v}" ${v === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+            <span class="tp-sum muted small" data-sum></span></label>
+          ${late ? `<p class="small" style="margin:0 0 .3rem"><b>Langer Tag:</b> Bitte bis ${esc(g.current.long.bis)} Uhr eintragen.</p>` : ""}
+          <div class="tp-row" data-f="school"><b>Schule</b>${timeInputs(`school_${k}`, d.school_von, d.school_bis)}
+            <label>zählt (Std.)<input name="school_${k}" inputmode="decimal" placeholder="ganze Zeit" value="${d.school && d.school !== spanMinutes(d.school_von, d.school_bis) ? esc(fmtMin(d.school)) : ""}"></label></div>
+          <div class="tp-row" data-f="office"><b>Kanzlei</b>${timeInputs(`k_${k}`, d.von || std(k).von, d.bis || std(k).bis)}${pauseInput(`k_${k}`, d.von ? d.pause : std(k).pause)}</div>
+          <div class="tp-row" data-f="school"><b>Kanzlei in den Ferien</b>${timeInputs(`f_${k}`, (d.ferien || holidayStd(k)).von, (d.ferien || holidayStd(k)).bis)}${pauseInput(`f_${k}`, (d.ferien || holidayStd(k)).pause)}</div></div>`; }).join("")}
+        <p class="tp-day" data-week></p>
+        <p class="muted small">„zählt (Std.)“ sind die Stunden, die der Schultag als Arbeitszeit zählt. Leer heißt: die ganze Schulzeit.</p>
         ${plan || p.plans.length > 1 ? `<button type="button" class="link danger" data-delplan>Diesen Stand entfernen</button>` : ""}`,
       onSubmit: async (f) => {
         if (!f.valid_from.value) throw new Error("Bitte „gültig ab“ eintragen.");
         const days = {};
         WORKDAYS.forEach((k, i) => {
           const kind = f[`kind_${k}`].value, office = kind === "kanzlei" || kind === "beides", school = kind === "schule" || kind === "beides";
-          if (kind === "beides" && !f[`von_${k}`].value) throw new Error(`${DAYNAMES[i]}: Bitte eintragen, ab wann die Person in der Kanzlei ist.`);
-          if (school && !f[`school_${k}`].value.trim()) throw new Error(`${DAYNAMES[i]}: Bitte eintragen, wie viele Stunden die Schule zählt.`);
-          days[k] = { kind, von: (office && f[`von_${k}`].value) || null, bis: (office && f[`bis_${k}`].value) || null,
-            pause: office && f[`pause_${k}`].value !== "" ? +f[`pause_${k}`].value : null, school: school ? parseHours(f[`school_${k}`].value) : null };
+          const d = days[k] = { kind };
+          if (office) Object.assign(d, readTimes(f, `k_${k}`, `${DAYNAMES[i]}, Kanzlei`));
+          if (school) {
+            d.school_von = f[`school_${k}_von`].value; d.school_bis = f[`school_${k}_bis`].value;
+            if (!d.school_von || !d.school_bis) throw new Error(`${DAYNAMES[i]}, Schule: Bitte „von“ und „bis“ eintragen.`);
+            d.school = f[`school_${k}`].value.trim() ? parseHours(f[`school_${k}`].value) : null;
+            d.ferien = readTimes(f, `f_${k}`, `${DAYNAMES[i]}, Kanzlei in den Ferien`);
+          }
         });
         await api("PUT", `/api/ausbildung/persons/${p.user_id}/plan`, { group_id: g.id, valid_from: f.valid_from.value,
           weekly_minutes: f.weekly.value.trim() ? parseHours(f.weekly.value) : null, days });
@@ -3831,12 +3854,22 @@ async function viewTrainingSetup() {
       },
     });
     const f = $("form", dlg);
-    const show = () => WORKDAYS.forEach((k) => {
-      const kind = f[`kind_${k}`].value, box = $(`[data-day=${k}]`, f);
-      $$("[data-f=time]", box).forEach((x) => { x.hidden = !(kind === "kanzlei" || kind === "beides"); });
-      $("[data-f=school]", box).hidden = !(kind === "schule" || kind === "beides");
-    });
-    WORKDAYS.forEach((k) => { f[`kind_${k}`].onchange = show; });
+    const show = () => {
+      let total = 0, ferien = 0;
+      WORKDAYS.forEach((k) => {
+        const kind = f[`kind_${k}`].value, box = $(`[data-day=${k}]`, f);
+        const office = kind === "kanzlei" || kind === "beides", school = kind === "schule" || kind === "beides";
+        $$("[data-f=office]", box).forEach((x) => { x.hidden = !office; });
+        $$("[data-f=school]", box).forEach((x) => { x.hidden = !school; });
+        const mins = (n) => Math.max(0, spanMinutes(f[`${n}_von`].value, f[`${n}_bis`].value) - (+f[`${n}_pause`].value || 0));
+        const own = f[`school_${k}`].value.trim();
+        const day = (office ? mins(`k_${k}`) : 0) + (!school ? 0 : own ? parseHours(own) || 0 : Math.max(0, spanMinutes(f[`school_${k}_von`].value, f[`school_${k}_bis`].value)));
+        $("[data-sum]", box).textContent = kind === "frei" ? "" : `${fmtMin(day)} Std.`;
+        total += day; ferien += school ? mins(`f_${k}`) : day;
+      });
+      $("[data-week]", f).innerHTML = `<b>Woche: ${fmtMin(total)} Std.</b>, in den Ferien ${fmtMin(ferien)} Std. <span class="muted">(Wochenstunden: ${fmtMin((f.weekly.value.trim() && parseHours(f.weekly.value)) || g.current.weekly_minutes)})</span>`;
+    };
+    f.addEventListener("input", show);
     show();
     if (f.version) f.version.onchange = () => { const x = p.plans.find((y) => y.id === +f.version.value); dlg.close(); personDialog(g, p, x); };
     const del = $("[data-delplan]", f);

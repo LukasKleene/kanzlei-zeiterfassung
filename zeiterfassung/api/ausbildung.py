@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .. import audit
 from ..ausbildung import (BEIDES, DAYS, FREI, KANZLEI, KINDS, SCHULE, group_plan_dict, holiday_on,
-                          person_plan_dict, times_minutes, week_minutes)
+                          own_day, person_plan_dict, times_minutes, week_minutes)
 from ..calc import week_start
 from ..db import Database
 from ..deps import CurrentUser, current_user, get_db, partner_or_admin
@@ -24,6 +24,7 @@ from ..langtag import (WD, Team, day_text, drop_stale_swaps, group_ids, set_over
                        swap_ref, sync_gaps)
 from ..notify import notify, partner_ids, resolve
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
+from ..zeitfenster import hm
 
 router = APIRouter(prefix="/api/ausbildung", tags=["Ausbildung"])
 HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
@@ -56,7 +57,10 @@ class DayIn(BaseModel):
     von: str | None = Field(None, pattern=HHMM)
     bis: str | None = Field(None, pattern=HHMM)
     pause: int | None = Field(None, ge=0, le=240)
-    school: int | None = Field(None, ge=0, le=720)
+    school_von: str | None = Field(None, pattern=HHMM)
+    school_bis: str | None = Field(None, pattern=HHMM)
+    school: int | None = Field(None, ge=0, le=720)   # zählt als Arbeitszeit; leer = ganze Schulzeit
+    ferien: Times | None = None                      # Kanzleizeit an diesem Schultag in den Ferien
 
 
 class PersonPlanIn(BaseModel):
@@ -101,6 +105,49 @@ def _check_locked(c: sqlite3.Connection, start: str, end: str | None = None) -> 
                                  "Datum wählen.")
 
 
+def _day(label: str, e: DayIn) -> dict:
+    """Einen Wochentag des Personenplans prüfen: Jede Uhrzeit wird ausdrücklich eingetragen."""
+    d: dict = {"kind": e.kind}
+    if e.kind in (KANZLEI, BEIDES):
+        if not e.von or not e.bis:
+            raise HTTPException(400, f"{label}: Bitte eintragen, von wann bis wann die Person in "
+                                     "der Kanzlei ist.")
+        d |= {"von": e.von, "bis": e.bis, "pause": e.pause or 0}
+        if times_minutes(d) <= 0:
+            raise HTTPException(400, f"{label}: In der Kanzlei muss „bis“ nach „von“ liegen "
+                                     f"({e.von}–{e.bis}, Pause {d['pause']} Min.).")
+    if e.kind in (SCHULE, BEIDES):
+        if not e.school_von or not e.school_bis:
+            raise HTTPException(400, f"{label}: Bitte eintragen, von wann bis wann Schule ist.")
+        length = hm(e.school_bis) - hm(e.school_von)
+        if length <= 0:
+            raise HTTPException(400, f"{label}: In der Schule muss „bis“ nach „von“ liegen.")
+        if e.kind == BEIDES and hm(e.von) < hm(e.school_bis) and hm(e.school_von) < hm(e.bis):
+            raise HTTPException(400, f"{label}: Schule ({e.school_von}–{e.school_bis}) und Kanzlei "
+                                     f"({e.von}–{e.bis}) überschneiden sich.")
+        if e.ferien is None:
+            raise HTTPException(400, f"{label}: Bitte eintragen, von wann bis wann die Person an "
+                                     "diesem Tag in den Schulferien in der Kanzlei ist.")
+        d |= {"school_von": e.school_von, "school_bis": e.school_bis,
+              "school": length if e.school is None else e.school, "ferien": e.ferien.model_dump()}
+    return d
+
+
+def _plan_view(p: dict, gps: list[dict]) -> dict:
+    """Personenplan mit allen Uhrzeiten; `from_group`: Tage, die noch die Vorgaben nutzen."""
+    if not gps:
+        return p | {"from_group": []}
+    gp = next((g for g in reversed(gps) if g["valid_from"] <= p["valid_from"]), gps[0])
+    raw = p["days"]
+    need = {KANZLEI: ("von", "bis"), BEIDES: ("von", "bis", "school_von", "ferien"),
+            SCHULE: ("school_von", "ferien"), FREI: ()}
+    return p | {
+        "days": {k: own_day(gp, p, i, regular=gp["long_days"].get(k) == p["user_id"])
+                 for i, k in enumerate(DAYS)},
+        "from_group": [k for k in DAYS if (e := raw.get(k) or {"kind": KANZLEI})
+                       and not all(e.get(f) for f in need[e["kind"]])]}
+
+
 def _group_name(c, gid: int) -> str:
     r = c.execute("SELECT name FROM org_groups WHERE id = ?", (gid,)).fetchone()
     if r is None:
@@ -138,6 +185,10 @@ def _person_audit(p: dict | None) -> dict | None:
             txt += f" {e.get('von') or ''}–{e.get('bis') or ''}"
         if e.get("pause") is not None:
             txt += f", Pause {e['pause']} Min."
+        if e.get("school_von"):
+            txt += f", Schule {e['school_von']}–{e['school_bis']}"
+        if e.get("ferien"):
+            txt += f", in den Ferien {_t(e['ferien'])}"
         if e.get("school"):
             txt += f", Schule zählt {e['school'] // 60}:{e['school'] % 60:02d}"
         out[f"tag_{k}"] = txt
@@ -190,7 +241,8 @@ def setup(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(
                 cur = next((p for p in reversed(pps) if p["valid_from"] <= today),
                            pps[0] if pps else None)
                 d = {"user_id": u["id"], "display_name": u["display_name"],
-                     "member": bool(u["member"]), "plans": pps, "current": cur, "ended": None}
+                     "member": bool(u["member"]), "plans": [_plan_view(p, plans) for p in pps],
+                     "current": _plan_view(cur, plans) if cur else None, "ended": None}
                 if cur and current:
                     d["weekly_minutes"] = cur["weekly_minutes"] or current["weekly_minutes"]
                     d["planned_school"] = week_minutes(current, cur, u["id"], holiday=False)
@@ -207,7 +259,8 @@ def setup(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(
 def save_group_plan(gid: int, data: GroupPlanIn, user: CurrentUser = Depends(partner_or_admin),
                     db: Database = Depends(get_db)):
     """Gruppenplan ab einem Datum anlegen oder (gleiches Datum) ändern. Mitglieder ohne eigenen
-    Plan bekommen einen: zunächst jeden Tag Kanzlei, danach je Person anpassbar."""
+    Plan bekommen einen: zunächst jeden Tag Kanzlei nach den Vorgaben der Gruppe, bis für die
+    Person eigene Zeiten eingetragen sind."""
     unknown = set(data.long_days) - set(DAYS)
     if unknown:
         raise HTTPException(400, "Lange Tage gibt es nur von Montag bis Freitag.")
@@ -280,51 +333,19 @@ def save_person_plan(uid: int, data: PersonPlanIn, user: CurrentUser = Depends(p
     if set(data.days) - set(DAYS):
         raise HTTPException(400, "Unbekannter Wochentag.")
     vf = data.valid_from.isoformat()
-    days: dict[str, dict] = {}
-    for i, k in enumerate(DAYS):
-        e = data.days.get(k) or DayIn()
-        d: dict = {"kind": e.kind}
-        if e.kind == BEIDES and not e.von:
-            raise HTTPException(400, f"{WD[i]}: Bitte eintragen, ab wann die Person nach der "
-                                     "Schule in der Kanzlei ist.")
-        if e.kind in (KANZLEI, BEIDES):
-            d |= {"von": e.von, "bis": e.bis, "pause": e.pause}
-        if e.kind in (SCHULE, BEIDES):
-            if e.school is None:
-                raise HTTPException(400, f"{WD[i]}: Bitte eintragen, wie viele Stunden der "
-                                         "Schultag als Arbeitszeit zählt.")
-            d["school"] = e.school
-        days[k] = d
+    days = {k: _day(WD[i], data.days.get(k) or DayIn(kind=FREI)) for i, k in enumerate(DAYS)}
     if all(d["kind"] == FREI for d in days.values()):
         raise HTTPException(400, "Mindestens ein Tag muss Kanzlei oder Schule sein.")
     with db.tx() as c:
         if not c.execute("SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL", (uid,)).fetchone():
             raise HTTPException(404, "Unbekannte Person.")
-        gps = [group_plan_dict(r) for r in c.execute(
-            "SELECT * FROM azubi_group_plans WHERE group_id = ? ORDER BY valid_from",
-            (data.group_id,))]
-        if not gps:
+        if data.group_id not in group_ids(c):
             raise HTTPException(400, "Bitte zuerst die Arbeitszeit der Gruppe eintragen.")
         if not c.execute("SELECT 1 FROM org_group_members WHERE group_id = ? AND user_id = ?",
                          (data.group_id, uid)).fetchone() and not c.execute(
                 "SELECT 1 FROM azubi_person_plans WHERE group_id = ? AND user_id = ?",
                 (data.group_id, uid)).fetchone():
             raise HTTPException(400, "Die Person gehört nicht zu dieser Gruppe.")
-        # Eigene Uhrzeiten müssen mit den Zeiten der Gruppe zusammenpassen (fehlende gelten von dort)
-        for gp in ([p for p in gps if p["valid_from"] <= vf][-1:] or gps[:1]) + \
-                [p for p in gps if p["valid_from"] > vf]:
-            for i, k in enumerate(DAYS):
-                d = days[k]
-                if d["kind"] not in (KANZLEI, BEIDES):
-                    continue
-                n = gp["normal"]
-                t = {"von": d["von"] or n["von"], "bis": d["bis"] or n["bis"],
-                     "pause": d["pause"] if d["pause"] is not None
-                     else n["pause"] if d["kind"] == KANZLEI else 0}
-                late = {**t, "bis": gp["long"]["bis"]} if d["kind"] == BEIDES else gp["long"]
-                if times_minutes(t) <= 0 or times_minutes(late) <= 0:
-                    raise HTTPException(400, f"{WD[i]}: „bis“ muss nach „von“ liegen "
-                                             f"({t['von']}–{t['bis']}, Pause {t['pause']} Min.).")
         later = _later_model(c, uid, vf)
         if later:
             raise HTTPException(409, "Für die Person gibt es ein Sollzeit-Modell ab "
@@ -468,6 +489,7 @@ def week(woche: date | None = Query(None), user: CurrentUser = Depends(current_u
                     if a and not (private and uid != user.id):
                         away = "abwesend" + (f" {a['zeit']}" if a.get("zeit") else "")
                     cells.append({"kind": p.kind, "school": p.school, "times": p.times,
+                                  "school_times": p.school_times,
                                   "long": p.long and team.needed(d), "away": away})
                 if any(cells) or uid == user.id:
                     rows.append({"user_id": uid, "name": name, "cells": cells})

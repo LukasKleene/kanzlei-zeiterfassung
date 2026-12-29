@@ -37,9 +37,20 @@ def plan(ids, **kw):
             "long_days": dict(zip(["mon", "tue", "wed", "thu", "fri"], ids))} | kw
 
 
-SCHOOL = {"mon": {"kind": "kanzlei"}, "tue": {"kind": "schule", "school": 480},
-          "wed": {"kind": "kanzlei"}, "thu": {"kind": "beides", "von": "14:00", "school": 240},
-          "fri": {"kind": "kanzlei"}}
+def office(von, bis, pause=30, kind="kanzlei"):
+    return {"kind": kind, "von": von, "bis": bis, "pause": pause}
+
+
+NORMAL = {"von": "08:00", "bis": "16:30", "pause": 30}
+LATE = {"von": "09:30", "bis": "18:00", "pause": 30}
+# Anna hat laut Einteilung Mo, Mi und Do den langen Tag
+SCHOOL = {"mon": office("09:30", "18:00"),
+          "tue": {"kind": "schule", "school_von": "08:00", "school_bis": "15:00", "school": 480,
+                  "ferien": NORMAL},
+          "wed": office("09:30", "18:00"),
+          "thu": office("14:00", "18:00", 0, "beides") | {"school_von": "08:00", "school_bis": "12:00",
+                                                          "ferien": LATE},
+          "fri": office("08:00", "16:30")}
 
 
 @pytest.fixture
@@ -95,8 +106,10 @@ def test_holidays_turn_school_into_office(azubis):
 
 def test_own_times_on_vacation_school_days(azubis):
     gid, ids = azubis["gid"], [azubis["a"], azubis["b"]]
-    azubis["admin"].put(f"/api/ausbildung/groups/{gid}/plan",
-                        plan([ids[1]] * 5, ferien={"von": "09:00", "bis": "17:30", "pause": 30}))
+    own = {**SCHOOL, "mon": office("08:00", "16:30"),
+           "tue": SCHOOL["tue"] | {"ferien": {"von": "09:00", "bis": "17:30", "pause": 30}}}
+    assert azubis["admin"].put(f"/api/ausbildung/persons/{ids[0]}/plan", {
+        "group_id": gid, "valid_from": "2026-01-05", "days": own}).status_code == 200
     azubis["admin"].post("/api/ausbildung/ferien", {"name": "Ferien", "start_date": day(0), "end_date": day(4)})
     with azubis["db"].conn() as c:
         k = Calculator(c, ids[0])
@@ -264,7 +277,13 @@ def test_validation_and_group_delete(azubis):
     url = f"/api/ausbildung/persons/{a}/plan"
     assert admin.put(url, body | {"days": bad}).status_code == 400
     assert admin.put(url, body | {"days": {**SCHOOL, "tue": {"kind": "schule"}}}).status_code == 400
-    assert admin.put(url, body | {"days": {**SCHOOL, "mon": {"kind": "kanzlei", "von": "17:00"}}}).status_code == 400
+    for mon in ({"kind": "kanzlei"}, {"kind": "kanzlei", "von": "08:00"}, office("17:00", "16:30")):
+        assert admin.put(url, body | {"days": {**SCHOOL, "mon": mon}}).status_code == 400
+    clash = SCHOOL["thu"] | {"von": "11:00"}
+    r = admin.put(url, body | {"days": {**SCHOOL, "thu": clash}})
+    assert r.status_code == 400 and "überschneiden" in r.json()["detail"]
+    no_ferien = {k: v for k, v in SCHOOL["tue"].items() if k != "ferien"}
+    assert admin.put(url, body | {"days": {**SCHOOL, "tue": no_ferien}}).status_code == 400
     assert admin.put(f"/api/ausbildung/groups/{gid}/plan", plan([azubis["p"]])).status_code == 400
     assert admin.delete(f"/api/org-groups/{gid}").status_code == 409
 
@@ -296,3 +315,72 @@ def test_reset_and_user_delete(azubis):
     with azubis["db"].conn() as c:
         assert c.execute("SELECT COUNT(*) FROM azubi_group_plans").fetchone()[0] == 1
         assert langtag.group_ids(c) == [azubis["gid"]]
+
+
+def test_own_times_every_day(azubis):
+    """Jede Person hat ihre eigenen Zeiten, auch am langen Tag; die Vorgaben der Gruppe gelten nur
+    noch nach Tausch oder Ersatz."""
+    admin, a, b, gid = azubis["admin"], azubis["a"], azubis["b"], azubis["gid"]
+    own = {**SCHOOL, "mon": office("10:00", "18:30", 45), "fri": office("07:30", "15:00", 30)}
+    r = admin.put(f"/api/ausbildung/persons/{a}/plan",
+                  {"group_id": gid, "valid_from": "2026-01-05", "days": own})
+    assert r.status_code == 200, r.text
+    def windows(uid):
+        with azubis["db"].conn() as c:
+            k = Calculator(c, uid)
+            return [k.fixed_window(MON + timedelta(days=i)) for i in range(5)]
+    assert windows(a) == [(600, 1110), None, (570, 1080), (840, 1080), (450, 900)]
+    w = azubis["anna"].get(f"/api/ausbildung/woche?woche={day(0)}").json()["groups"][0]
+    cells = next(r for r in w["rows"] if r["user_id"] == a)["cells"]
+    assert cells[1]["school_times"] == {"von": "08:00", "bis": "15:00"}
+    # Ben übernimmt Montag und bekommt den langen Tag der Vorgabe, Anna den normalen
+    assert admin.put("/api/ausbildung/langer-tag",
+                     {"group_id": gid, "day": day(0), "user_id": b}).status_code == 200
+    assert windows(a)[0] == (480, 990) and windows(b)[0] == (570, 1080)
+    # Anna übernimmt Freitag
+    assert admin.put("/api/ausbildung/langer-tag",
+                     {"group_id": gid, "day": day(4), "user_id": a}).status_code == 200
+    assert windows(a)[4] == (570, 1080)
+
+
+def test_long_day_with_too_early_end_is_shown(azubis):
+    admin, a, gid = azubis["admin"], azubis["a"], azubis["gid"]
+    admin.put(f"/api/ausbildung/persons/{a}/plan", {"group_id": gid, "valid_from": "2026-01-05",
+              "days": {**SCHOOL, "mon": office("08:00", "16:30")}})
+    w = azubis["chef"].get(f"/api/ausbildung/woche?woche={day(0)}").json()["groups"][0]
+    assert w["long"][0]["gap"] == "laut Plan nur bis 16:30 Uhr da"
+    assert w["long"][2]["gap"] is None
+
+
+def test_setup_fills_group_defaults(azubis):
+    """Ben hat noch keine eigenen Zeiten: Die Vorgaben stehen ausgeschrieben da."""
+    g = next(g for g in azubis["chef"].get("/api/ausbildung/setup").json()["groups"]
+             if g["id"] == azubis["gid"])
+    anna, ben = (next(p for p in g["persons"] if p["user_id"] == azubis[k]) for k in "ab")
+    assert anna["current"]["from_group"] == [] and len(ben["current"]["from_group"]) == 5
+    assert ben["current"]["days"]["mon"]["bis"] == "16:30"
+    assert ben["current"]["days"]["tue"]["bis"] == "18:00"
+    assert anna["planned_school"] == anna["planned_ferien"] == 2400
+    # Schulstunden leer = ganze Schulzeit
+    days = {**SCHOOL, "tue": {**SCHOOL["tue"], "school": None}}
+    azubis["admin"].put(f"/api/ausbildung/persons/{azubis['a']}/plan", {
+        "group_id": azubis["gid"], "valid_from": "2026-01-05", "days": days})
+    with azubis["db"].conn() as c:
+        assert Calculator(c, azubis["a"]).school_minutes(MON + timedelta(days=1)) == 420
+
+
+def test_plans_from_first_version_still_work(azubis):
+    """Bis 0.2.68 gespeicherte Pläne ohne Schulzeiten und mit leeren Uhrzeiten."""
+    import json
+    old = {"mon": {"kind": "kanzlei", "von": None, "bis": None, "pause": None},
+           "tue": {"kind": "schule", "school": 480}, "wed": {"kind": "frei"},
+           "thu": {"kind": "beides", "von": "14:00", "bis": None, "pause": None, "school": 240},
+           "fri": {"kind": "kanzlei", "von": None, "bis": None, "pause": None}}
+    with azubis["db"].tx() as c:
+        c.execute("UPDATE azubi_person_plans SET days = ? WHERE user_id = ?",
+                  (json.dumps(old), azubis["a"]))
+        k = Calculator(c, azubis["a"])
+        assert [k.fixed_window(MON + timedelta(days=i)) for i in range(5)] == [
+            (570, 1080), None, None, (840, 1080), (480, 990)]
+    assert azubis["chef"].get("/api/ausbildung/setup").status_code == 200
+    assert azubis["chef"].get(f"/api/ausbildung/woche?woche={day(0)}").status_code == 200
