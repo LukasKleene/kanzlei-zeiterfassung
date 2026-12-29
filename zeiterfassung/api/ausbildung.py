@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
-from .. import audit
+from .. import audit, schulferien
 from ..ausbildung import (BEIDES, DAYS, FREI, KANZLEI, KINDS, SCHULE, group_plan_dict, holiday_on,
                           own_day, person_plan_dict, times_minutes, week_minutes)
 from ..calc import Calculator, week_start
@@ -74,6 +74,16 @@ class FerienIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     start_date: date
     end_date: date
+
+
+class SchoolDayIn(BaseModel):
+    """Ein einzelnes Datum, an dem die ganze Gruppe in der Schule ist."""
+    group_id: int
+    day: date
+    name: str | None = Field(None, max_length=100)
+    von: str = Field(..., pattern=HHMM)
+    bis: str = Field(..., pattern=HHMM)
+    minutes: int | None = Field(None, ge=0, le=720)     # leer = ganze Schulzeit
 
 
 class LongDayIn(BaseModel):
@@ -274,6 +284,48 @@ def setup(user: CurrentUser = Depends(partner_or_admin), db: Database = Depends(
             groups.append({"id": g["id"], "name": g["name"], "plans": plans, "current": current,
                            "persons": persons})
         ferien = [dict(r) for r in c.execute("SELECT * FROM school_holidays ORDER BY start_date")]
+        days = [dict(r) for r in c.execute(
+            """SELECT x.*, g.name AS group_name FROM extra_school_days x
+               JOIN org_groups g ON g.id = x.group_id ORDER BY x.day, g.name""")]
+    return {"groups": groups, "ferien": ferien, "school_days": days,
+            "ferien_bis": schulferien.LAST}
+
+
+@router.get("/plan")
+def general_plan(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Allgemeiner Wochenplan je Person, nur zum Lesen, für alle Mitglieder der Gruppe (Wunsch
+    Alexander 29.12.2026). Vertragliche Wochenstunden anderer stehen nicht darin."""
+    today = local_today().isoformat()
+    with db.conn() as c:
+        groups = []
+        for gid in _my_groups(c, user):
+            plans = [group_plan_dict(r) for r in c.execute(
+                "SELECT * FROM azubi_group_plans WHERE group_id = ? ORDER BY valid_from", (gid,))]
+            gp = next((p for p in reversed(plans) if p["valid_from"] <= today), plans[0])
+            persons = []
+            for u in c.execute(
+                    """SELECT u.id, u.display_name FROM users u
+                       JOIN org_group_members m ON m.user_id = u.id AND m.group_id = ?
+                       WHERE u.active = 1 ORDER BY u.display_name""", (gid,)).fetchall():
+                pps = [person_plan_dict(r) for r in c.execute(
+                    "SELECT * FROM azubi_person_plans WHERE user_id = ? AND group_id = ? "
+                    "ORDER BY valid_from", (u["id"], gid))]
+                now = [p for p in pps if p["valid_from"] <= today]
+                later = [p for p in pps if p["valid_from"] > today]
+                # aktueller Stand und, wenn schon eingetragen, der nächste
+                shown = [_plan_view(p, plans) for p in now[-1:] + later[:1]]
+                persons.append({"user_id": u["id"], "display_name": u["display_name"], "plans": [
+                    {"valid_from": p["valid_from"], "future": p["valid_from"] > today,
+                     "days": p["days"]} for p in shown]})
+            groups.append({
+                "id": gid, "name": _group_name(c, gid), "persons": persons,
+                "long_days": gp["long_days"], "long_until": gp["long"]["bis"],
+                "school_days": [{"day": r["day"], "name": r["name"], "von": r["von"], "bis": r["bis"]}
+                                for r in c.execute(
+                    "SELECT * FROM extra_school_days WHERE group_id = ? AND day >= ? ORDER BY day",
+                    (gid, today))]})
+        ferien = [{k: r[k] for k in ("name", "start_date", "end_date")} for r in c.execute(
+            "SELECT * FROM school_holidays WHERE end_date >= ? ORDER BY start_date LIMIT 5", (today,))]
     return {"groups": groups, "ferien": ferien}
 
 
@@ -465,6 +517,71 @@ def delete_ferien(fid: int, user: CurrentUser = Depends(partner_or_admin),
     return {"ok": True}
 
 
+# ------------------------------------------------------- Weitere Schultage
+def _tell_school_day(c, r, title: str, user: CurrentUser) -> None:
+    if r["day"] >= local_today().isoformat():
+        people = [x[0] for x in c.execute(
+            """SELECT m.user_id FROM org_group_members m JOIN users u ON u.id = m.user_id
+               WHERE m.group_id = ? AND u.active = 1 AND u.id != ?""", (r["group_id"], user.id))]
+        notify(c, people, kind="schultag", title=title, link=f"#/ausbildung?woche={r['day']}",
+               body=f"{r['name'] or 'Schule'}, {r['von']}–{r['bis']} Uhr.")
+
+
+def _school_day_audit(c, r) -> dict:
+    return {"gruppe": _group_name(c, r["group_id"]), "datum": r["day"], "name": r["name"],
+            "von": r["von"], "bis": r["bis"], "minutes": r["minutes"]}
+
+
+@router.post("/schultage")
+def add_school_day(data: SchoolDayIn, user: CurrentUser = Depends(partner_or_admin),
+                   db: Database = Depends(get_db)):
+    """Weiterer Schultag für die ganze Gruppe an einem frei gewählten Datum. Er geht dem Wochenplan
+    vor, auch in den Schulferien."""
+    d, iso = data.day, data.day.isoformat()
+    length = hm(data.bis) - hm(data.von)
+    if length <= 0:
+        raise HTTPException(400, "„bis“ muss nach „von“ liegen.")
+    if d.weekday() > 4:
+        raise HTTPException(400, f"{day_text(d)} ist am Wochenende. Der Wochenplan geht von Montag "
+                                 "bis Freitag.")
+    if holiday_name(d):
+        raise HTTPException(400, f"{day_text(d)} ist ein Feiertag ({holiday_name(d)}).")
+    with db.tx() as c:
+        _group_name(c, data.group_id)
+        if data.group_id not in group_ids(c):
+            raise HTTPException(400, "Bitte zuerst die Arbeitszeit der Gruppe eintragen.")
+        if c.execute("SELECT 1 FROM extra_school_days WHERE group_id = ? AND day = ?",
+                     (data.group_id, iso)).fetchone():
+            raise HTTPException(409, f"Für {day_text(d)} ist schon ein Schultag eingetragen.")
+        _check_locked(c, iso, iso)
+        sid = c.execute("INSERT INTO extra_school_days (group_id, day, name, von, bis, minutes) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (data.group_id, iso, (data.name or "").strip() or None, data.von, data.bis,
+                         length if data.minutes is None else data.minutes)).lastrowid
+        r = c.execute("SELECT * FROM extra_school_days WHERE id = ?", (sid,)).fetchone()
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="schultag", entity_id=sid,
+                  action="angelegt", new=_school_day_audit(c, r))
+        _tell_school_day(c, r, f"Schultag für alle am {day_text(d)}", user)
+        _refresh(c)
+    return {"id": sid}
+
+
+@router.delete("/schultage/{sid}")
+def delete_school_day(sid: int, user: CurrentUser = Depends(partner_or_admin),
+                      db: Database = Depends(get_db)):
+    with db.tx() as c:
+        r = c.execute("SELECT * FROM extra_school_days WHERE id = ?", (sid,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "Nicht gefunden.")
+        _check_locked(c, r["day"], r["day"])
+        c.execute("DELETE FROM extra_school_days WHERE id = ?", (sid,))
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="schultag", entity_id=sid,
+                  action="geloescht", old=_school_day_audit(c, r))
+        _tell_school_day(c, r, f"Schultag am {day_text(r['day'])} entfällt", user)
+        _refresh(c)
+    return {"ok": True}
+
+
 # ----------------------------------------------------------------- Wochenplan
 def _my_groups(c, user: CurrentUser) -> list[int]:
     return group_ids(c) if user.sees_all else plan_groups(c, user.id)
@@ -529,6 +646,7 @@ def week(woche: date | None = Query(None), user: CurrentUser = Depends(current_u
                              if user.sees_all else None})
             gp = team.group_plan(dates[-1])
             groups.append({"id": gid, "name": _group_name(c, gid), "rows": rows, "long": long,
+                           "school_days": [team.school_days.get(d.isoformat()) for d in dates],
                            "long_until": gp["long"]["bis"] if gp else None,
                            "no_plan": not user.sees_all and user.id not in team.names})
         swaps = [_swap_view(r) for r in c.execute(

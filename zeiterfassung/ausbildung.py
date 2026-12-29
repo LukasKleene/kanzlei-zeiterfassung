@@ -10,6 +10,8 @@ Alle Werte trägt die Kanzlei selbst ein, fest eingebaut ist nichts:
                  lange bleibt, dazu Vorgaben für einen normalen und einen langen Tag. Die Vorgaben
                  gelten nur, solange für eine Person noch nichts eingetragen ist, und an Tagen, an
                  denen nach Tausch oder Ersatz jemand anderes lange bleibt als sonst.
+  Schultage    – einzelne Daten, an denen die ganze Gruppe in der Schule ist (extra_school_days),
+                 statt des sonstigen Plans dieses Tages, auch in den Ferien.
   Schulferien  – freie Zeiträume. Schultage sind dann Kanzleitage. Die langen Tage bleiben gleich.
 
 Der Plan ersetzt für die Zeit, in der er gilt, das Sollzeit-Modell der Person: `Plans.schedule`
@@ -159,6 +161,7 @@ class Plans:
         self.groups: dict[int, list[dict]] = {}
         self.holidays: list = []
         self.overrides: dict[tuple[int, str], set[int]] = {}
+        self.extra: dict[tuple[int, str], sqlite3.Row] = {}
         if not self.persons:
             return
         gids = {p["group_id"] for p in self.persons}
@@ -168,6 +171,8 @@ class Plans:
             for r in conn.execute("SELECT day, user_id FROM long_day_overrides WHERE group_id = ?",
                                   (gid,)):
                 self.overrides.setdefault((gid, r["day"]), set()).add(r["user_id"])
+            for r in conn.execute("SELECT * FROM extra_school_days WHERE group_id = ?", (gid,)):
+                self.extra[(gid, r["day"])] = r
         self.holidays = conn.execute("SELECT * FROM school_holidays").fetchall()
 
     def pair(self, d: date) -> tuple[dict, dict] | None:
@@ -189,6 +194,9 @@ class Plans:
         if pr is None:
             return None
         gp, pp = pr
+        x = self.extra.get((gp["group_id"], d.isoformat()))
+        if x:                            # Schultag für alle: niemand ist in der Kanzlei
+            return PlanDay(SCHULE, None, x["minutes"], False, None, {"von": x["von"], "bis": x["bis"]})
         usual = gp["long_days"].get(ALL_DAYS[d.weekday()], [])
         if long is None:
             long = self.user_id in self.overrides.get((gp["group_id"], d.isoformat()), usual)

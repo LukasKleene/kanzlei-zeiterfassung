@@ -616,6 +616,26 @@ MIGRATIONS: list[str] = [
     DROP TABLE long_day_overrides;
     ALTER TABLE long_day_overrides_neu RENAME TO long_day_overrides;
     """,
+    # ------------------------------------------------------------------ 23
+    # NRW-Schulferien automatisch (schulferien.py) und einzelne Schultage für eine ganze Gruppe
+    # (Wünsche Alexander 29.12.2026). school_holidays_auto merkt sich, welche Ferien schon
+    # eingetragen wurden, damit entfernte nicht wiederkommen.
+    """
+    ALTER TABLE school_holidays ADD COLUMN source TEXT;
+    CREATE TABLE school_holidays_auto (
+        name TEXT PRIMARY KEY
+    );
+    CREATE TABLE extra_school_days (
+        id       INTEGER PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES org_groups(id),
+        day      TEXT NOT NULL,
+        name     TEXT,
+        von      TEXT NOT NULL,
+        bis      TEXT NOT NULL,
+        minutes  INTEGER NOT NULL,               -- zählt als Arbeitszeit
+        UNIQUE (group_id, day)
+    );
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

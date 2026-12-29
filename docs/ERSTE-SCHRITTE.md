@@ -93,10 +93,12 @@
    Person in der Schule und in der Kanzlei ist, bei Schultagen auch für die Ferien. Diese Zeiten
    gelten, auch am langen Tag. Darunter steht, wie viele Stunden die Woche ergibt. Zum neuen
    Schulhalbjahr einen neuen Stand mit späterem „gültig ab“ eintragen.
-3. **Ausbildung › Schulferien**: Zeiträume eintragen. Schultage sind dann Kanzleitage.
+3. **Ausbildung › Ferien und Schultage**: Die Schulferien in NRW sind schon eingetragen, eigene
+   Zeiträume (z. B. bewegliche Ferientage) können Sie ergänzen. Schultage sind dann Kanzleitage.
+   Mit **+ Schultag** tragen Sie ein Datum ein, an dem die ganze Gruppe in der Schule ist.
 4. **Ausbildung › Wochenplan**: wer wann in Schule und Kanzlei ist. Ist ein langer Tag nicht besetzt,
    meldet es die Glocke; mit **Ersatz bestimmen** teilen Sie jemanden für diesen Tag ein.
 
-**Alle Mitglieder der Gruppe** sehen unter **Ausbildung** den Wochenplan und ihre nächsten langen Tage,
+**Alle Mitglieder der Gruppe** sehen unter **Ausbildung** die einzelne Woche, den allgemeinen Wochenplan je Person und ihre nächsten langen Tage,
 können ihn aber nicht ändern. Mit
 **Tauschen …** fragen sie eine andere Person an; der Tausch gilt, sobald diese bestätigt.

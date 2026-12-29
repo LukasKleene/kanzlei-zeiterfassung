@@ -828,7 +828,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 143. **Einsicht:** Alle Mitglieder der Gruppe sehen ihren Wochenplan, ändern können ihn nur Partner
     und Verwaltung (Wunsch Alexander 29.12.2026). Das gilt auch für Mitglieder ohne eigenen Plan;
     tauschen kann, wer einen Plan hat. Abwesenheiten anderer sehen sie nur als „abwesend“ (gar nicht,
-    wenn die Gruppe im Kalender ausgeblendet ist).
+    wenn die Gruppe im Kalender ausgeblendet ist). Neben der einzelnen Woche sehen sie den
+    allgemeinen Wochenplan je Person (0.2.73), ohne die Wochenstunden der anderen.
 
 ## Überstundenabbau mindert das Soll (0.2.69)
 
@@ -854,3 +855,18 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     des Mailservers wird geprüft, unverschlüsselter Versand ist nicht mehr möglich.
 148. **Wiederherstellung:** Alle anderen Partner werden benachrichtigt, wenn eine Sicherung
     eingespielt wurde.
+
+## Schulferien und Schultage der Ausbildung (0.2.73)
+
+149. **Schulferien NRW** (Wunsch Alexander 29.12.2026, 0.2.73) sind mitgeliefert, weil der Server
+    keinen Internetzugang hat: bis zu den Osterferien 2030 nach der Ferienordnung (BASS 12-65 Nr. 1).
+    Spätere Jahre kommen mit einem Update, sobald sie amtlich feststehen. **Annahmen:** Sie sind
+    normale Einträge und lassen sich ändern oder entfernen, dann kommen sie nicht wieder. Von Hand
+    eingetragene Ferien gehen vor und werden nicht verdoppelt. Vergangene Ferien und abgeschlossene
+    Monate bleiben unberührt. Bewegliche Ferientage legt jede Schule selbst fest; sie sind von Hand
+    einzutragen.
+150. **Schultag für alle** (Wunsch Alexander 29.12.2026, 0.2.73): ein frei gewähltes Datum mit
+    Uhrzeit, an dem die ganze Gruppe in der Schule ist. **Annahmen:** Er ersetzt den Plan dieses
+    Tages für alle, auch in den Ferien; niemand ist in der Kanzlei, einen langen Tag gibt es nicht,
+    offene Tauschanfragen dafür erledigen sich. Die Schulzeit zählt als Arbeitszeit, wahlweise mit
+    anderer Stundenzahl. Die Gruppe wird benachrichtigt. Nicht an Wochenenden und Feiertagen.
