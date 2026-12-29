@@ -499,3 +499,46 @@ def test_overtime_reduction_costs_hours_not_vacation(app, make_user):
     # Urlaub hat keine Überstunden-Angabe
     u = req(mia, "2026-06-01", "2026-06-01").json()
     assert u["overtime_minutes"] is None
+
+
+def test_overtime_reduction_lowers_target_once(app, make_user, monkeypatch):
+    """Überstundenabbau mindert das Soll wie Urlaub und geht genau einmal vom Konto ab."""
+    from zeiterfassung.calc import Calculator
+    mia, mia_id = make_user("mia", tracking_start="2026-03-02")
+    paula, _ = make_user("paula", role="partner")
+    c = connect(app.state.db.path)
+    for d in (2, 3, 4, 5):
+        c.execute("INSERT INTO time_entries (user_id, start_utc, end_utc, source, created_at, "
+                  "updated_at) VALUES (?, ?, ?, 'web', 'x', 'x')",
+                  (mia_id, f"2026-03-0{d}T07:00:00+00:00", f"2026-03-0{d}T15:00:00+00:00"))
+    c.commit()
+    a = req(mia, "2026-03-06", "2026-03-06", type_code="ueberstundenabbau").json()
+    k = lambda: Calculator(c, mia_id).weeks(date(2026, 3, 2), date(2026, 3, 2), with_balance=True)[0]
+    before = k()                                    # nur beantragt: Soll unverändert
+    assert (before["target"], before["diff"], before["reduced"]) == (2400, -480, 0)
+    paula.post(f"/api/absences/{a['id']}/decision", {"approve": True})
+    w = k()
+    assert (w["target"], w["worked"], w["diff"]) == (1920, 1920, 0)
+    assert w["reduced"] == w["account_reduced"] == 480
+    assert w["account_diff"] == -480 and w["balance_after"] == -480
+    # stundenweise: nur der Anteil
+    b = mia.post("/api/absences", {"type_code": "ueberstundenabbau", "start_date": "2026-03-12",
+                                   "end_date": "2026-03-12", "start_time": "10:00",
+                                   "end_time": "12:00"}).json()
+    paula.post(f"/api/absences/{b['id']}/decision", {"approve": True})
+    w2 = Calculator(c, mia_id).weeks(date(2026, 3, 9), date(2026, 3, 9))[0]
+    assert (w2["target"], w2["reduced"]) == (2280, 120)
+    u = req(mia, "2026-03-13", "2026-03-13").json()
+    paula.post(f"/api/absences/{u['id']}/decision", {"approve": True})
+    rep = mia.get("/api/report/month?monat=2026-03").json()["totals"]
+    assert (rep["reduced_full_month"], rep["credited_full_month"]) == (600, 480)
+    assert rep["target_full_month"] == 22 * 480 - 600 - 480
+    pdf = mia.get("/api/report/month.pdf?monat=2026-03")
+    assert "Überstundenabbau: -8:00".encode("cp1252") in pdf.content
+    # Partnerübersicht: kein Minus im Monat durch den Abbau, Konto sinkt
+    import zeiterfassung.api.partner as pm
+    import zeiterfassung.calc as cm
+    for m in (pm, cm):
+        monkeypatch.setattr(m, "local_today", lambda: date(2026, 3, 9))
+    row = next(r for r in paula.get("/api/partner/overview").json() if r["id"] == mia_id)
+    assert row["month_diff"] == 0 and row["balance"] == -480

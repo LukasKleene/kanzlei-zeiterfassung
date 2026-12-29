@@ -790,11 +790,11 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Bei vergangenem genehmigtem Urlaub steht unter Mein Urlaub, dass nur Partner oder Verwaltung
       ihn stornieren können. Die Regel selbst (Nr. 35) ist unverändert.
 
-## Arbeitszeiten der Auszubildenden (0.2.68, eigene Zeiten je Person 0.2.69)
+## Arbeitszeiten der Auszubildenden (0.2.68, eigene Zeiten je Person 0.2.70)
 
 140. **Plan je Gruppe und Person** (Wunsch Alexander 29.12.2026) unter *Ausbildung*. Partner und
     Verwaltung tragen alles selbst ein. Fest eingebaute Werte gibt es nicht.
-    - **Jede Person hat ihren eigenen Wochenplan** (Wunsch Alexander 29.12.2026, 0.2.69): für jeden
+    - **Jede Person hat ihren eigenen Wochenplan** (Wunsch Alexander 29.12.2026, 0.2.70): für jeden
       Wochentag, von wann bis wann sie in der Schule und in der Kanzlei ist, dazu die Kanzleizeiten
       an ihren Schultagen in den Ferien. Diese Zeiten gelten, auch am langen Tag.
     - Für die Gruppe stehen Wochenstunden, wer an welchem Wochentag lange bleibt, und Vorgaben für
@@ -825,3 +825,14 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     sein kann. Wird eine offene Anfrage durch eine Änderung unmöglich, schließt das Programm sie.
 143. **Einsicht:** Auszubildende sehen den Wochenplan ihrer Gruppe, Abwesenheiten anderer nur als
     „abwesend“ (gar nicht, wenn die Gruppe im Kalender ausgeblendet ist).
+
+## Überstundenabbau mindert das Soll (0.2.69)
+
+144. **Wie Urlaub, nur vom Überstundenkonto (Wunsch Alexander 29.12.2026):** Genehmigter
+    Überstundenabbau senkt das Soll von Woche und Monat (Startseite, „Meine Zeiten“,
+    Nachweis-PDF). Wer sonst sein Soll arbeitet, hat in der Woche 0 Über-/Unterstunden statt eines
+    Minus. Die Stunden gehen genau einmal vom Überstundenkonto ab und stehen in der Wochenzeile als
+    „Überstundenabbau: −8:00“. Der Kontostand ändert sich gegenüber früher nicht. In der Übersicht
+    der Partner zählt Überstundenabbau nicht als Unterstunden des Monats, nur der Kontostand sinkt.
+    Wird an dem Tag doch gearbeitet, zählt diese Zeit als Überstunden. Berufsschule am selben Tag
+    findet statt und mindert den Abbau (wie bisher).

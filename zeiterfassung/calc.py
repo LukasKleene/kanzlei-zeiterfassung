@@ -6,8 +6,11 @@ Begriffe:
   Pause      – Lücken zwischen den Abschnitten eines Tages plus eine ohne Uhrzeit
                eingetragene Pausendauer (wird von der Arbeitszeit abgezogen)
   Gutschrift – Sollzeit, die bei Abwesenheit (Urlaub, Krankheit …) als gearbeitet gilt
+  Abbau      – Sollzeit, die durch Überstundenabbau entfällt: mindert das Soll von Tag, Woche
+               und Monat wie Urlaub, geht aber (genau einmal) vom Überstundenkonto ab
   Schule     – Berufsschule laut Ausbildungsplan (ausbildung.py); zählt als Arbeitszeit
   Differenz  – Ist (abzüglich Pausendauer, ggf. fehlender Pause) + Schule + Gutschrift − Soll
+               = Beitrag des Tages zum Überstundenkonto (Abbau steckt als Minus darin)
 """
 
 from __future__ import annotations
@@ -74,6 +77,7 @@ class DayResult:
     special: str | None = None
     absence: dict | None = None
     credited: int = 0
+    reduced: int = 0             # Überstundenabbau: mindert das Soll, kostet Überstunden
     worked: int = 0
     breaks: int = 0              # Lücken + Pausendauer
     break_duration: int = 0      # ohne Uhrzeit eingetragene Pause (Minuten)
@@ -95,6 +99,11 @@ class DayResult:
     # Unterbrechungen zwischen den Abschnitten (Pause … Weiterarbeiten), automatisch berechnet
     pauses: list[dict] = field(default_factory=list)
 
+    @property
+    def due(self) -> int:
+        """Zu arbeitendes Soll: gemindert um Urlaub, Krankheit u. Ä. und Überstundenabbau."""
+        return self.target - self.credited - self.reduced
+
     def to_dict(self) -> dict:
         return {
             "date": self.date.isoformat(),
@@ -104,6 +113,7 @@ class DayResult:
             "special": self.special,
             "absence": self.absence,
             "credited": self.credited,
+            "reduced": self.reduced,
             "worked": self.worked,
             "breaks": self.breaks,
             "break_duration": self.break_duration,
@@ -415,6 +425,8 @@ class Calculator:
                 r.absence["fraction"] = covered
             if t is not None and t["credits_target"]:
                 r.credited += round(r.target * frac)
+            elif t is not None:
+                r.reduced += round(r.target * frac)
         r.credited = min(r.credited, r.target)
 
         # Ist und Pausen
@@ -472,6 +484,8 @@ class Calculator:
             r.school = self.school_minutes(d)
             if r.credited:
                 r.school = min(r.school, max(0, r.target - r.credited))
+        # Die Berufsschule findet trotz Überstundenabbau statt (siehe absence_cost)
+        r.reduced = min(r.reduced, max(0, r.target - r.credited - r.school))
         r.net = r.worked - r.deducted + r.school
         r.diff = r.net + r.credited - r.target
         if r.missing_end:
@@ -537,8 +551,10 @@ class Calculator:
                 elif wk[0].date < self.first_entry:
                     begin = self.first_entry.isoformat()
             # Urlaub, Krankheit u. Ä. mindern das Wochensoll (statt als Arbeitszeit zu zählen;
-            # Wunsch Alexander 14.12.2026). Die Differenz bleibt dieselbe.
-            target = sum(d.target - d.credited for d in counted)
+            # Wunsch Alexander 14.12.2026). Überstundenabbau mindert das Soll
+            # ebenso (Wunsch Alexander 29.12.2026); abgezogen wird er nur vom Konto
+            # (account_diff), nicht noch einmal als Minusstunden der Woche (diff).
+            target = sum(d.due for d in counted)
             worked = sum(d.net for d in counted if d.date <= today)
             complete = wk[-1].date < today
             started = wk[0].date <= today
@@ -550,11 +566,11 @@ class Calculator:
                 sid = sc["id"] if sc is not None else None
                 if parts and parts[-1]["_sid"] == sid:
                     parts[-1]["to"] = d.date.isoformat()
-                    parts[-1]["target"] += d.target - d.credited
+                    parts[-1]["target"] += d.due
                 else:
                     parts.append({"_sid": sid, "_fixed": self.has_fixed_days(sc),
                                   "from": d.date.isoformat(), "to": d.date.isoformat(),
-                                  "target": d.target - d.credited})
+                                  "target": d.due})
             split = None
             # Seit 14.12.2026 bei jedem Modellwechsel in der Woche (auch nur Wochenstunden),
             # Wunsch Alexander; das Gesamtsoll der Woche bleibt maßgeblich.
@@ -567,6 +583,10 @@ class Calculator:
                 "target": target, "worked": worked if started else 0,
                 # Minderung des Wochensolls durch Urlaub/Krankheit u. Ä. (ganze Woche)
                 "credited": sum(d.credited for d in counted),
+                # Minderung durch Überstundenabbau (ganze Woche) und der Teil davon, der vom
+                # Überstundenkonto abgeht (nur Tage ab Kontostart)
+                "reduced": sum(d.reduced for d in counted),
+                "account_reduced": sum(d.reduced for d in counted if d.counts),
                 "complete": complete, "started": started,
                 "diff": worked - target if complete else None,
                 "open": max(0, target - worked) if started and not complete else None,

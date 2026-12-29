@@ -199,8 +199,12 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
         ot = f"Überstunden diese Woche: {_hm(w['diff'], signed=True)}"
         if w.get("account") == "teilweise":
             ot += f" (fürs Konto {_hm(w['account_diff'], signed=True)})"
+        if w.get("account_reduced"):
+            ot += f" · Überstundenabbau: {_hm(-w['account_reduced'], signed=True)}"
         if w.get("balance_after") is not None:
             ot += f" · Überstundenkonto nach Ende der Woche: {_hm(w['balance_after'], signed=True)}"
+        while size > 5.5 and text_width(ot, size) > W - 2 * MARGIN - 8:
+            size -= 0.25
         pdf.text(cols["tag"], y, ot, size)
     return y - row_h - (0 if last else gap)
 
@@ -301,9 +305,17 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
     pdf.line(x0, y + row_h / 2 + 1, W - MARGIN, y + row_h / 2 + 1, 0.8)
     minder = (f" (gemindert um Urlaub/Krankheit {_hm(t['credited_full_month'])})"
               if t.get("credited_full_month") else "")
+    abbau = t.get("reduced_full_month")
+    if abbau:       # beide Minderungen passen nicht neben das Ist: eigene Zeile darunter
+        minder = ""
     pdf.text(cols["tag"], y, f"Monat: Soll {_hm(t['target_full_month'])}{minder} · gearbeitet (bis heute)",
              8.5, bold=True)
     pdf.text(cols["ist"], y, _hm(t["worked"]), 8.5, bold=True, align="right")
+    if abbau:
+        y -= 11
+        teile = ([f"Urlaub/Krankheit {_hm(t['credited_full_month'])}"]
+                 if t.get("credited_full_month") else []) + [f"Überstundenabbau {_hm(abbau)}"]
+        pdf.text(cols["tag"], y, "Soll gemindert um " + " · ".join(teile), 8, gray=0.3)
     y -= 16
     if rep.get("balance"):
         b = rep["balance"]
