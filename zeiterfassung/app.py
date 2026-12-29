@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, audit
+from . import __version__, audit, schulferien
 from .api import absences, admin, ausbildung, backups as backups_api, auth, corrections, \
     krankmail as krankmail_api, lohn, org, partner, \
     special_days, times, tray
@@ -68,6 +68,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
     # wenn es solche Abschnitte gibt; abgeschlossene Monate bleiben unberührt)
     with db.tx() as c:
         merge_all(c)
+        schulferien.add_missing(c)      # NRW-Schulferien, jede nur einmal
 
     backups = BackupManager(config.db_path, config.data_dir, config.backup_days)
 

@@ -1045,7 +1045,7 @@ const ENTITIES = {
   zeiteintrag: "Arbeitszeit", benutzer: "Person", sollzeit: "Sollzeit", ueberstundenbuchung: "Überstundenbuchung",
   sondertag: "Sondertag", einstellungen: "Einstellungen", abwesenheit: "Abwesenheit", urlaubskonto: "Urlaubskonto",
   gruppe: "Gruppe", urlaubsvertretung: "Urlaubsvertretung", pruefregel: "Prüfregel", pause: "Pause (ohne Uhrzeit)", korrekturantrag: "Korrekturantrag",
-  ausbildungsplan: "Ausbildungsplan", schulferien: "Schulferien", langer_tag: "Langer Tag",
+  ausbildungsplan: "Ausbildungsplan", schulferien: "Schulferien", schultag: "Schultag für alle", langer_tag: "Langer Tag",
   datensicherung: "Datensicherung", ueberstundenkonto: "Überstundenkonto", datenbestand: "Datenbestand",
 };
 const FIELD_LABELS = {
@@ -3594,14 +3594,33 @@ const dayShort = (iso) => `${WD[new Date(iso + "T12:00").getDay()]} ${fmtDate(is
 const dayLong = (iso) => `${WD[new Date(iso + "T12:00").getDay()]} ${fmtDate(iso)}`;
 
 function trainingTabs(active) {
-  if (!isBoss()) return "";
-  const t = [["#/ausbildung", "Wochenplan", "woche"], ["#/ausbildung/arbeitszeiten", "Arbeitszeiten", "zeiten"], ["#/ausbildung/ferien", "Schulferien", "ferien"]];
+  const t = isBoss()
+    ? [["#/ausbildung", "Wochenplan", "woche"], ["#/ausbildung/arbeitszeiten", "Arbeitszeiten", "zeiten"], ["#/ausbildung/ferien", "Ferien und Schultage", "ferien"]]
+    : [["#/ausbildung", "Einzelne Woche", "woche"], ["#/ausbildung/plan", "Allgemeiner Wochenplan", "plan"]];
   return `<nav class="tabs">${t.map(([h, l, k]) => `<a href="${h}" class="${k === active ? "active" : ""}">${l}</a>`).join("")}</nav>`;
 }
 async function viewTraining(parts) {
   if (isBoss() && parts[0] === "arbeitszeiten") return viewTrainingSetup();
   if (isBoss() && parts[0] === "ferien") return viewTrainingHolidays();
+  if (parts[0] === "plan") return viewTrainingPlan();
   return viewTrainingWeek();
+}
+
+/* Allgemeiner Wochenplan je Person, nur zum Lesen: für alle in der Gruppe */
+async function viewTrainingPlan() {
+  const { groups, ferien } = await api("GET", "/api/ausbildung/plan");
+  const me = state.me.id, span = (x) => (x.start_date === x.end_date ? fmtDate(x.start_date) : `${fmtDate(x.start_date)} – ${fmtDate(x.end_date)}`);
+  app.innerHTML = `
+    <h1>Ausbildung</h1>${trainingTabs("plan")}
+    ${groups.map((g) => `<div class="card"><h2>${esc(g.name)}</h2>
+      <p class="muted small">So sieht die Woche im Allgemeinen aus. Einzelne Tage können nach einem Tausch, bei Ersatz oder Abwesenheit anders sein; das steht unter „Einzelne Woche“.</p>
+      <div class="table-wrap"><table><thead><tr><th>Person</th>${WORKDAYS.map((k, i) => `<th>${DAYNAMES[i]}</th>`).join("")}</tr></thead><tbody>
+        ${g.persons.map((p) => (p.plans.length ? p.plans.map((x) => `<tr><td><span class="${p.user_id === me ? "tp-me" : ""}">${esc(p.display_name)}</span>${x.future ? `<div class="small muted">ab ${esc(fmtDate(x.valid_from))}</div>` : ""}</td>
+          ${WORKDAYS.map((k) => `<td class="small">${planDayCell(x.days[k], isLate(g, k, p), g.long_until)}</td>`).join("")}</tr>`).join("")
+          : `<tr><td><span class="${p.user_id === me ? "tp-me" : ""}">${esc(p.display_name)}</span></td><td colspan="5" class="muted">noch kein Plan eingetragen</td></tr>`)).join("")}</tbody></table></div>
+      ${g.school_days.length ? `<h2>Weitere Schultage für alle</h2><ul>${g.school_days.map((x) => `<li><b>${esc(dayLong(x.day))}</b>, ${esc(x.von)}–${esc(x.bis)} Uhr${x.name ? `: ${esc(x.name)}` : ""}</li>`).join("")}</ul>` : ""}</div>`).join("")
+      || `<div class="card"><p class="muted">Noch kein Plan eingetragen.</p></div>`}
+    ${ferien.length ? `<div class="card"><h2>Nächste Schulferien</h2><ul>${ferien.map((x) => `<li>${esc(x.name)}: ${esc(span(x))}</li>`).join("")}</ul></div>` : ""}`;
 }
 
 async function viewTrainingWeek() {
@@ -3648,8 +3667,8 @@ async function viewTrainingWeek() {
       <a class="btn" href="#/ausbildung?woche=${addDays(w.monday, 7)}" aria-label="Nächste Woche">›</a>
       <a class="btn" href="#/ausbildung">Heute</a></div>
     ${w.groups.length ? w.groups.map((g) => `<div class="card"><h2>${esc(g.name)}</h2><div class="table-wrap"><table class="tplan">
-      <thead><tr><th></th>${w.days.map((d) => `<th class="${d.date === today ? "today" : ""}">${esc(dayShort(d.date))}
-        ${d.holiday || d.special ? `<div>${esc(d.holiday || d.special)}</div>` : d.ferien ? `<div>${esc(d.ferien)}</div>` : ""}</th>`).join("")}</tr></thead>
+      <thead><tr><th></th>${w.days.map((d, i) => `<th class="${d.date === today ? "today" : ""}">${esc(dayShort(d.date))}
+        ${d.holiday || d.special ? `<div>${esc(d.holiday || d.special)}</div>` : g.school_days[i] ? `<div>${esc(g.school_days[i])}</div>` : d.ferien ? `<div>${esc(d.ferien)}</div>` : ""}</th>`).join("")}</tr></thead>
       <tbody>${g.rows.map((r) => `<tr><td class="${r.user_id === me ? "tp-me" : ""}">${esc(r.name)}</td>${r.cells.map((c) => cell(c, g)).join("")}</tr>`).join("")
         || `<tr><td colspan="6" class="muted">In dieser Woche gilt noch kein Plan.</td></tr>`}</tbody>
       ${g.long_until ? `<tfoot><tr><td><b>Langer Tag</b><div class="muted small">bis ${esc(g.long_until)} Uhr</div></td>${g.long.map((l, i) => longCell(g, l, i)).join("")}</tr></tfoot>` : ""}
@@ -3904,16 +3923,43 @@ async function viewTrainingSetup() {
 }
 
 async function viewTrainingHolidays() {
-  const { ferien } = await api("GET", "/api/ausbildung/setup");
+  const { ferien, groups, school_days: extra, ferien_bis } = await api("GET", "/api/ausbildung/setup");
+  const withPlan = groups.filter((g) => g.plans.length);
   app.innerHTML = `
     <h1>Ausbildung</h1>${trainingTabs("ferien")}
     <div class="card"><div class="row"><h2 style="margin:0">Schulferien</h2><span class="spacer"></span><button class="primary" id="add">+ Ferien</button></div>
       <p class="muted small">In diesen Zeiten sind die Auszubildenden auch an ihren Schultagen in der Kanzlei. Fällt die Schule an einem einzelnen Tag
-        für alle aus, tragen Sie ihn hier ebenfalls ein.</p>
+        für alle aus, tragen Sie ihn hier ebenfalls ein. Die Ferien in Nordrhein-Westfalen sind bis zum ${esc(fmtDate(ferien_bis))} schon eingetragen.
+        Bewegliche Ferientage legt jede Schule selbst fest, sie fehlen deshalb.</p>
       ${ferien.length ? `<table><thead><tr><th>Bezeichnung</th><th>von</th><th>bis</th><th></th></tr></thead><tbody>${ferien.map((x) => `<tr>
-        <td><b>${esc(x.name)}</b></td><td>${esc(dayLong(x.start_date))}</td><td>${esc(dayLong(x.end_date))}</td>
+        <td><b>${esc(x.name)}</b>${x.source === "nrw" ? ` <span class="badge">NRW</span>` : ""}</td><td>${esc(dayLong(x.start_date))}</td><td>${esc(dayLong(x.end_date))}</td>
         <td style="white-space:nowrap"><button class="link" data-edit="${x.id}">bearbeiten</button><button class="link danger" data-del="${x.id}">entfernen</button></td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted">Noch keine Ferien eingetragen.</p>`}</div>`;
+        : `<p class="muted">Noch keine Ferien eingetragen.</p>`}</div>
+    <div class="card"><div class="row"><h2 style="margin:0">Weitere Schultage für alle</h2><span class="spacer"></span>${withPlan.length ? `<button class="primary" id="addday">+ Schultag</button>` : ""}</div>
+      <p class="muted small">An diesen Tagen ist die ganze Gruppe in der Schule, zusätzlich zu den Schultagen im Wochenplan und auch in den Ferien. Einen langen Tag gibt es dann nicht.</p>
+      ${extra.length ? `<table><thead><tr><th>Tag</th><th>Uhrzeit</th><th>zählt</th><th>Bezeichnung</th>${withPlan.length > 1 ? "<th>Gruppe</th>" : ""}<th></th></tr></thead><tbody>${extra.map((x) => `<tr>
+        <td><b>${esc(dayLong(x.day))}</b></td><td>${esc(x.von)}–${esc(x.bis)}</td><td>${fmtMin(x.minutes)} Std.</td><td>${esc(x.name || "")}</td>${withPlan.length > 1 ? `<td>${esc(x.group_name)}</td>` : ""}
+        <td><button class="link danger" data-delday="${x.id}">entfernen</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">${withPlan.length ? "Keine weiteren Schultage eingetragen." : "Bitte zuerst unter „Arbeitszeiten“ eine Gruppe einrichten."}</p>`}</div>`;
+  if ($("#addday")) $("#addday").onclick = () => openDialog({
+    title: "Schultag für alle eintragen",
+    body: `${withPlan.length > 1 ? `<label>Gruppe<select name="group">${withPlan.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select></label>` : ""}
+      <label>Datum<input type="date" name="day" required></label>
+      <label>Bezeichnung (optional)<input name="name" maxlength="100" placeholder="z. B. Prüfungsvorbereitung"></label>
+      <div class="tp-times" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label>von<input type="time" name="von" required></label><label>bis<input type="time" name="bis" required></label>
+        <label>zählt (Std.)<input name="mins" inputmode="decimal" placeholder="ganze Zeit"></label></div>
+      <p class="muted small">„zählt (Std.)“ sind die Stunden, die der Tag als Arbeitszeit zählt. Alle in der Gruppe werden benachrichtigt.</p>`,
+    onSubmit: async (f) => {
+      if (!f.day.value || !f.von.value || !f.bis.value) throw new Error("Bitte Datum, „von“ und „bis“ eintragen.");
+      await api("POST", "/api/ausbildung/schultage", { group_id: f.group ? +f.group.value : withPlan[0].id, day: f.day.value, name: f.name.value.trim() || null,
+        von: f.von.value, bis: f.bis.value, minutes: f.mins.value.trim() ? parseHours(f.mins.value) : null });
+      toast("Gespeichert."); viewTrainingHolidays();
+    },
+  });
+  $$("[data-delday]").forEach((b) => b.onclick = async () => {
+    try { await api("DELETE", `/api/ausbildung/schultage/${b.dataset.delday}`); toast("Entfernt."); } catch (e) { toast(e.message, "error"); }
+    viewTrainingHolidays();
+  });
   const dialog = (x) => openDialog({
     title: x ? "Ferien bearbeiten" : "Ferien eintragen",
     body: `<label>Bezeichnung<input name="name" required value="${esc(x?.name || "")}" placeholder="z. B. Osterferien 2027"></label>

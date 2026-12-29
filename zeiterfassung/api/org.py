@@ -238,7 +238,7 @@ def delete_group(gid: int, user: CurrentUser = Depends(partner_or_admin),
             raise HTTPException(409, "Für diese Gruppe gibt es einen Arbeitszeitplan (Ausbildung). "
                                      "Beim Löschen gingen die Sollzeiten verloren. Bitte die Gruppe "
                                      "behalten oder zuerst die Pläne entfernen.")
-        for t in ("long_day_swaps", "long_day_overrides", "long_day_gap_notices"):
+        for t in ("long_day_swaps", "long_day_overrides", "long_day_gap_notices", "extra_school_days"):
             c.execute(f"DELETE FROM {t} WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM check_rules WHERE group_id = ?", (gid,))
         c.execute("DELETE FROM org_group_members WHERE group_id = ?", (gid,))

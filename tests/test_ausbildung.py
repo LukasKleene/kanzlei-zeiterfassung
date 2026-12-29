@@ -124,6 +124,7 @@ def test_school_counts_as_work_in_week(azubis, monkeypatch):
     start = today - timedelta(days=today.weekday() + 7)
     with azubis["db"].tx() as c:
         c.execute("DELETE FROM special_days")
+        c.execute("DELETE FROM school_holidays")
         from zeiterfassung.holidays import holiday_name
         c.execute("UPDATE azubi_group_plans SET valid_from = '2020-01-06'")
         c.execute("UPDATE azubi_person_plans SET valid_from = '2020-01-06'")
@@ -497,3 +498,90 @@ def test_all_group_members_see_but_cannot_change(azubis, make_user):
     # außerhalb der Gruppe: weder sehen noch anfragen
     assert azubis["otto"].get("/api/ausbildung/woche").json()["groups"] == []
     assert azubis["otto"].post("/api/ausbildung/tausch", ask).status_code == 403
+
+
+def test_members_see_general_plan(azubis, make_user):
+    neu, n = make_user("neu", group_ids=[azubis["gid"]])
+    for api in (azubis["anna"], neu, azubis["chef"]):
+        g = api.get("/api/ausbildung/plan").json()["groups"][0]
+        who = {p["user_id"]: p for p in g["persons"]}
+        days = who[azubis["a"]]["plans"][0]["days"]
+        assert days["tue"]["school_von"] == "08:00" and days["thu"]["bis"] == "18:00"
+        assert who[azubis["b"]]["plans"][0]["days"]["tue"]["bis"] == "18:00"     # noch Vorgabe
+        assert who[n]["plans"] == [] and g["long_until"] == "18:00"
+    assert "weekly_minutes" not in neu.get("/api/ausbildung/plan").text
+    assert azubis["otto"].get("/api/ausbildung/plan").json()["groups"] == []
+    # nächster Stand steht mit Datum daneben
+    azubis["admin"].put(f"/api/ausbildung/persons/{azubis['a']}/plan", {
+        "group_id": azubis["gid"], "valid_from": day(0), "days": SCHOOL})
+    g = neu.get("/api/ausbildung/plan").json()["groups"][0]
+    plans = next(p for p in g["persons"] if p["user_id"] == azubis["a"])["plans"]
+    assert [p["future"] for p in plans] == [False, True] and plans[1]["valid_from"] == day(0)
+
+
+def test_school_day_for_everyone(azubis):
+    admin, anna, chef, a, b, gid = (azubis[k] for k in ("admin", "anna", "chef", "a", "b", "gid"))
+    sid = anna.post("/api/ausbildung/tausch", {"group_id": gid, "give_day": day(0),
+                                               "partner_id": b}).json()["id"]
+    body = {"group_id": gid, "day": day(0), "name": "Prüfungstag", "von": "08:00", "bis": "14:00"}
+    assert anna.post("/api/ausbildung/schultage", body).status_code == 403
+    # auch in den Ferien
+    admin.post("/api/ausbildung/ferien", {"name": "Ferien", "start_date": day(0), "end_date": day(1)})
+    r = admin.post("/api/ausbildung/schultage", body)
+    assert r.status_code == 200, r.text
+    assert admin.post("/api/ausbildung/schultage", body).status_code == 409
+    with azubis["db"].conn() as c:
+        for u in (a, b):
+            k = Calculator(c, u)
+            assert k.at_school(MON) and k.fixed_window(MON) is None and k.school_minutes(MON) == 360
+            assert k.day_base(MON) == 480
+            assert not k.at_school(MON + timedelta(days=7))
+        assert c.execute("SELECT status FROM long_day_swaps WHERE id = ?", (sid,)).fetchone()[0] == "hinfaellig"
+    w = anna.get(f"/api/ausbildung/woche?woche={day(0)}").json()["groups"][0]
+    assert w["long"][0] is None and w["school_days"][0] == "Prüfungstag"
+    assert all(x["cells"][0]["kind"] == "schule" for x in w["rows"])
+    assert any("Schultag für alle" in t for t in titles(anna))
+    assert not [t for t in titles(chef) if "nicht besetzt" in t]
+    assert anna.get("/api/ausbildung/plan").json()["groups"][0]["school_days"][0]["day"] == day(0)
+    for bad in ({"day": day(5)}, {"day": f"{Y}-12-25"}, {"day": day(1), "bis": "07:00"}):
+        assert admin.post("/api/ausbildung/schultage", body | bad).status_code == 400
+    r = admin.delete(f"/api/ausbildung/schultage/{r.json()['id']}")
+    assert r.status_code == 200 and any("entfällt" in t for t in titles(anna))
+    with azubis["db"].conn() as c:
+        assert Calculator(c, a).fixed_window(MON) == (570, 1080)
+
+
+def test_nrw_holidays(app, admin_api):
+    from zeiterfassung import schulferien as sf
+    db = app.state.db
+
+    def fill(today, *manual, lock=None):
+        with db.tx() as c:
+            c.execute("DELETE FROM school_holidays")
+            c.execute("DELETE FROM school_holidays_auto")
+            c.execute("DELETE FROM period_locks")
+            if lock:
+                c.execute("INSERT INTO period_locks (month, locked_at) VALUES (?, 'x')", (lock,))
+            c.executemany("INSERT INTO school_holidays (name, start_date, end_date) VALUES ('eigene', ?, ?)",
+                          manual)
+            sf.add_missing(c, date.fromisoformat(today))
+            assert sf.add_missing(c, date.fromisoformat(today)) == 0       # nur einmal
+            return [(r["name"], r["start_date"], r["end_date"]) for r in c.execute(
+                "SELECT * FROM school_holidays ORDER BY start_date")]
+    rows = fill("2026-12-29")
+    assert len(rows) == len(sf.NRW) and rows[0] == ("Weihnachtsferien 2026/27", "2026-12-23", "2027-01-06")
+    assert all(s <= e for _, s, e in sf.NRW) and [n[1] for n in sf.NRW] == sorted(n[1] for n in sf.NRW)
+    assert fill("2027-04-04")[0][0] == "Pfingstferien 2027"                # vergangene nicht
+    # von Hand eingetragen: nicht doppelt; ein einzelner Tag lässt den Rest dazukommen
+    rows = fill("2026-12-29", ("2026-12-23", "2027-01-05"), ("2027-03-24", "2027-03-24"))
+    assert rows[0] == ("eigene", "2026-12-23", "2027-01-05") and rows[1:4] == [
+        ("Osterferien 2027", "2027-03-22", "2027-03-23"), ("eigene", "2027-03-24", "2027-03-24"),
+        ("Osterferien 2027", "2027-03-25", "2027-04-03")]
+    # abgeschlossener Dezember bleibt unberührt
+    assert fill("2027-01-02", lock="2026-12")[0][1:] == ("2027-01-01", "2027-01-06")
+    # entfernte Ferien kommen nicht wieder
+    first = admin_api.get("/api/ausbildung/setup").json()["ferien"][1]
+    assert first["source"] == "nrw"
+    assert admin_api.delete(f"/api/ausbildung/ferien/{first['id']}").status_code == 200
+    with db.tx() as c:
+        assert sf.add_missing(c, date(2027, 1, 2)) == 0

@@ -58,6 +58,8 @@ class Team:
             self.overrides.setdefault(r["day"], []).append(r["user_id"])
         self.plans = [group_plan_dict(r) for r in conn.execute(
             "SELECT * FROM azubi_group_plans WHERE group_id = ? ORDER BY valid_from", (group_id,))]
+        self.school_days = {r["day"]: r["name"] or "Schultag" for r in conn.execute(
+            "SELECT day, name FROM extra_school_days WHERE group_id = ?", (group_id,))}
         self._abs: dict[int, list] = {}
 
     def group_plan(self, d: date) -> dict | None:
@@ -81,8 +83,8 @@ class Team:
         return calc.plan_day(d, long) if pr and pr[0]["group_id"] == self.gid else None
 
     def needed(self, d: date) -> bool:
-        """Mo–Fr, kein Feiertag, kein (halber) Sondertag, Plan gilt schon."""
-        return (d.weekday() < 5 and not holiday_name(d)
+        """Mo–Fr, kein Feiertag, kein (halber) Sondertag, kein Schultag für alle, Plan gilt schon."""
+        return (d.weekday() < 5 and not holiday_name(d) and d.isoformat() not in self.school_days
                 and self.specials.get(d.isoformat(), 1) >= 1 and self.group_plan(d) is not None)
 
     def assigned(self, d: date) -> list[int]:
