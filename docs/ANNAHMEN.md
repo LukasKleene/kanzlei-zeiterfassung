@@ -790,12 +790,19 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     - Bei vergangenem genehmigtem Urlaub steht unter Mein Urlaub, dass nur Partner oder Verwaltung
       ihn stornieren können. Die Regel selbst (Nr. 35) ist unverändert.
 
-## Arbeitszeiten der Auszubildenden (0.2.68)
+## Arbeitszeiten der Auszubildenden (0.2.68, eigene Zeiten je Person 0.2.70)
 
 140. **Plan je Gruppe und Person** (Wunsch Alexander 29.12.2026) unter *Ausbildung*. Partner und
-    Verwaltung tragen alles selbst ein: Wochenstunden, Uhrzeiten und Pausen für einen normalen Tag,
-    den langen Tag und Schultage in den Ferien, die Schultage je Person mit den angerechneten
-    Stunden sowie die Schulferien. Fest eingebaute Werte gibt es nicht.
+    Verwaltung tragen alles selbst ein. Fest eingebaute Werte gibt es nicht.
+    - **Jede Person hat ihren eigenen Wochenplan** (Wunsch Alexander 29.12.2026, 0.2.70): für jeden
+      Wochentag, von wann bis wann sie in der Schule und in der Kanzlei ist, dazu die Kanzleizeiten
+      an ihren Schultagen in den Ferien. Diese Zeiten gelten, auch am langen Tag.
+    - Für die Gruppe stehen Wochenstunden, wer an welchem Wochentag lange bleibt, und Vorgaben für
+      einen normalen und einen langen Tag. **Annahme:** Die Vorgaben gelten nur, bis für eine Person
+      eigene Zeiten eingetragen sind, und an Tagen, an denen nach Tausch oder Ersatz jemand anderes
+      lange bleibt als sonst: Wer übernimmt, hat dann die Zeiten des langen Tages, wer abgibt, die
+      des normalen. Neben der Schule ändert sich nur das Ende.
+    - Die angerechneten Schulstunden sind eintragbar; leer zählt die ganze Schulzeit.
     - **Schulzeit zählt als Arbeitszeit** mit den eingetragenen Stunden, ohne Stempeln, nicht an
       Feiertagen und nicht in den Ferien. Ob die Stunden § 15 BBiG entsprechen, prüft die Kanzlei.
     - **In den Schulferien** sind ganze und halbe Schultage Kanzleitage. Die langen Tage bleiben
@@ -810,7 +817,8 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
       an halben ab dem eingetragenen Beginn.
 141. **Langer Tag:** Montag bis Freitag je eine Person, nicht an Feiertagen und Sondertagen. Fehlt sie
     in der letzten Stunde, meldet das Programm Partnern und Verwaltung den unbesetzten Tag, und sie
-    bestimmen Ersatz. Beim Urlaubsantrag ist es ein Problempunkt. Automatisch eingeteilt wird
+    bestimmen Ersatz. Enden ihre eigenen Zeiten vor dem Ende des langen Tages, steht das im
+    Wochenplan und unter Arbeitszeiten, ohne Nachricht. Beim Urlaubsantrag ist es ein Problempunkt. Automatisch eingeteilt wird
     niemand.
 142. **Tausch:** Tag gegen Tag oder Übernahme ohne Gegentag. Er gilt, sobald die andere Person
     bestätigt; die Partner werden nur informiert. Angeboten wird nur, wer an dem Tag am Abend da

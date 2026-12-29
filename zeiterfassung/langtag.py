@@ -15,7 +15,7 @@ from .calc import Calculator
 from .holidays import holiday_name
 from .notify import notify, partner_ids, resolve
 from .timeutil import local_today, now_utc, to_db
-from .zeitfenster import absence_span, is_legacy_half, overlaps
+from .zeitfenster import absence_span, hm, is_legacy_half, overlaps
 
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 NOTICE_DAYS = 366                 # so weit im Voraus werden Lücken gemeldet
@@ -67,13 +67,14 @@ class Team:
                 (uid,)).fetchall()
         return self._abs[uid]
 
-    def person(self, uid: int, d: date) -> PlanDay | None:
-        """Plan der Person am Tag d, sofern sie in dieser Gruppe und beschäftigt ist."""
+    def person(self, uid: int, d: date, long: bool | None = None) -> PlanDay | None:
+        """Plan der Person am Tag d, sofern sie in dieser Gruppe und beschäftigt ist.
+        `long`: angenommen, sie bliebe an dem Tag lange."""
         calc = self.calcs.get(uid)
         if calc is None or not calc._employed(d):
             return None
         pr = calc.plans.pair(d)
-        return calc.plan_day(d) if pr and pr[0]["group_id"] == self.gid else None
+        return calc.plan_day(d, long) if pr and pr[0]["group_id"] == self.gid else None
 
     def needed(self, d: date) -> bool:
         """Mo–Fr, kein Feiertag, kein (halber) Sondertag, Plan gilt schon."""
@@ -87,12 +88,16 @@ class Team:
 
     def unable(self, uid: int, d: date) -> str | None:
         """Warum kann die Person am Tag d nicht lange bleiben? None = sie kann."""
-        p = self.person(uid, d)
+        p = self.person(uid, d, True)
         if p is None:
             return "nicht im Plan"
         if p.window is None:
             return "Berufsschule" if p.kind == "schule" else "frei"
-        return "abwesend" if misses_evening(p, self.absences(uid), d) else None
+        if misses_evening(p, self.absences(uid), d):
+            return "abwesend"
+        if p.window[1] < hm(self.group_plan(d)["long"]["bis"]):
+            return f"laut Plan nur bis {p.times['bis']} Uhr da"
+        return None
 
     def gap(self, d: date) -> dict | None:
         """Ist der lange Tag unbesetzt? {"reason", "user_id", "name"} oder None."""

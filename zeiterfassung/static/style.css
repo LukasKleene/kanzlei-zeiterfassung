@@ -369,5 +369,10 @@ table.tplan tfoot td { background: color-mix(in srgb, var(--brand-2) 7%, transpa
 .tp-line { display: flex; align-items: center; gap: .6rem; margin-bottom: .4rem; }
 .tp-line > span { width: 2rem; font-weight: 600; color: var(--text); }
 .tp-line > select { margin: 0; flex: 1; }
+.tp-row { display: grid; grid-template-columns: 6rem repeat(3, minmax(0, 1fr)); gap: 0 .6rem; align-items: center; }
+.tp-row[hidden] { display: none; }
+.tp-row > b { font-size: .85rem; }
+.tp-row input { min-width: 0; }
+.tp-line > .tp-sum { width: 5rem; text-align: right; font-weight: 400; }
 .tp-day { border-top: 1px solid var(--line); padding-top: .5rem; }
-@media (max-width: 640px) { .tp-times { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .tp-times { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tp-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tp-row > b { grid-column: 1 / -1; } }

@@ -158,7 +158,7 @@ class Calculator:
         }
 
     # ------------------------------------------------------------- Bausteine
-    def plan_day(self, d: date):
+    def plan_day(self, d: date, long: bool | None = None):
         """Tag laut Ausbildungsplan (ausbildung.PlanDay) oder None, wenn keiner gilt. Ein
         Sollzeit-Modell, das nach dem Personenplan beginnt, beendet ihn."""
         pr = self.plans.pair(d)
@@ -167,7 +167,7 @@ class Calculator:
         iso = d.isoformat()
         if any(pr[1]["valid_from"] < s["valid_from"] <= iso for s in self.schedules):
             return None
-        return self.plans.day(d)
+        return self.plans.day(d, long=long)
 
     def at_school(self, d: date) -> bool:
         """Ganzer Berufsschultag: nicht in der Kanzlei (außer in den Schulferien)."""
