@@ -33,6 +33,8 @@
   Eintrag „Korrigieren“ – eine Begründung ist freiwillig. Die Änderung wird protokolliert.
 - **Meine Zeiten**: Monatsübersicht mit Zeiten, Pausen, Wochensummen (Soll, Ist, Plus/Minus) und Hinweisen nach dem
   Arbeitszeitgesetz; „PDF herunterladen“ erzeugt einen einseitigen Nachweis.
+- **Meine Sollzeit** (auf der Startseite unter „Diese Woche“ und in „Meine Zeiten“): eigene
+  Wochenstunden, Arbeitstage und feste Zeiten, dazu frühere und künftige Sollzeiten. Nur zum Ansehen.
 
 ## 3. Partner
 
