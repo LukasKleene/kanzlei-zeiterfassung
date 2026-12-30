@@ -7,7 +7,8 @@ Begriffe:
   Urlaubstag    – Arbeitstag innerhalb eines Urlaubs. Urlaubstage werden in Arbeitstagen der
                   jeweiligen Person gezählt (Teilzeit an 3 Tagen: Mo–Fr Urlaub = 3 Tage).
   Anspruch      – Urlaubstage pro Jahr laut Sollzeit-Modell, anteilig je voller
-                  Beschäftigungsmonat (1/12), auf halbe Tage aufgerundet.
+                  Beschäftigungsmonat (1/12), ohne Rundung (seit 0.2.79). Angezeigt
+                  werden bis zu zwei Nachkommastellen, gerechnet wird mit dem genauen Wert.
   Übertrag      – Rest aus dem Vorjahr. Er wird zuerst verbraucht und verfällt am Stichtag
                   (Einstellung „urlaub_verfall_stichtag“, Standard 31.03.), soweit er bis dahin
                   nicht genommen ist – aber nur, wenn ein Partner die Person auf den Verfall
@@ -17,7 +18,6 @@ Begriffe:
 from __future__ import annotations
 
 import json
-import math
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -63,7 +63,8 @@ def fmt_d(d: date | str) -> str:
 
 def fmt_days(x: float) -> str:
     """1.0 -> '1', 0.5 -> '0,5', 0.5625 -> '0,56' (stundenweise Abwesenheit)"""
-    return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
+    s = f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    return "0" if s == "-0" else s
 
 
 def fmt_ranges(dates: list[date]) -> str:
@@ -87,8 +88,14 @@ def hm_minutes(s: str) -> int:
     return int(s[:2]) * 60 + int(s[3:5])
 
 
-def round_up_half(x: float) -> float:
-    return math.ceil(round(x * 2, 6)) / 2
+def clean(x: float) -> float:
+    """Entfernt nur Rechenreste der Gleitkommazahlen (z. B. -1e-16), rundet fachlich nicht."""
+    return round(x, 6) + 0.0
+
+
+def max_two_decimals(x: float) -> bool:
+    """Eingaben in Tagen: höchstens zwei Nachkommastellen (so viele werden auch angezeigt)."""
+    return abs(round(x, 2) - x) < 1e-9
 
 
 class Person:
@@ -178,9 +185,13 @@ class Person:
             f"AND type_code IN ({q})", (self.id, *SICK_TYPES)).fetchall()
 
     # ------------------------------------------------------------ Anspruch
-    def entitlement(self, year: int) -> tuple[float, list[dict]]:
+    def entitlement(self, year: int, *, start_week: bool = False) -> tuple[float, list[dict]]:
         """Anspruch laut Sollzeit-Modellen: je voll beschäftigtem Kalendermonat 1/12 der
-        Urlaubstage des dann gültigen Modells, auf halbe Tage aufgerundet (§ 5 BUrlG)."""
+        Urlaubstage des dann gültigen Modells, genau und ohne Rundung (Wunsch vom 30.12.2026).
+
+        Monate, die vor dem ersten Modell enden, zählen nicht – auch wenn dessen Startwoche in
+        sie hineinreicht (für das Wochensoll gilt es dort schon; Modell ab Di 01.12. → Mo 30.11.
+        darf nicht den ganzen November bringen). start_week=True: Zählung bis 0.2.78."""
         total, detail = 0.0, []
         for m in range(1, 13):
             first = date(year, m, 1)
@@ -188,10 +199,13 @@ class Person:
             if not (self.calc._employed(first) and self.calc._employed(last)):
                 continue
             sched = self.calc.schedule_for(first) or self.calc.schedule_for(last)
+            if (not start_week and self.calc.schedules
+                    and last.isoformat() < self.calc.schedules[0]["valid_from"]):
+                sched = None
             per_year = (sched["vacation_days_per_year"] if sched else None) or 0
-            total += per_year / 12
+            total += per_year
             detail.append({"month": m, "days_per_year": per_year})
-        return round_up_half(total), detail
+        return clean(total / 12), detail
 
     def tracking_year(self) -> int:
         return int(self.user["tracking_start"][:4])
@@ -300,21 +314,21 @@ class Person:
             "entitlement_base": base,
             "entitlement_months": detail,
             "adjustments": adj,
-            "entitlement": entitlement,
-            "carried_over": carry_in,
+            "entitlement": clean(entitlement),
+            "carried_over": clean(carry_in),
             "carryover_expires": expiry.isoformat() if expiry and carry_in else None,
             "expiry_date": possible_expiry.isoformat() if possible_expiry else None,
             "expiry_notice": notice["decision"] if notice else None,
-            "carryover_used": carry_used,
-            "carryover_expired": expired,
-            "carryover_will_expire": will_expire,
+            "carryover_used": clean(carry_used),
+            "carryover_expired": clean(expired),
+            "carryover_will_expire": clean(will_expire),
             "already_taken_before": bg,
             "taken": taken + bg,
             "planned": planned,
             "pending": pending,
-            "available": carry_left + n_left,
-            "rest_end_of_year": rest_end,
-            "overdrawn": n_left < -1e-9,
+            "available": clean(carry_left + n_left),
+            "rest_end_of_year": clean(rest_end),
+            "overdrawn": n_left < -0.005,        # weniger wäre in der Anzeige „0 Tage“
             "shortfall": max(0.0, -n_left),
         }
         if extra is None:

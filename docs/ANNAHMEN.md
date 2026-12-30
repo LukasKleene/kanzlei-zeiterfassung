@@ -71,7 +71,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     Urlaub kostet 5 Tage, auch bei Teilzeit. Der Jahresanspruch wird deshalb in 5-Tage-Wochen
     angegeben (z. B. 30 Tage). Ein Tag zählt als ganzer Urlaubstag und mindert das Wochensoll um 1/5.
 23. **Anspruch anteilig**: Je vollem Kalendermonat der Beschäftigung 1/12 des Jahresanspruchs
-    des dann gültigen Sollzeit-Modells, auf halbe Tage aufgerundet. Bei einem Wechsel in Teilzeit
+    des dann gültigen Sollzeit-Modells, ohne Rundung (siehe 156). Bei einem Wechsel in Teilzeit
     während des Jahres wird also anteilig gerechnet; bereits erworbene Tage werden nicht umgerechnet.
     Sonderfälle (z. B. voller Anspruch bei Austritt in der zweiten Jahreshälfte, § 5 BUrlG;
     Zusatzurlaub bei Schwerbehinderung) trägt man als **Abweichung** am Urlaubskonto ein.
@@ -926,3 +926,17 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      freien Tagen deshalb ein Minus in Höhe des Durchschnitts. Urlaub, Krankheit, Feiertag und
      Überstundenabbau mindern das Tagessoll. Der laufende Tag zeigt bis zum Erreichen des Solls nur
      die offene Zeit. Fehlt das Ende, bleibt der Tag und die weitere Wochensumme leer.
+
+## Urlaubsanspruch ohne Rundung (0.2.79)
+
+156. **Urlaubsanspruch genau** (Wunsch Alexander 30.12.2026): Der Anspruch wird nicht mehr auf halbe
+     Tage aufgerundet. Gerechnet wird mit dem genauen Wert, angezeigt werden bis zu zwei
+     Nachkommastellen (28 Tage/Jahr, 7 volle Monate = 16,33 statt bisher 16,5). Bei Urlaub-Start und
+     Abweichungen am Urlaubskonto sind zwei Nachkommastellen erlaubt. **Annahmen:** Das gilt auch
+     rückwirkend und damit für den Übertrag. Die Korrekturen aus dem Urlaub-Start, die gegen den
+     gerundeten Wert gebucht waren, rechnet das Update einmalig um (im Änderungsprotokoll); ein mit
+     der bisherigen Liste abgeglichener Stand „noch offen“ bleibt gleich. Die Aufrundung von
+     Bruchteilen ab einem halben Tag nach § 5 Abs. 2 BUrlG (Teilurlaub bei Ein-/Austritt) nimmt das
+     Programm nicht vor; bei Bedarf als Abweichung eintragen.
+     Mitkorrigiert: Beginnt das erste Sollzeit-Modell in einer Woche, die in den Vormonat reicht
+     (Di 01.12.2026, Woche ab Mo 30.11.), zählte seit 0.2.39 der ganze Vormonat zum Anspruch mit.

@@ -744,8 +744,26 @@ def migrate(path: Path | str) -> None:
                 conn.execute("COMMIT")
             for k, v in DEFAULT_SETTINGS.items():
                 conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+            _remove_vacation_rounding(conn)
         finally:
             conn.close()
+
+
+def _remove_vacation_rounding(conn: sqlite3.Connection) -> None:
+    """Einmalige Umrechnung (0.2.79). Braucht die Urlaubsberechnung und damit das fertige Schema,
+    läuft deshalb nach allen SQL-Migrationen; auch nach dem Einspielen einer alten Sicherung."""
+    key = "urlaub_ohne_rundung"
+    if get_setting(conn, key):
+        return
+    from .urlaub_start import remove_rounding
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        remove_rounding(conn)
+        conn.execute("INSERT INTO settings(key, value) VALUES (?, '1')", (key,))
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 def _split_sql(script: str) -> list[str]:

@@ -68,9 +68,9 @@ def test_deviation_booked_only_on_request(admin_api, make_user):
     assert st["open_at_start"] == 10 and st["taken_before"] == 21
 
 
-def test_half_days_and_rights(admin_api, make_user):
+def test_two_decimals_and_rights(admin_api, make_user):
     api, uid = make_user("mia")
-    r = _save(admin_api, [{"user_id": uid, "days_per_year": 30, "carry": 1.3, "taken": 0}])
+    r = _save(admin_api, [{"user_id": uid, "days_per_year": 30, "carry": 1.333, "taken": 0}])
     assert r.status_code == 400
     assert api.get("/api/vacation/start").status_code == 403
     r = _save(api, [{"user_id": uid, "days_per_year": 30, "taken": 0}])
