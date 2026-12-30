@@ -112,16 +112,7 @@ class BackupManager:
             # Erst lokal in eine Hilfsdatei sichern und dann kopieren: SQLite auf
             # Netzlaufwerken ist unzuverlässig, eine fertige Datei kopieren dagegen nicht.
             tmp = self.data_dir / f".sicherung-{os.getpid()}.tmp"
-            tmp.unlink(missing_ok=True)
-            src = sqlite3.connect(str(self.db_path), timeout=30)
-            dst = sqlite3.connect(str(tmp))
-            try:
-                src.backup(dst)   # konsistente Kopie, auch während der Server läuft
-                dst.execute("PRAGMA journal_mode = DELETE")   # eine einzige, eigenständige Datei
-                _strip_secrets(dst)
-            finally:
-                dst.close()
-                src.close()
+            _snapshot(self.db_path, tmp, _strip_secrets)
             part = target.with_name(target.name + ".teil")
             with open(tmp, "rb") as fi, open(part, "wb") as fo:
                 while chunk := fi.read(1024 * 1024):
@@ -202,17 +193,9 @@ class BackupManager:
             try:
                 validate_backup(tmp)
                 before = self._backup("vor-wiederherstellung")
-                src = sqlite3.connect(str(tmp))
-                dst = sqlite3.connect(str(self.db_path), timeout=30)
-                try:
-                    src.backup(dst)
-                finally:
-                    dst.close()
-                    src.close()
+                _copy_db(tmp, self.db_path)
             finally:
-                tmp.unlink(missing_ok=True)
-                for suffix in ("-journal", "-wal", "-shm"):
-                    Path(str(tmp) + suffix).unlink(missing_ok=True)
+                _remove_db(tmp)
         # Ältere Sicherung: Datenbank auf den aktuellen Programmstand bringen
         from .db import migrate
         migrate(self.db_path)
@@ -222,18 +205,91 @@ class BackupManager:
             after_restore()
         return before
 
+    # ------------------------------------------------------------ Umzug auf einen anderen Rechner
+    def export_all(self, password: str) -> bytes:
+        """Gesamter Datenbestand samt Zugangsdaten als verschlüsselte Umzugsdatei."""
+        from .umzug import encrypt
+        with _lock:
+            tmp = self.data_dir / f".umzug-{os.getpid()}.tmp"
+            try:
+                _snapshot(self.db_path, tmp, _strip_web_sessions)
+                data = tmp.read_bytes()
+            finally:
+                _remove_db(tmp)
+        return encrypt(data, password)
+
+    def import_all(self, blob: bytes, password: str, after_import=None) -> Path:
+        """Ersetzt den gesamten Datenbestand durch die Umzugsdatei. Vorher wird der aktuelle
+        Stand gesichert; gibt diese Sicherung zurück. Es gelten danach nur noch die Konten,
+        Passwörter und Uhr-Symbole aus der Datei."""
+        from .db import migrate
+        from .umzug import decrypt
+        data = decrypt(blob, password)
+        with _lock:
+            tmp = self.data_dir / f".umzug-{os.getpid()}.tmp"
+            _remove_db(tmp)
+            try:
+                tmp.write_bytes(data)
+                validate_backup(tmp)
+                migrate(tmp)      # vorher anpassen: Scheitert das, bleibt der jetzige Stand unberührt
+                before = self._backup("vor-wiederherstellung")
+                _copy_db(tmp, self.db_path)
+            finally:
+                _remove_db(tmp)
+        migrate(self.db_path)     # stellt u. a. den WAL-Modus sicher
+        if after_import:
+            after_import()
+        return before
+
+
+def _copy_db(source: Path, target: Path) -> None:
+    src = sqlite3.connect(str(source), timeout=30)
+    dst = sqlite3.connect(str(target), timeout=30)
+    try:
+        src.backup(dst)   # konsistente Kopie, auch während der Server läuft
+    finally:
+        dst.close()
+        src.close()
+
+
+def _remove_db(path: Path) -> None:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+
+
+def _snapshot(db_path: Path, target: Path, clean) -> None:
+    """Kopiert die Datenbank in eine einzige, eigenständige Datei und bereinigt sie mit `clean`."""
+    _remove_db(target)
+    _copy_db(db_path, target)
+    dst = sqlite3.connect(str(target))
+    try:
+        dst.execute("PRAGMA journal_mode = DELETE")
+        clean(dst)
+    finally:
+        dst.close()
+
 
 # Passwörter der Postfächer. Sie gehören nicht in die Sicherungen, die oft auf einem NAS liegen.
 SECRET_KEYS = ("krankmail_passwort", "smtp_passwort")
 
 
 def _strip_secrets(c: sqlite3.Connection) -> None:
-    """Entfernt Postfach-Passwörter und Anmeldungen aus der Kopie. VACUUM schreibt die Datei
-    neu, damit auch früher gelöschte Werte nicht als Reste darin stehen bleiben."""
-    from .db import username_key
-    c.create_function("username_key", 1, username_key, deterministic=True)
+    """Entfernt Postfach-Passwörter und Anmeldungen aus der Kopie."""
     c.execute("DELETE FROM sessions")
     c.execute(f"DELETE FROM settings WHERE key IN ({', '.join('?' * len(SECRET_KEYS))})", SECRET_KEYS)
+    _vacuum(c)
+
+
+def _strip_web_sessions(c: sqlite3.Connection) -> None:
+    """Browser melden sich unter der neuen Adresse ohnehin neu an; Uhr-Symbole bleiben angemeldet."""
+    c.execute("DELETE FROM sessions WHERE kind = 'web'")
+    _vacuum(c)
+
+
+def _vacuum(c: sqlite3.Connection) -> None:
+    """VACUUM schreibt die Datei neu, damit früher gelöschte Werte nicht als Reste darin bleiben."""
+    from .db import username_key
+    c.create_function("username_key", 1, username_key, deterministic=True)
     c.commit()
     c.execute("VACUUM")
 

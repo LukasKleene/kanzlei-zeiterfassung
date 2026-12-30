@@ -249,23 +249,42 @@ kopieren und wie oben mit `wiederherstellen` einspielen. Danach DNS-Eintrag auf 
 zeigen lassen. Tray-Programme und Browser müssen sich in diesem Fall einmal neu anmelden; es gelten
 wieder die bisherigen Passwörter (die neue Datei `ERSTES-ADMIN-PASSWORT.txt` ist dann ungültig und kann gelöscht werden).
 
-### Personen von einem Test-Rechner übernehmen
+### Umzug: gesamten Stand auf den Server übernehmen
 
-Wurde das Programm vorher auf einem anderen Rechner ausprobiert und sollen die dort angelegten
-Personen, Gruppen und Einstellungen auf den Server – aber ohne die Testdaten:
+Läuft das Programm bisher auf einem anderen Rechner, zieht alles in einer Datei um: Personen,
+Benutzernamen und Passwörter, Gruppen und Regeln, Arbeitszeitmodelle, Zeiten, Urlaub und
+Urlaubsansprüche, Überstunden, Änderungsprotokoll, Einstellungen und die Passwörter der
+E-Mail-Postfächer.
 
-1. Auf dem Test-Rechner *Verwaltung › Datensicherung › „Jetzt sichern“*.
-2. Die neueste Datei aus `C:\Kanzlei-Zeiterfassung\daten\sicherungen` des Test-Rechners in
-   denselben Ordner auf dem Server kopieren (z. B. per USB-Stick).
-3. Auf dem Server mit dem Erst-Admin anmelden, *Verwaltung › Datensicherung* › bei dieser Datei
-   „Wiederherstellen“ › `WIEDERHERSTELLEN` eintippen. Danach gelten die Konten und Passwörter vom
-   Test-Rechner; `ERSTES-ADMIN-PASSWORT.txt` kann gelöscht werden. Ist das Programm auf dem Server
-   neuer als auf dem Test-Rechner, wird die Datenbank dabei automatisch angepasst.
-4. Auf dem Server als Partner anmelden, *Verwaltung › Datensicherung › „Testdaten löschen …“*,
-   Startdatum für das Überstundenkonto wählen und `TESTDATEN LÖSCHEN` eintippen. Personen,
-   Passwörter, Gruppen, Sollzeiten und Einstellungen bleiben; Zeiten, Anträge und das Protokoll
-   sind danach leer.
-5. Bestehende Überstundenkonten unter *Verwaltung › Überstunden-Start* eintragen.
+1. **Neuer Server:** Programm wie in Abschnitt 2 installieren.
+2. **Bisheriger Rechner:** Programm auf den neuesten Stand bringen. Als Partner mit
+   Verwaltungsrecht anmelden, *Verwaltung › Datensicherung › „Stand exportieren …“*, ein Passwort
+   für die Datei festlegen. Die Datei `Zeiterfassung-Umzug-<Datum>.kzumzug` liegt danach unter
+   „Downloads“. Am besten nach Feierabend: Was später noch auf dem bisherigen Rechner erfasst
+   wird, ist nicht enthalten.
+3. **Bisheriger Rechner ausschalten**, damit dort niemand mehr stempelt und keine E-Mails doppelt
+   abgerufen oder verschickt werden: *Aufgabenplanung › „Kanzlei-Zeiterfassung“ › Beenden*, dann
+   *Deaktivieren*, danach den Rechner neu starten. Das Symbol „Zeiterfassung aktualisieren“ dort
+   nicht mehr benutzen, es schaltet das Programm wieder ein. Die Daten bleiben als Reserve liegen.
+4. **Neuer Server:** Die Datei per USB-Stick oder Netzlaufwerk übertragen. Am Server selbst
+   `http://localhost` öffnen, mit dem Erst-Admin anmelden (das verlangte neue Passwort gilt nur
+   bis zum Import), *Verwaltung › Datensicherung › „Stand importieren …“*, Datei und Passwort
+   angeben. Danach mit dem bisherigen Benutzernamen und Passwort anmelden.
+5. **Prüfen:** einige Personen, Urlaubskonten und Überstunden vergleichen.
+   Anschließend den **Sicherungsordner** eintragen. Er wird nicht übernommen, ebenso wenig Port,
+   HTTPS-Zertifikat und `KZ_ADRESSE`.
+6. **Arbeitsplätze:** Ist die sprechende Adresse (Abschnitt 3) schon in Benutzung, genügt es, den
+   DNS-Eintrag auf den Server zu zeigen. Sonst am Uhr-Symbol *„Serveradresse ändern …“*. Die
+   Uhr-Symbole bleiben dabei angemeldet, im Browser melden sich alle einmal neu an.
+7. Die Umzugsdatei vom USB-Stick und aus „Downloads“ löschen.
+
+Das Passwort der Datei lässt sich nicht zurücksetzen; notfalls einfach neu exportieren. Eine Datei
+aus einer älteren Programmversion wird beim Import angepasst, eine aus einer neueren abgelehnt.
+Ist auf dem Zielrechner schon etwas erfasst, wird es ersetzt; das Programm verlangt dann eine
+Bestätigung und legt vorher eine Sicherung an.
+
+Sollen nur Personen und Einstellungen übernommen werden, aber keine Testdaten: nach dem Import als
+Partner *Verwaltung › Datensicherung › „Testdaten löschen …“*.
 
 ## Krankmeldung per E-Mail (optional)
 
@@ -366,6 +385,8 @@ Datenträger eingetragen, „Jetzt sichern“ erfolgreich ✔ · Ordner `daten` 
   braucht deshalb Zwei-Faktor-Anmeldung. Windows und Python auf dem Server aktuell halten.
 - **Postfach-Passwörter** stehen seit 0.2.71 nicht mehr in den Sicherungen. Nach dem Einspielen auf
   einem neuen Server bitte unter *Krankmeldung per E-Mail* und *Lohnbuchhaltung* neu eingeben.
+  Ausnahme ist die Umzugsdatei (Abschnitt 6): Sie enthält sie, ist dafür aber mit einem Passwort
+  verschlüsselt.
   Ältere Sicherungen enthalten sie noch, bis sie nach der eingestellten Aufbewahrungszeit gelöscht
   werden.
 

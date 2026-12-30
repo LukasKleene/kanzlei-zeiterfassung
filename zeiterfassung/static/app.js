@@ -100,9 +100,13 @@ function query() {
 class ApiError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
 }
-async function api(method, url, body) {
-  const opts = { method, headers: { "X-KZ": "1" }, credentials: "same-origin" };
-  if (body !== undefined) {
+/** options: headers = zusätzliche Kopfzeilen, blob = Antwort als Datei statt JSON. body darf eine Datei sein. */
+async function api(method, url, body, { headers = {}, blob = false } = {}) {
+  const opts = { method, headers: { "X-KZ": "1", ...headers }, credentials: "same-origin" };
+  if (body instanceof Blob) {
+    opts.headers["Content-Type"] = "application/octet-stream";
+    opts.body = body;
+  } else if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
@@ -112,6 +116,7 @@ async function api(method, url, body) {
   } catch {
     throw new ApiError(0, "Der Server ist nicht erreichbar. Sind Sie im Kanzleinetz?");
   }
+  if (resp.ok && blob) return { blob: await resp.blob(), name: (resp.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] };
   let data = null;
   try { data = await resp.json(); } catch { /* leer */ }
   if (!resp.ok) {
@@ -174,8 +179,8 @@ function askDialog({ title, body, yes, no, back = "Zurück" }) {
       <div class="dlg-body">${body}</div>
       <div class="dlg-foot">
         ${back ? `<button type="button" data-a="back">${esc(back)}</button>` : ""}
-        <button type="button" data-a="yes">${esc(yes)}</button>
-        <button type="button" class="primary" data-a="no">${esc(no)}</button>
+        <button type="button" ${no ? "" : 'class="primary"'} data-a="yes">${esc(yes)}</button>
+        ${no ? `<button type="button" class="primary" data-a="no">${esc(no)}</button>` : ""}
       </div>`;
     let answer = null;
     $$("[data-a]", dlg).forEach((b) => b.onclick = () => {
@@ -185,7 +190,7 @@ function askDialog({ title, body, yes, no, back = "Zurück" }) {
     dlg.onclose = () => { dlg.remove(); resolve(answer); };
     document.body.append(dlg);
     dlg.showModal();
-    $("[data-a=no]", dlg).focus();
+    ($("[data-a=no]", dlg) || $("[data-a=yes]", dlg)).focus();
   });
 }
 
@@ -1123,6 +1128,7 @@ const ACTIONS = {
   gespeichert: "gespeichert", passwort_geaendert: "Passwort geändert",
   passwort_zurueckgesetzt: "Passwort zurückgesetzt", beantragt: "beantragt", eingetragen: "eingetragen",
   genehmigt: "genehmigt", abgelehnt: "abgelehnt", storniert: "storniert", zurueckgezogen: "zurückgezogen",
+  exportiert: "exportiert", importiert: "importiert",
   wiederhergestellt: "wiederhergestellt", startsaldo_gesetzt: "übernommen (Stichtag/Startsaldo)",
   uebernahme_gesetzt: "übernommen (Urlaub-Start)",
   getauscht: "getauscht", testdaten_geloescht: "Testdaten gelöscht", vertretung_festgelegt: "Vertretung festgelegt",
@@ -2101,8 +2107,77 @@ async function viewAdminPartnerMail() {
   });
 }
 
+function moveCard(mv) {
+  if (!mv.allowed) return `<div class="card" style="max-width:760px"><h2>Umzug auf einen anderen Rechner</h2>
+    <p class="muted">Den gesamten Stand exportieren oder importieren kann nur ein Partner mit Verwaltungsrecht.</p></div>`;
+  return `<div class="card" style="max-width:760px">
+    <h2>Umzug auf einen anderen Rechner</h2>
+    ${mv.fresh ? `<p><b>Dieses Programm ist noch leer.</b> Wenn Sie die Zeiterfassung bisher auf einem anderen Rechner
+      genutzt haben, übernehmen Sie hier den kompletten Stand mit „Stand importieren“.</p>` : ""}
+    <p>Der gesamte Stand kommt in eine Datei: Personen, Passwörter, Gruppen, Arbeitszeitmodelle, Zeiten, Urlaub,
+      Überstunden, Änderungsprotokoll, Einstellungen und E-Mail-Zugangsdaten.</p>
+    <ol class="small">
+      <li>Auf dem <b>bisherigen</b> Rechner „Stand exportieren“ und ein Passwort für die Datei festlegen.</li>
+      <li>Die Zeiterfassung auf dem bisherigen Rechner ausschalten. Was dort nach dem Export noch gestempelt wird, fehlt
+        sonst auf dem neuen.</li>
+      <li>Die Datei z. B. per USB-Stick auf den <b>neuen</b> Rechner bringen und dort „Stand importieren“.</li>
+    </ol>
+    <div class="row"><button ${mv.fresh ? "" : 'class="primary"'} id="mexport">Stand exportieren …</button>
+      <button ${mv.fresh ? 'class="primary"' : ""} id="mimport">Stand importieren …</button></div>
+  </div>`;
+}
+function bindMoveCard(mv) {
+  if (!mv.allowed) return;
+  $("#mexport").onclick = () => openDialog({
+    title: "Stand exportieren",
+    body: `<p>Die Datei wird mit diesem Passwort verschlüsselt. Beim Importieren wird es abgefragt.
+        <b>Ohne das Passwort ist die Datei nicht lesbar</b>, es lässt sich auch nicht zurücksetzen.</p>
+      <label>Passwort für die Datei (mindestens 10 Zeichen)<input type="password" name="pw" autocomplete="new-password" required></label>
+      <label>Passwort wiederholen<input type="password" name="pw2" autocomplete="new-password" required></label>
+      <p class="muted small">Was nach dem Export auf diesem Rechner erfasst wird, ist nicht in der Datei. Am besten
+        exportieren, wenn gerade niemand arbeitet.</p>`,
+    submitLabel: "Exportieren",
+    onSubmit: async (f) => {
+      if (f.pw.value !== f.pw2.value) throw new Error("Die beiden Passwörter stimmen nicht überein.");
+      const r = await api("POST", "/api/admin/backups/export", { password: f.pw.value }, { blob: true });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(r.blob);
+      a.download = r.name || "Zeiterfassung-Umzug.kzumzug";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast("Exportiert. Die Datei liegt im Ordner „Downloads“.");
+    },
+  });
+  $("#mimport").onclick = () => openDialog({
+    title: "Stand importieren",
+    body: `${mv.fresh ? "" : `<p><strong>Achtung:</strong> Der gesamte Datenbestand auf <b>diesem</b> Rechner wird durch den
+        Inhalt der Datei ersetzt. Vorher wird automatisch eine Sicherung angelegt.</p>`}
+      <label>Umzugsdatei (.kzumzug)<input type="file" name="file" accept=".kzumzug" required></label>
+      <label>Passwort der Datei<input type="password" name="pw" autocomplete="off" required></label>
+      ${mv.fresh ? "" : `<label>Zur Bestätigung bitte <strong>IMPORTIEREN</strong> eintippen<input name="confirm" autocomplete="off" required></label>`}
+      <p class="muted small">Danach melden Sie sich mit Ihrem Benutzernamen und Passwort vom bisherigen Rechner an.</p>`,
+    submitLabel: "Importieren", danger: !mv.fresh,
+    onSubmit: async (f) => {
+      const file = f.file.files[0];
+      if (!file) throw new Error("Bitte die Umzugsdatei auswählen.");
+      if (f.confirm && f.confirm.value.trim().toUpperCase() !== "IMPORTIEREN") throw new Error("Bitte IMPORTIEREN eintippen.");
+      const r = await api("POST", "/api/admin/backups/import", file, { headers: {
+        "X-KZ-Passwort": encodeURIComponent(f.pw.value), "X-KZ-Bestaetigung": f.confirm ? "IMPORTIEREN" : "" } });
+      $("#dialog").close();
+      await askDialog({ title: "Stand übernommen", yes: "Zur Anmeldung", back: "",
+        body: `<p>Übernommen: <b>${r.persons} Personen</b>, ${r.entries} Zeiteinträge, ${r.absences} Abwesenheiten sowie alle
+            Einstellungen und Zugangsdaten.</p>
+          <p>Es gelten jetzt die Benutzernamen und Passwörter vom bisherigen Rechner.</p>
+          <p><b>Bitte jetzt noch:</b> die Zeiterfassung auf dem bisherigen Rechner ausschalten, falls noch nicht geschehen, und nach der Anmeldung den
+            Sicherungsordner unter „Einstellungen“ prüfen (er wird nicht übernommen).</p>` });
+      location.hash = "";
+      location.reload();
+    },
+  });
+}
+
 async function viewAdminBackups() {
-  const b = await api("GET", "/api/admin/backups");
+  const [b, mv] = await Promise.all([api("GET", "/api/admin/backups"), api("GET", "/api/admin/backups/umzug")]);
   const newest = b.entries[0];
   const ageH = newest ? (Date.now() - new Date(newest.created).getTime()) / 3600e3 : Infinity;
   let status;
@@ -2125,6 +2200,7 @@ async function viewAdminBackups() {
         kurz nach dem Start bzw. nach Mitternacht). Aufbewahrt werden die letzten ${esc(b.keep_days)} täglichen Sicherungen.</p>
       <button class="primary" id="now">Jetzt sichern</button>
     </div>
+    ${moveCard(mv)}
     <form class="card" id="bset" style="max-width:760px">
       <h2>Einstellungen</h2>
       <label>Sicherungsordner (leer = Standard: ${esc(b.default_folder)})
@@ -2154,6 +2230,7 @@ async function viewAdminBackups() {
       <p class="muted small">Vorher wird automatisch eine Sicherung angelegt; damit lässt sich alles zurückholen. Nur für Partner.</p>
       <button class="danger" id="reset">Testdaten löschen …</button>
     </div>` : ""}`;
+  bindMoveCard(mv);
   const resetBtn = $("#reset");
   if (resetBtn) resetBtn.onclick = () => openDialog({
     title: "Testdaten löschen",
