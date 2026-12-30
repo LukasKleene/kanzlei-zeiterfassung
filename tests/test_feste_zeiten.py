@@ -6,18 +6,29 @@ from datetime import date
 THU = "2027-03-04"   # Donnerstag
 
 
-def sched(fixed: dict, weekly: int = 40 * 60) -> dict:
-    return {"valid_from": "2020-01-01", "weekly_minutes": weekly, "fixed_times": fixed,
-            "vacation_days_per_year": 30}
+def sched(fixed: dict, **days) -> dict:
+    """Feste Zeiten, übrige Tage Mo–Fr 8 Stunden (ohne feste Uhrzeit)."""
+    rest = {d: 480 for d in ("mon", "tue", "wed", "thu", "fri") if d not in fixed}
+    return {"valid_from": "2020-01-01", "fixed_times": fixed, "vacation_days_per_year": 30,
+            **rest, **days}
 
 
-def test_fixed_times_set_day_hours_and_rest_is_distributed(app, make_user, admin_api):
-    _, uid = make_user("anna", schedule=sched({"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}))
-    (s,) = admin_api.get(f"/api/admin/users/{uid}/schedules").json()
-    assert s["thu"] == 450
-    # restliche 32:30 Std. gleichmäßig auf Mo, Di, Mi, Fr
-    assert [s[d] for d in ("mon", "tue", "wed", "fri")] == [488, 488, 487, 487]
-    assert s["fixed_times"] == {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}
+def test_weekly_hours_are_sum_of_days(make_user, admin_api):
+    """Feste Zeiten bestimmen die Wochenstunden; Tage ohne Eintrag zählen nicht mit."""
+    fixed = {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}
+    only = {"valid_from": "2020-01-01", "fixed_times": fixed}
+    _, uid = make_user("anna", schedule=only)
+    url = f"/api/admin/users/{uid}/schedules"
+    (s,) = admin_api.get(url).json()
+    assert [s[d] for d in ("mon", "tue", "wed", "thu", "fri")] == [0, 0, 0, 450, 0]
+    assert s["fixed_times"] == fixed and s["rest_auto"] == 0
+    # Stunden weiterer Tage ohne feste Uhrzeit zählen zur Summe
+    r = admin_api.put(f"/api/admin/schedules/{s['id']}", only | {"mon": 300, "weekly_minutes": 750})
+    assert r.status_code == 200 and (r.json()["mon"], r.json()["thu"]) == (300, 450)
+    # abweichende Wochenstunden werden abgelehnt statt still verteilt
+    for weekly in (400, 2400):
+        r = admin_api.put(f"/api/admin/schedules/{s['id']}", only | {"weekly_minutes": weekly})
+        assert r.status_code == 422 and "7:30" in r.text
 
 
 def test_fixed_times_validation(make_user, admin_api):
@@ -36,10 +47,6 @@ def test_fixed_times_validation(make_user, admin_api):
                              "tue": 480, "wed": 480, "thu": 480, "fri": 480,
                              "fixed_times": {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}})
     assert r.status_code == 422 and "Do" in r.text
-    # feste Zeiten an allen Tagen, Woche passt nicht
-    every = {d: {"von": "08:00", "bis": "12:00", "pause": 0} for d in ("mon", "tue", "wed", "thu", "fri")}
-    assert admin_api.post(url, sched(every) | {"valid_from": "2027-03-01"}).status_code == 422
-    assert admin_api.post(url, sched(every, 20 * 60) | {"valid_from": "2027-03-01"}).status_code == 200
 
 
 def test_entry_suggestion_uses_fixed_times(make_user):
@@ -98,3 +105,35 @@ def test_without_fixed_times_whole_day_logic_unchanged(make_user):
     body = {"type_code": "urlaub", "start_date": THU, "end_date": THU}
     assert anna.post("/api/absences/check", body).json()["substitution"] is None
     assert date.fromisoformat(THU).weekday() == 3
+
+
+def test_old_model_with_spread_rest_is_flagged_and_unchanged(app, make_user, admin_api):
+    """Fall aus der Kanzlei (30.12.2026): Mi 8:00 und Do 6:00 fest, 20 Wochenstunden, Beginn am
+    Mittwoch. Alte Modelle bleiben, bis sie gespeichert werden; dann gelten 14:00 und +1:25."""
+    from tests.test_calc import add, calc
+    fixed = {"wed": {"von": "08:00", "bis": "18:00", "pause": 120},
+             "thu": {"von": "08:00", "bis": "16:00", "pause": 120}}
+    new = {"valid_from": "2020-01-01", "fixed_times": fixed, "vacation_days_per_year": 30}
+    _, uid = make_user("anna", schedule=new)
+    db = app.state.db
+    with db.tx() as c:      # so hat 0.2.76 das Modell gespeichert
+        c.execute("UPDATE work_schedules SET mon = 120, tue = 120, fri = 120, hours_from_days = 0 "
+                  "WHERE user_id = ?", (uid,))
+        c.execute("INSERT INTO day_breaks (user_id, date, minutes, updated_at) "
+                  "VALUES (?, '2026-12-09', 80, 'x')", (uid,))
+    add(db, uid, "2026-12-09T08:00", "2026-12-09T18:02")
+    add(db, uid, "2026-12-10T07:55", "2026-12-10T12:30")
+    add(db, uid, "2026-12-10T13:54", "2026-12-10T16:02")
+    assert admin_api.put(f"/api/admin/users/{uid}/startsaldo",
+                         {"auto": True, "minutes": 0}).status_code == 200
+
+    def state():
+        (w,) = calc(app, uid).weeks(date(2026, 12, 7), date(2026, 12, 13), date(2026, 12, 20))
+        (s,) = admin_api.get(f"/api/admin/users/{uid}/schedules").json()
+        u = next(x for x in admin_api.get("/api/admin/users").json() if x["id"] == uid)
+        return s, (w["target"], w["worked"], w["diff"], s["rest_auto"], u["weekly_check"])
+
+    s, now = state()
+    assert now == (16 * 60, 15 * 60 + 25, -35, 360, True)
+    assert admin_api.put(f"/api/admin/schedules/{s['id']}", new).status_code == 200
+    assert state()[1] == (14 * 60, 15 * 60 + 25, 85, 0, False)

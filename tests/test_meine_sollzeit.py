@@ -16,7 +16,7 @@ def test_current_past_and_future_without_note(admin_api, make_user):
     fut = (today + timedelta(days=40)).isoformat()
     url = f"/api/admin/users/{uid}/schedules"
     fixed = {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}
-    assert admin_api.post(url, {"valid_from": "2025-01-01", "weekly_minutes": 1800, "fixed_times": fixed,
+    assert admin_api.post(url, {"valid_from": "2025-01-01", "mon": 450, "tue": 450, "wed": 450, "fixed_times": fixed,
                                 "vacation_days_per_year": 24, "note": "intern"}).status_code == 200
     assert admin_api.post(url, {"valid_from": fut, "weekly_minutes": 1080,
                                 "workdays": ["mon", "tue", "thu"]}).status_code == 200

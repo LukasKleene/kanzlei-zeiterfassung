@@ -317,7 +317,7 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
 81. **Feste Arbeitszeiten je Wochentag sind freiwillig** und gehören zum Sollzeit-Modell (mit
     Gültigkeit ab Datum): von, bis, geplante Pause in Minuten. Die Stunden dieses Tages ergeben sich
     daraus (bis − von − Pause). Ohne Verteilung der übrigen Tage wird der Rest der Wochenstunden
-    gleichmäßig auf die anderen Tage Mo–Fr verteilt.
+    gleichmäßig auf die anderen Tage Mo–Fr verteilt (ersetzt durch 154).
 82. **Vertretungsprüfung mit festen Zeiten:** Hat die antragstellende Person an einem Tag feste
     Zeiten, wird für genau diese Uhrzeiten geprüft, ob genug andere aus der Gruppe da sind
     (deren feste Zeiten; wer keine festen Zeiten hat, gilt als den ganzen Tag da). Fehlt in einem
@@ -899,3 +899,18 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     nur die Verwaltung; niemand sieht hier fremde Sollzeiten. Auch frühere und schon eingetragene
     künftige Sollzeiten sind sichtbar. Das Feld „Notiz“ am Sollzeit-Modell bleibt der Verwaltung
     vorbehalten.
+
+## Wochenstunden aus festen Zeiten (0.2.77)
+
+154. **Nur eine Quelle für die Wochenstunden** (Wunsch Alexander 30.12.2026): Sind feste
+    Arbeitszeiten eingetragen, berechnet das Programm die wöchentliche Arbeitszeit daraus (Summe
+    der Tage, Pausen abgezogen); das Feld ist dann gesperrt. Ohne feste Zeiten wird sie von Hand
+    eingetragen. Ersetzt in 81 und 124 die automatische Verteilung des Rests auf die übrigen Tage:
+    Tage ohne Eintrag zählen nicht mehr mit. Auslöser: Mi 8:00 + Do 6:00 fest, aber mehr
+    Wochenstunden angegeben – der Rest wurde still verteilt und am Freitag als Soll verlangt. Die
+    Überstundenberechnung selbst ist unverändert. **Annahmen:** Wer nur an einzelnen Tagen feste
+    Zeiten hat, trägt die Stunden der übrigen Tage unter „Auf Wochentage verteilen“ ein; sie zählen
+    zur Summe. Auch bei bloßen Stunden je Tag ist das Feld oben die Summe. Feste Arbeitstage mit
+    frei verteilten Stunden sind nicht mit festen Zeiten kombinierbar. **Bestehende Modelle**
+    bleiben unverändert, bis sie gespeichert werden; bei Abweichung steht „prüfen“ in der
+    Personenliste und beim Modell. Das Speichern wirkt ab „gültig ab“, also auch rückwirkend.
