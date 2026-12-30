@@ -890,3 +890,12 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     zuschaltbar, bei Krankheit nie. Was vor dem Versand schon gelesen oder erledigt ist, kommt nicht
     mehr per E-Mail. Die Sammelmail kommt an jedem Tag, an dem es etwas Neues gibt. Bei einer Störung
     wird der Versand bis zu 7 Tage lang wiederholt.
+
+## Eigene Sollzeit ansehen (0.2.76)
+
+153. **Meine Sollzeit** (Wunsch Alexander 30.12.2026): Alle sehen ihre eigene Sollzeit mit
+    Wochenstunden, Verteilung auf die Tage, festen Zeiten und Urlaubstagen pro Jahr, bei
+    Auszubildenden die Woche laut Ausbildungsplan. **Annahmen:** nur ansehen, ändern kann weiterhin
+    nur die Verwaltung; niemand sieht hier fremde Sollzeiten. Auch frühere und schon eingetragene
+    künftige Sollzeiten sind sichtbar. Das Feld „Notiz“ am Sollzeit-Modell bleibt der Verwaltung
+    vorbehalten.
