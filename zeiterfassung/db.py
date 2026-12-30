@@ -34,7 +34,7 @@ MIGRATIONS: list[str] = [
         id                   INTEGER PRIMARY KEY,
         username             TEXT NOT NULL UNIQUE COLLATE NOCASE,
         display_name         TEXT NOT NULL,
-        email                TEXT,                 -- für spätere E-Mail-Benachrichtigung
+        email                TEXT,                 -- dienstliche Adresse
         personnel_number     TEXT,                 -- Personalnummer für Lohn/DATEV (Etappe 3)
         role                 TEXT NOT NULL CHECK (role IN ('employee','partner')),
         is_admin             INTEGER NOT NULL DEFAULT 0,
@@ -636,6 +636,21 @@ MIGRATIONS: list[str] = [
         UNIQUE (group_id, day)
     );
     """,
+    # ------------------------------------------------------------------ 21
+    # E-Mail an Partner (29.12.2026): je Partner und Ereignis aus/sofort/täglich gesammelt.
+    # Ohne Zeile in mail_prefs gibt es keine E-Mails. notifications.mail_pending = 1 heißt:
+    # wartet auf den Versand; emailed_at = verschickt am.
+    """
+    CREATE TABLE mail_prefs (
+        user_id     INTEGER PRIMARY KEY REFERENCES users(id),
+        modes       TEXT NOT NULL DEFAULT '{}',    -- JSON: Ereignis -> aus | sofort | taeglich
+        daily_time  TEXT NOT NULL DEFAULT '08:00', -- Ortszeit der Sammelmail
+        with_names  INTEGER NOT NULL DEFAULT 0,    -- 1 = Mail nennt Namen und Zeitraum
+        last_digest TEXT                           -- Ortsdatum der letzten Sammelmail
+    );
+    ALTER TABLE notifications ADD COLUMN mail_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX notifications_mail ON notifications(mail_pending) WHERE mail_pending = 1;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)
@@ -679,6 +694,8 @@ DEFAULT_SETTINGS = {
     "smtp_benutzer": "",
     "smtp_passwort": "",
     "smtp_absender": "",
+    # Letzter Fehler beim Versand an Partner (Zeit UTC, Leerzeichen, Text); leer = in Ordnung
+    "partnermail_fehler": "",
 }
 
 

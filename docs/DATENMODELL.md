@@ -7,7 +7,7 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 
 | Tabelle | Inhalt |
 |---|---|
-| `users` | Personen: Rolle (Mitarbeitende/Partner), Verwaltungsrecht, Ein-/Austritt, Personalnummer (für Lohn/DATEV), E-Mail (für spätere Benachrichtigung), Beginn Überstundenkonto |
+| `users` | Personen: Rolle (Mitarbeitende/Partner), Verwaltungsrecht, Ein-/Austritt, Personalnummer (für Lohn/DATEV), E-Mail (dienstlich), Beginn Überstundenkonto |
 | `sessions` | Anmeldungen (Browser und Tray-Programm); gespeichert wird nur ein Hash des Schlüssels |
 | `work_schedules` | Sollzeit-Modelle: Minuten je Wochentag, gültig ab Datum, Urlaubstage/Jahr, feste Zeiten je Wochentag (JSON `fixed_times`, freiwillig), feste Arbeitstage mit frei verteilten Stunden (JSON `workdays`, freiwillig) |
 | `time_entries` | Arbeitsabschnitte (Beginn/Ende in UTC); gelöschte Einträge bleiben markiert erhalten |
@@ -26,7 +26,8 @@ nummerierte Migrationen in `zeiterfassung/db.py`; bestehende Daten bleiben erhal
 | `vacation_adjustments` | Abweichungen am Urlaubskonto je Jahr: Resturlaub bei Einführung, vor Einführung genommen, Zusatzurlaub, Korrektur |
 | `org_groups`, `org_group_members` | Gruppen mit Grenze „höchstens gleichzeitig abwesend“ (`max_absent`) und/oder „mindestens anwesend“ (`min_present`); `hide_in_calendar`: Mitglieder fehlen im Kalender der Mitarbeitenden (Partner: Einstellung `kalender_partner_ausblenden`) |
 | `check_rules` | Weitere Prüfregeln kanzleiweit, je Gruppe oder je Person, Parameter als JSON. Regelart „sperrzeit“ ist eingebaut; neue Regelarten in `zeiterfassung/checks.py` |
-| `notifications` | Benachrichtigungen im Programm; `emailed_at` für den späteren E-Mail-Versand (siehe `zeiterfassung/notify.py`) |
+| `notifications` | Benachrichtigungen im Programm; `mail_pending`/`emailed_at` für den E-Mail-Versand an Partner |
+| `mail_prefs` | E-Mail je Partner: Ereignisse (aus/sofort/täglich), Uhrzeit der Sammelmail, mit oder ohne Namen |
 
 Urlaubsanspruch und Übertrag werden **nicht gespeichert, sondern berechnet** (aus Sollzeit-Modell,
 Ein-/Austritt, genehmigten Abwesenheiten und den Abweichungen). Dadurch wirken spätere

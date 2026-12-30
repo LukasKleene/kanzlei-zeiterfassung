@@ -206,7 +206,7 @@ def _login(smtp: smtplib.SMTP, s: SmtpSettings) -> None:
 def send(s: SmtpSettings, to: list[str], cc: list[str], subject: str, body: str) -> None:
     if not s.complete:
         raise SendError("Für den Versand fehlen Server, Benutzer/Passwort oder Absender "
-                        "(Einstellungen auf dieser Seite).")
+                        "(Urlaub › Lohnbuchhaltung).")
     msg = EmailMessage()
     msg["From"] = s.sender
     msg["To"] = ", ".join(to)
