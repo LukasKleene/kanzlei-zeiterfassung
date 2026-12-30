@@ -75,8 +75,9 @@ class ScheduleIn(BaseModel):
     # das Wochensoll anteilig mindern (je Tag 1/5).
     weekly_minutes: int | None = Field(None, ge=0, le=60 * 60)
     # Freiwillig: feste Zeiten je Wochentag ("mon" … "sun"). Die Stunden dieser Tage ergeben
-    # sich daraus (bis − von − Pause). Fehlt die Verteilung der übrigen Tage, wird der Rest der
-    # Wochenstunden gleichmäßig auf die anderen Tage Mo–Fr verteilt.
+    # sich daraus (bis − von − Pause). Die Wochenstunden sind dann immer die Summe der Tage
+    # (feste Zeiten plus ausdrücklich angegebene Stunden anderer Tage); weekly_minutes darf
+    # fehlen und wird bei Abweichung abgelehnt (Wunsch Alexander 30.12.2026).
     fixed_times: dict[str, FixedTime] | None = None
     # Freiwillig: feste Arbeitstage ("mon" … "sun"), auf die sich die Wochenstunden frei
     # verteilen (z. B. Mo/Di/Do, zusammen 18 Std.). Abgerechnet wird weiter je Woche; die
@@ -101,10 +102,9 @@ class ScheduleIn(BaseModel):
             if not wd:
                 self.workdays = None
             else:
-                outside = [DAY_LABELS[k] for k in DAYS if k in fixed and k not in wd]
-                if outside:
-                    raise ValueError(f"{', '.join(outside)}: Feste Zeiten nur an Arbeitstagen "
-                                     "eintragen.")
+                if fixed:
+                    raise ValueError("Bitte entweder feste Arbeitstage (Stunden frei verteilt) "
+                                     "oder feste Arbeitszeiten eintragen – nicht beides.")
                 if given:
                     raise ValueError("Bei festen Arbeitstagen werden die Wochenstunden frei "
                                      "verteilt – bitte keine Stunden je Tag eintragen.")
@@ -120,24 +120,15 @@ class ScheduleIn(BaseModel):
         if self.weekly_minutes is None:
             return self
         days = sum(getattr(self, d) for d in DAYS)
-        if given:                              # freiwillige Verteilung angegeben
+        if given or fixed:                     # Stunden je Tag angegeben: Woche = Summe
             if days != self.weekly_minutes:
-                raise ValueError("Die Stunden der einzelnen Tage ergeben nicht die "
-                                 "Wochenarbeitszeit.")
+                raise ValueError(f"Die eingetragenen Tage ergeben {_fmt(days)} Std., angegeben "
+                                 f"sind {_fmt(self.weekly_minutes)} Std. pro Woche. Bitte die "
+                                 "Seite neu laden; die Wochenstunden werden dann berechnet.")
             return self
         pool = self.workdays or DAYS[:5]
-        rest_days = [d for d in pool if d not in fixed]
-        remaining = self.weekly_minutes - days
-        if remaining < 0:
-            raise ValueError(f"Die festen Zeiten ergeben {_fmt(days)} Std. – mehr als die "
-                             f"Wochenarbeitszeit ({_fmt(self.weekly_minutes)} Std.).")
-        if remaining and not rest_days:
-            raise ValueError(f"Die festen Zeiten ergeben {_fmt(days)} Std., die Woche hat aber "
-                             f"{_fmt(self.weekly_minutes)} Std. Bitte angleichen.")
-        if not rest_days:
-            return self
-        base, rest = divmod(remaining, len(rest_days))
-        for i, d in enumerate(rest_days):     # Restminuten auf die ersten Tage
+        base, rest = divmod(self.weekly_minutes, len(pool))
+        for i, d in enumerate(pool):           # Restminuten auf die ersten Tage
             setattr(self, d, base + (1 if i < rest else 0))
         return self
 
@@ -247,8 +238,9 @@ def _insert_schedule(c, user_id: int, s: ScheduleIn, actor: CurrentUser) -> int:
         raise HTTPException(409, "Für dieses Datum gibt es schon ein Sollzeit-Modell.")
     cur = c.execute(
         f"""INSERT INTO work_schedules (user_id, valid_from, {", ".join(DAYS)},
-                vacation_days_per_year, note, created_at, created_by, fixed_times, workdays)
-            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?, ?, ?)""",
+                vacation_days_per_year, note, created_at, created_by, fixed_times, workdays,
+                hours_from_days)
+            VALUES (?, ?, {", ".join("?" * len(DAYS))}, ?, ?, ?, ?, ?, ?, 1)""",
         (user_id, s.valid_from.isoformat(), *[getattr(s, d) for d in DAYS],
          s.vacation_days_per_year, s.note, to_db(now_utc()), actor.id,
          json.dumps({k: v.model_dump() for k, v in s.fixed_times.items()})
@@ -319,12 +311,14 @@ def list_users(user: CurrentUser = Depends(admin), db: Database = Depends(get_db
             s = c.execute("SELECT * FROM work_schedules WHERE user_id = ? AND valid_from <= ? "
                           "ORDER BY valid_from DESC LIMIT 1", (r["id"], today)).fetchone()
             d["weekly_minutes"] = sum(s[x] for x in DAYS) if s else None
+            d["weekly_check"] = bool(s and rest_auto(s))
             # Auszubildende: Wochenstunden aus dem Ausbildungsplan, solange er gilt
             calc = Calculator(c, r["id"])
             d["ausbildungsplan"] = calc.plan_day(local_today()) is not None
             if d["ausbildungsplan"]:
                 plan = calc.schedule_for(local_today())
                 d["weekly_minutes"] = sum(plan[x] for x in DAYS)
+                d["weekly_check"] = False
             d["groups"] = groups.get(r["id"], [])
             d["startsaldo"] = saldo.get(r["id"])
             d["first_entry"] = _iso(first_entry_date(c, r["id"]))
@@ -569,7 +563,27 @@ def schedule_dict(row) -> dict:
     d = dict(row)
     d["fixed_times"] = json.loads(d["fixed_times"]) if d.get("fixed_times") else None
     d["workdays"] = json.loads(d["workdays"]) if d.get("workdays") else None
+    d["rest_auto"] = rest_auto(row)
+    d.pop("hours_from_days", None)
     return d
+
+
+def rest_auto(row) -> int:
+    """Minuten pro Woche, die bis 0.2.76 bei festen Zeiten von selbst auf die übrigen Tage
+    verteilt wurden, weil die Wochenstunden höher angegeben waren (0 = keine Abweichung). Seit
+    0.2.77 sind die Wochenstunden die Summe der Tage; alte Modelle bleiben bis zum nächsten
+    Speichern unverändert, damit sich Überstundenkonten nicht unbemerkt ändern."""
+    if row["hours_from_days"] or not row["fixed_times"]:
+        return 0
+    fixed = json.loads(row["fixed_times"])
+    pool = [d for d in (json.loads(row["workdays"]) if row["workdays"] else DAYS[:5])
+            if d not in fixed]
+    rest = sum(row[d] for d in DAYS if d not in fixed)
+    if not fixed or not pool or not rest:
+        return 0
+    base, extra = divmod(rest, len(pool))
+    even = {d: base + (1 if i < extra else 0) for i, d in enumerate(pool)}
+    return rest if all(row[d] == even.get(d, 0) for d in DAYS if d not in fixed) else 0
 
 
 @router.post("/users/{user_id}/schedules")
@@ -617,7 +631,8 @@ def update_schedule(schedule_id: int, data: ScheduleIn, user: CurrentUser = Depe
                                      "ab einem späteren Datum anlegen.")
         c.execute(
             f"""UPDATE work_schedules SET valid_from = ?, {", ".join(f"{d} = ?" for d in DAYS)},
-                    vacation_days_per_year = ?, note = ?, fixed_times = ?, workdays = ?
+                    vacation_days_per_year = ?, note = ?, fixed_times = ?, workdays = ?,
+                    hours_from_days = 1
                 WHERE id = ?""",
             (new_from, *[getattr(data, d) for d in DAYS], data.vacation_days_per_year,
              data.note, json.dumps({k: v.model_dump() for k, v in data.fixed_times.items()})

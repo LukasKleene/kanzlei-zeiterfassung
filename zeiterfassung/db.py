@@ -651,6 +651,12 @@ MIGRATIONS: list[str] = [
     ALTER TABLE notifications ADD COLUMN mail_pending INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX notifications_mail ON notifications(mail_pending) WHERE mail_pending = 1;
     """,
+    # Wochenstunden = Summe der Tage, sobald feste Zeiten eingetragen sind (30.12.2026).
+    # 0 = vor 0.2.77 gespeichert: Der Rest der Wochenstunden kann automatisch auf Tage ohne feste
+    # Zeit verteilt sein; solche Modelle werden zur Prüfung angezeigt, aber nicht geändert.
+    """
+    ALTER TABLE work_schedules ADD COLUMN hours_from_days INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # Schutz des Änderungsprotokolls (aus Migration 1). Nur „Testdaten löschen“ (api/admin.py)

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, audit, schulferien
 from .api import absences, admin, ausbildung, backups as backups_api, auth, corrections, \
     krankmail as krankmail_api, lohn, org, partner, partnermail as partnermail_api, \
-    special_days, times, tray
+    sollzeit, special_days, times, tray
 from .merge import merge_all
 from .backup import BackupManager, BackupThread
 from .config import Config, load_config
@@ -132,7 +132,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
     for r in (auth.router, times.router, partner.router, admin.router, absences.router,
               org.router, special_days.router, corrections.router, backups_api.router, tray.router,
               krankmail_api.router, lohn.router, ausbildung.router,
-              partnermail_api.router):
+              partnermail_api.router, sollzeit.router):
         app.include_router(r)
 
     @app.get("/api/health")

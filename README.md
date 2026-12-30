@@ -20,6 +20,7 @@ Inhalte aus dem Internet zur Laufzeit.
   Urheber im **Änderungsprotokoll**. Das Protokoll ist für alle Partner einsehbar und kann
   technisch weder geändert noch gelöscht werden.
 - **Sollzeiten** je Person als Wochenarbeitszeit (Abrechnung je Woche), mit Gültigkeit ab einem Datum.
+  Jede Person sieht ihre eigene unter *Meine Sollzeit*, ändern kann sie nur die Verwaltung.
 - **Feiertage NRW** automatisch, zusätzlich kanzleiweite Sondertage (z. B. Heiligabend halber Tag).
 - **Feste Arbeitszeiten** je Wochentag (freiwillig, z. B. Do 8–16 Uhr mit 30 Min. Pause); die
   Vertretungsprüfung beim Urlaub achtet dann darauf, wer zu welcher Uhrzeit da ist.
