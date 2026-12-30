@@ -1,17 +1,23 @@
-"""Datensicherung in der Verwaltung: Einstellungen, Liste, „Jetzt sichern“, Wiederherstellung."""
+"""Datensicherung in der Verwaltung: Einstellungen, Liste, „Jetzt sichern“, Wiederherstellung,
+Umzug auf einen anderen Rechner (Export/Import des gesamten Stands)."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import __version__, audit, umzug
 from ..backup import BackupManager, BackupSettings
 from ..db import Database
 from ..deps import CurrentUser, admin, get_db
 from ..notify import notify, partner_ids
+from ..security import password_problem
+from ..timeutil import local_today
 
 router = APIRouter(prefix="/api/admin/backups", tags=["Datensicherung"])
 
@@ -113,3 +119,97 @@ def restore(data: RestoreIn, request: Request, user: CurrentUser = Depends(admin
     except ValueError as ex:
         raise HTTPException(400, str(ex)) from ex
     return {"ok": True, "before": before.name}
+
+
+# -------------------------------------------------------------- Umzug auf einen anderen Rechner
+class ExportIn(BaseModel):
+    password: str = Field(..., max_length=200)
+
+
+def _check_move_access(c, user: CurrentUser) -> None:
+    """Die Umzugsdatei enthält alles, auch Änderungsprotokoll und Zugangsdaten. Gibt es einen
+    Partner mit Verwaltungsrecht, darf deshalb nur ein solcher sie erstellen oder einspielen.
+    Auf dem frisch installierten Server gibt es noch keinen, dort genügt das Verwaltungskonto."""
+    if user.is_partner:
+        return
+    if c.execute("SELECT 1 FROM users WHERE role = 'partner' AND is_admin = 1 AND active = 1 "
+                 "AND must_change_password = 0").fetchone():
+        raise HTTPException(403, "Den gesamten Stand exportieren oder importieren kann nur ein "
+                                 "Partner mit Verwaltungsrecht.")
+
+
+def _is_fresh(c) -> bool:
+    """Frisch installiert: nur das erste Verwaltungskonto, noch nichts erfasst."""
+    return (c.execute("SELECT COUNT(*) FROM users").fetchone()[0] <= 1
+            and not c.execute("SELECT 1 FROM time_entries LIMIT 1").fetchone()
+            and not c.execute("SELECT 1 FROM absences LIMIT 1").fetchone())
+
+
+@router.get("/umzug")
+def move_info(user: CurrentUser = Depends(admin), db: Database = Depends(get_db)):
+    with db.conn() as c:
+        try:
+            _check_move_access(c, user)
+        except HTTPException:
+            return {"allowed": False, "fresh": False}
+        return {"allowed": True, "fresh": _is_fresh(c)}
+
+
+@router.post("/export")
+def export_all(data: ExportIn, request: Request, user: CurrentUser = Depends(admin),
+               db: Database = Depends(get_db)):
+    with db.conn() as c:
+        _check_move_access(c, user)
+    if problem := password_problem(data.password):
+        raise HTTPException(400, problem)
+    try:
+        blob = _mgr(request).export_all(data.password)
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(500, f"Export fehlgeschlagen: {ex}") from ex
+    with db.tx() as c:
+        audit.log(c, actor_id=user.id, target_user_id=None, entity="datensicherung", entity_id=None,
+                  action="exportiert", new={"version": __version__},
+                  reason="Gesamter Stand als verschlüsselte Umzugsdatei heruntergeladen")
+        notify(c, partner_ids(c, exclude=user.id), kind="datenexport",
+               title=f"{user.display_name} hat den gesamten Datenbestand exportiert",
+               body="Verschlüsselte Umzugsdatei, z. B. für den Umzug auf den Server.")
+    name = f"Zeiterfassung-Umzug-{local_today():%Y-%m-%d}{umzug.SUFFIX}"
+    return Response(blob, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/import")
+async def import_all(request: Request, user: CurrentUser = Depends(admin),
+                     db: Database = Depends(get_db)):
+    """Der Anfrage-Inhalt ist die Umzugsdatei. Passwort und Bestätigung stehen URL-codiert in den
+    Kopfzeilen, so wird die Datei erst nach der Rechteprüfung eingelesen."""
+    with db.conn() as c:
+        _check_move_access(c, user)
+        fresh = _is_fresh(c)
+    if not fresh and unquote(request.headers.get("x-kz-bestaetigung", "")).strip().upper() != "IMPORTIEREN":
+        raise HTTPException(400, "Bitte zur Bestätigung IMPORTIEREN eintippen.")
+    password = unquote(request.headers.get("x-kz-passwort", ""))
+    blob = await request.body()
+    m = _mgr(request)
+
+    def after():
+        with db.tx() as c:
+            audit.log(c, actor_id=None, target_user_id=None, entity="datensicherung", entity_id=None,
+                      action="importiert", new={"durch": user.display_name, "version": __version__},
+                      reason="Gesamter Stand aus einer Umzugsdatei übernommen")
+            notify(c, partner_ids(c), kind="wiederherstellung",
+                   title="Der Datenbestand wurde auf diesen Rechner übernommen",
+                   body="Personen, Zeiten, Urlaub und Zugangsdaten stammen aus der Umzugsdatei. "
+                        "Bitte die Zeiterfassung auf dem alten Rechner ausschalten.")
+            return {"persons": c.execute("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL").fetchone()[0],
+                    "entries": c.execute("SELECT COUNT(*) FROM time_entries").fetchone()[0],
+                    "absences": c.execute("SELECT COUNT(*) FROM absences").fetchone()[0]}
+
+    counts: dict = {}
+    try:
+        before = await run_in_threadpool(m.import_all, blob, password, lambda: counts.update(after()))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex)) from ex
+    # Das Passwort des ersten Verwaltungskontos gilt nicht mehr
+    (m.data_dir / "ERSTES-ADMIN-PASSWORT.txt").unlink(missing_ok=True)
+    return {"ok": True, "before": before.name} | counts

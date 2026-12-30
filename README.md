@@ -38,6 +38,8 @@ Inhalte aus dem Internet zur Laufzeit.
 - **Monatsnachweis als PDF** (eine Seite, ohne Wochenenden ohne Arbeitszeit, Wochen mit Abstand getrennt) zum Herunterladen.
 - **Tägliche Datensicherung** (Ordner einstellbar, auch NAS; 30 Tage aufbewahrt) mit Liste der
   Sicherungen und Wiederherstellung per Knopf unter *Verwaltung › Datensicherung*.
+- **Umzug auf einen anderen Rechner**: gesamten Stand samt Passwörtern und Zugangsdaten als eine
+  verschlüsselte Datei exportieren und auf dem neuen Rechner importieren (gleiche Seite).
 
 ## Stand: Etappe 2 (Urlaubsplanung)
 

@@ -940,3 +940,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
      Programm nicht vor; bei Bedarf als Abweichung eintragen.
      Mitkorrigiert: Beginnt das erste Sollzeit-Modell in einer Woche, die in den Vormonat reicht
      (Di 01.12.2026, Woche ab Mo 30.11.), zählte seit 0.2.39 der ganze Vormonat zum Anspruch mit.
+
+## Umzug auf den Server (0.2.80)
+
+157. **Gesamten Stand exportieren und importieren** (Wunsch Alexander 30.12.2026): Verwaltung ›
+     Datensicherung. Eine Datei enthält den kompletten Datenbestand samt Passwörtern der Personen und
+     der E-Mail-Postfächer. **Annahmen:** Sie ist immer mit einem beim Export gewählten Passwort
+     verschlüsselt (AES-256-GCM); die täglichen Sicherungen bleiben ohne Postfach-Passwörter.
+     Gibt es einen Partner mit Verwaltungsrecht, darf nur ein solcher exportieren und importieren,
+     weil die Datei auch das Änderungsprotokoll enthält; auf dem leeren Server genügt der Erst-Admin.
+     Der Import ersetzt alles (kein Zusammenführen), vorher wird gesichert. Uhr-Symbole bleiben
+     angemeldet, Browser nicht. Sicherungsordner, Port und Zertifikat gehören zum Rechner und ziehen
+     nicht mit um. Beides steht im Änderungsprotokoll, die übrigen Partner werden benachrichtigt.

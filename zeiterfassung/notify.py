@@ -41,7 +41,7 @@ MAIL_CATEGORIES: dict[str, tuple[str, str, tuple[str, ...]]] = {
                    ("urlaub_verfall_uebersicht",)),
     "sicherheit": ("Partnerkonten und Wiederherstellung einer Datensicherung",
                    "Hinweis zu Partnerkonten oder Datensicherung",
-                   ("partnerkonto", "wiederherstellung")),
+                   ("partnerkonto", "wiederherstellung", "datenexport")),
     "eigene": ("Eigene Anträge und Vertretungsanfragen an den Partner",
                "Nachricht zu eigenem Antrag oder Vertretung", ()),
 }

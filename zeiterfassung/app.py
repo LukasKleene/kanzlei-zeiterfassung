@@ -21,11 +21,12 @@ from .db import Database
 from .krankmail import KrankMailThread
 from .partnermail import PartnerMailThread
 from .security import Throttle, generate_initial_password, hash_password
+from .umzug import MAX_FILE
 from .timeutil import local_today, now_utc, to_db
 
 log = logging.getLogger("zeiterfassung")
 STATIC = Path(__file__).parent / "static"
-MAX_BODY = 2 * 1024 * 1024      # größte erlaubte Anfrage in Bytes (es gibt keine Datei-Uploads)
+MAX_BODY = 2 * 1024 * 1024      # größte erlaubte Anfrage in Bytes (einzige Ausnahme: Umzugsdatei)
 
 
 def ensure_first_admin(db: Database, data_dir: Path, port: int = 8080) -> str | None:
@@ -108,7 +109,7 @@ def create_app(config: Config | None = None, start_backups: bool = True) -> Fast
         length = request.headers.get("content-length", "0")
         if "transfer-encoding" in request.headers or not length.isdigit():
             response = JSONResponse({"detail": "Anfrage ohne Längenangabe."}, 411)
-        elif int(length) > MAX_BODY:
+        elif int(length) > (MAX_FILE if request.url.path == "/api/admin/backups/import" else MAX_BODY):
             response = JSONResponse({"detail": "Die Anfrage ist zu groß."}, 413)
         else:
             response = await call_next(request)
