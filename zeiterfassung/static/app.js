@@ -252,6 +252,7 @@ function route() {
     "": viewClock, zeiten: viewMonth, protokoll: viewAudit, partner: viewPartner,
     verwaltung: viewAdmin, konto: viewAccount, urlaub: viewVacation, nachrichten: viewNotifications,
     korrekturen: viewCorrections, anwesenheit: viewPresence, ausbildung: viewTraining,
+    sollzeit: viewTarget,
   };
   const view = views[parts[0] || ""] || viewClock;
   view(parts.slice(1)).catch((e) => {
@@ -383,7 +384,8 @@ async function viewClock() {
     <div class="grid stats">
       <div class="card stat"><div class="label">Diese Woche</div><div class="value" id="weekWorked">–</div>
         <div class="bar" aria-hidden="true"><span id="weekBar"></span></div>
-        <div class="muted small" id="weekSaldo"></div></div>
+        <div class="muted small" id="weekSaldo"></div>
+        <a class="small" href="#/sollzeit">Meine Sollzeit</a></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
         <div class="muted small">Stand Ende letzter Woche</div></div>
@@ -999,6 +1001,7 @@ async function viewMonth() {
       <a class="btn" href="${link(today.slice(0, 7))}">Heute</a>
       <span class="spacer"></span>
       ${rep.locked ? `<span class="badge warn">Monat abgeschlossen</span>` : ""}
+      ${uid === state.me.id ? `<a class="btn" href="#/sollzeit">Meine Sollzeit</a>` : ""}
       ${uid === state.me.id && (state.me.korrektur_ab || state.me.role === "partner") ? `<a class="btn" href="#/korrekturen">Korrekturanträge</a>` : ""}
       <a class="btn" href="/api/report/month.pdf?monat=${month}${uid !== state.me.id ? `&user_id=${uid}` : ""}" download>PDF herunterladen</a>
     </div>
@@ -1029,6 +1032,55 @@ async function viewMonth() {
   });
   $$("[data-pause]").forEach((b) => b.onclick = () => pauseDialog({ date: b.dataset.pause, userId: uid,
     minutes: dayOf(b.dataset.pause).break_duration, onDone: reload }));
+}
+
+/* ------------------------------------------------------- Meine Sollzeit */
+/** Kurzfassung eines Sollzeit-Modells (Verteilung auf die Tage), leer = nur Wochenstunden. */
+function targetText(m) {
+  const out = [];
+  if (m.workdays) out.push(`Arbeitstage ${workdaysText(m.workdays)}, Stunden frei verteilt`);
+  else if (m.per_day) out.push(DAYKEYS.map((k, i) => m.days[k] ? `${DAYNAMES[i]} ${fmtMin(m.days[k])}` : "").filter(Boolean).join(" · "));
+  if (m.fixed_times) out.push(`fest: ${fixedText(m.fixed_times)}`);
+  return out.join(" · ");
+}
+/** Eigene Sollzeit, nur zum Ansehen (Wunsch Alexander 30.12.2026). */
+async function viewTarget() {
+  const r = await api("GET", "/api/sollzeit");
+  const c = r.current, p = r.plan, now = c || p;
+  const fixed = (c && c.fixed_times) || {};
+  const dayRows = c && (c.per_day || c.fixed_times)
+    ? DAYKEYS.map((k, i) => (i > 4 && !c.days[k] ? "" : `<tr><td><b>${DAYNAMES[i]}</b></td>
+        <td>${fixed[k] ? `${esc(fixed[k].von)}–${esc(fixed[k].bis)} Uhr${fixed[k].pause ? `, ${fixed[k].pause} Min. Pause` : ""}`
+          : c.days[k] ? `<span class="muted">keine feste Uhrzeit</span>` : `<span class="muted">frei</span>`}</td>
+        <td class="num">${c.days[k] ? fmtMin(c.days[k]) : "–"}</td></tr>`)).join("") : "";
+  const how = p ? "Ihre Arbeitszeit kommt aus dem Ausbildungsplan. Einzelne Tage können nach einem Tausch, in den Ferien oder an zusätzlichen Schultagen anders sein."
+    : !c ? "" : c.workdays ? `Ihre Arbeitstage: <b>${esc(workdaysText(c.workdays))}</b>. Die Wochenstunden können Sie frei auf diese Tage verteilen.`
+    : c.per_day ? "" : "Vorgegeben sind nur die Wochenstunden, keine festen Stunden je Tag.";
+  const list = (models) => `<ul>${models.map((m) => `<li>ab <b>${esc(fmtDate(m.valid_from))}</b>: ${fmtMin(m.weekly_minutes)} Std. pro Woche${
+      m.vacation_days_per_year != null ? `, ${fmtDays(m.vacation_days_per_year)} Urlaubstage im Jahr` : ""}${
+      targetText(m) ? `<div class="muted small">${esc(targetText(m))}</div>` : ""}</li>`).join("")}</ul>`;
+  const planned = r.future.length || r.plan_from;
+  app.innerHTML = `
+    <p><a href="#/zeiten">← Meine Zeiten</a></p>
+    <h1>Meine Sollzeit</h1>
+    ${now ? `<div class="grid">
+      <div class="card stat"><div class="label">Stunden pro Woche</div><div class="value">${fmtMin(now.weekly_minutes)}</div>
+        <div class="muted small">gilt ab ${esc(fmtDate(now.valid_from))}</div></div>
+      <div class="card stat"><div class="label">Urlaubstage pro Jahr</div>
+        <div class="value">${r.vacation_days_per_year != null ? fmtDays(r.vacation_days_per_year) : "–"}</div>
+        <a class="small" href="#/urlaub">Mein Urlaub</a></div></div>
+    <div class="card"><h2>Verteilung auf die Woche</h2>
+      ${how ? `<p>${how}</p>` : ""}
+      ${dayRows ? `<div class="table-wrap"><table><thead><tr><th>Tag</th><th>Arbeitszeit</th><th class="num">Stunden</th></tr></thead><tbody>${dayRows}</tbody></table></div>` : ""}
+      ${p ? `<div class="table-wrap"><table><thead><tr>${WORKDAYS.map((k, i) => `<th>${DAYNAMES[i]}</th>`).join("")}</tr></thead><tbody><tr>
+        ${WORKDAYS.map((k) => `<td class="small">${planDayCell(p.days[k], isLate(p, k, { user_id: state.me.id }), p.long_until)}</td>`).join("")}</tr></tbody></table></div>
+        <p><a href="#/ausbildung">Zum Wochenplan</a></p>` : ""}
+      <p class="muted small">Abgerechnet wird je Woche. Feiertage, Urlaub und Krankheit mindern das Soll der Woche.</p></div>`
+    : `<div class="card"><p class="muted">Für Sie ist zurzeit keine Sollzeit eingetragen.${state.me.role === "partner" ? "" : " Bitte wenden Sie sich an die Verwaltung."}</p></div>`}
+    ${planned ? `<div class="card"><h2>Künftige Änderungen</h2>
+      ${r.plan_from ? `<p>Ab <b>${esc(fmtDate(r.plan_from))}</b> gilt Ihr Ausbildungsplan.</p>` : ""}${r.future.length ? list(r.future) : ""}</div>` : ""}
+    ${r.past.length ? `<div class="card"><h2>Frühere Sollzeiten</h2>${list(r.past)}</div>` : ""}
+    <p class="muted small">Stimmt etwas nicht? Ändern kann die Sollzeit nur die Verwaltung.</p>`;
 }
 
 /* ------------------------------------------------------------- Protokoll */
