@@ -32,7 +32,9 @@
   Arbeitszeit ist vorausgefüllt; für heute genügt der echte Beginn, „Bis“ leer lassen) oder bei einem
   Eintrag „Korrigieren“ – eine Begründung ist freiwillig. Die Änderung wird protokolliert.
 - **Meine Zeiten**: Monatsübersicht mit Zeiten, Pausen, Wochensummen (Soll, Ist, Plus/Minus) und Hinweisen nach dem
-  Arbeitszeitgesetz; „PDF herunterladen“ erzeugt einen einseitigen Nachweis.
+  Arbeitszeitgesetz; „PDF herunterladen“ erzeugt einen einseitigen Nachweis. Je Tag
+  steht dort auch, wie viel über oder unter dem Tagessoll gearbeitet wurde, und die Summe seit Montag. Dasselbe
+  zeigen die Startseite und die Meldung beim Feierabend.
 - **Meine Sollzeit** (auf der Startseite unter „Diese Woche“ und in „Meine Zeiten“): eigene
   Wochenstunden, Arbeitstage und feste Zeiten, dazu frühere und künftige Sollzeiten. Nur zum Ansehen.
 
