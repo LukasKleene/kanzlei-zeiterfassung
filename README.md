@@ -25,6 +25,8 @@ Inhalte aus dem Internet zur Laufzeit.
   Vertretungsprüfung beim Urlaub achtet dann darauf, wer zu welcher Uhrzeit da ist.
 - **Mindestpausen** werden berechnet (wahlweise automatischer Abzug fehlender Pausen); gesetzliche
   Hinweistexte zeigt das Programm auf Wunsch der Kanzlei nicht an.
+- **Überstunden je Tag**: Plus/Minus gegen das Tagessoll und Summe seit Montag, beim Feierabend, auf
+  der Startseite, in „Meine Zeiten“ und im Monatsnachweis; abgerechnet wird je Woche.
 - **Überstundenkonto** aus den Tageswerten plus Buchungen (Startsaldo, Auszahlung, Verfall).
 - **Ausbildung**: Arbeitszeitplan der Auszubildenden je Gruppe und Person mit Berufsschule, Schulferien und
   langen Tagen; lange Tage lassen sich untereinander tauschen (die andere Person bestätigt).

@@ -190,7 +190,10 @@ def _week_row(pdf: OnePagePdf, d: dict, weeks: list, cols: dict, x0: float, y: f
         txt += " · vor Start Überstundenkonto"
     elif w.get("account") == "teilweise":
         txt += " · teilweise vor Start Überstundenkonto"
-    pdf.text(cols["tag"], y, txt, size, bold=True)
+    t_size = size
+    while t_size > 5.5 and text_width(txt, t_size, bold=True) > cols["ist"] - cols["tag"] - 28:
+        t_size -= 0.25
+    pdf.text(cols["tag"], y, txt, t_size, bold=True)
     if w["started"]:
         pdf.text(cols["ist"], y, _hm(w["worked"]), size, bold=True, align="right")
     if w["complete"]:
@@ -236,15 +239,18 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
 
     # Spalten: (Überschrift, rechte/linke Kante, Ausrichtung)
     x0 = MARGIN
-    cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 330, "soll": x0 + 345,
-            "ist": x0 + 395, "diff": x0 + 440, "info": x0 + 452}
+    cols = {"tag": x0 + 4, "zeiten": x0 + 62, "pause": x0 + 296, "soll": x0 + 332,
+            "ist": x0 + 368, "diff": x0 + 408, "woche": x0 + 452, "info": x0 + 460}
     y = top - 62
     pdf.rect(x0, y - 4, W - 2 * MARGIN, 16, 0, rgb=BEIGE_LIGHT)
     for label, key, align in [("Tag", "tag", "left"), ("Zeiten", "zeiten", "left"),
-                              ("Pause", "pause", "right"), ("Ist", "ist", "right"),
+                              ("Pause", "pause", "right"), ("Soll", "soll", "right"),
+                              ("Ist", "ist", "right"), ("+/- Tag", "diff", "right"),
+                              ("+/- Woche", "woche", "right"),
                               ("Hinweis", "info", "left")]:
         pdf.text(cols[key], y, label, 8, bold=True, align=align)
 
+    heute = datetime.now(TZ).date().isoformat()
     days = rep["days"]
     weeks = rep.get("weeks") or []
     # Samstag/Sonntag nur zeigen, wenn dort etwas erfasst ist (damit keine Arbeitszeit fehlt)
@@ -275,12 +281,20 @@ def month_report_pdf(rep: dict, kanzlei: str) -> bytes:
         if not spans:
             spans = d["holiday"] or d["special"] or (d["absence"] or {}).get("label") \
                 or (f"Berufsschule ({_hm(d['school'])} Std.)" if d.get("school") else "")
-        pdf.text(cols["zeiten"], y, fit(spans, size, cols["pause"] - cols["zeiten"] - 40), size,
+        pdf.text(cols["zeiten"], y, fit(spans, size, cols["pause"] - cols["zeiten"] - 24), size,
                  gray=g)
         if d["breaks"]:
             pdf.text(cols["pause"], y, _hm(d["breaks"]), size, align="right")
         if d["net"]:
             pdf.text(cols["ist"], y, _hm(d["net"]), size, align="right")
+        # Überstunden des Tages und seit Montag; der heutige Tag erst, wenn das Soll erreicht ist
+        due, diff = d.get("due"), d.get("day_diff")
+        if due:
+            pdf.text(cols["soll"], y, _hm(due), size, align="right")
+        if diff is not None and (due or d["net"]) and (diff >= 0 or d["date"] != heute):
+            pdf.text(cols["diff"], y, _hm(diff, signed=True), size, align="right")
+            pdf.text(cols["woche"], y, _hm(d["week_diff"], signed=True), size, align="right",
+                     gray=0.3)
         info = []
         if d["entries"] and (d["holiday"] or d["special"]):
             info.append(d["holiday"] or d["special"])

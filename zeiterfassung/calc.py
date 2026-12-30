@@ -90,6 +90,10 @@ class DayResult:
     diff: int = 0
     counts: bool = True          # zählt fürs Überstundenkonto
     employed: bool = True        # zwischen Eintritt und Austritt (zählt für Soll/Ist-Summen)
+    # Überstunden des Tages gegen das Tagessoll und Summe seit Montag, siehe mark_day_diffs
+    # (None = nicht auswertbar: künftiger Tag, nicht beschäftigt, Ende fehlt)
+    day_diff: int | None = None
+    week_diff: int | None = None
     running: bool = False
     missing_end: bool = False
     first_start: datetime | None = None
@@ -124,6 +128,9 @@ class DayResult:
             "net": self.net,
             "diff": self.diff if self.counts else 0,
             "counts": self.counts,
+            "due": self.due if self.employed else 0,
+            "day_diff": self.day_diff,
+            "week_diff": self.week_diff,
             "running": self.running,
             "missing_end": self.missing_end,
             "hints": self.hints,
@@ -497,6 +504,30 @@ class Calculator:
                            f"erfasste Zeit des Tages.")
         return r
 
+    def days_with_diffs(self, start: date, end: date, today: date) -> list[DayResult]:
+        """Wie days(), zusätzlich je Tag bis heute die Überstunden gegen das Tagessoll
+        (`day_diff`) und deren Summe seit Montag (`week_diff`).
+
+        Tagessoll ist die Zeit des Tages laut Sollzeit-Modell, bei reinen Wochenstunden der
+        Tagesdurchschnitt; Urlaub, Feiertag, Krankheit und Überstundenabbau mindern es. Nur
+        Anzeige: Abgerechnet wird weiter je Woche, am Sonntag ist `week_diff` gleich dem `diff`
+        der Woche (Wunsch Alexander 30.12.2026)."""
+        days = self.days(week_start(start), end)
+        total: int | None = 0
+        for d in days:
+            if d.date.weekday() == 0:
+                total = 0
+            if d.date > today or not d.employed:
+                continue
+            if d.missing_end:
+                total = None        # Arbeitszeit unvollständig: kein irreführendes Minus zeigen
+                continue
+            d.day_diff = d.net - d.due
+            if total is not None:
+                total += d.day_diff
+            d.week_diff = total
+        return [d for d in days if d.date >= start]
+
     # ------------------------------------------------------- Überstundenkonto
     def balance(self, until: date, bookings_until: date | None = None) -> dict:
         """Saldo aller Tage von Erfassungsbeginn bis einschließlich `until`
@@ -615,7 +646,7 @@ class Calculator:
         ).fetchone()
         if running and from_db(running["start_utc"]).astimezone(TZ).date() < today:
             running = None   # vom Vortag: Ausstempeln vergessen, läuft heute nicht
-        day = self.days(today, today)[0]
+        day = self.days_with_diffs(today, today, today)[0]
         # Tageswerte bis gestern, Buchungen (z. B. heute eingetragener Startsaldo) bis heute
         bal = self.balance(today - timedelta(days=1), bookings_until=today)
         week = self.weeks(today, today, today)[0]

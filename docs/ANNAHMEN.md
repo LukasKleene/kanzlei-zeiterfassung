@@ -890,3 +890,15 @@ Diese Punkte waren nicht festgelegt. Sie sind so umgesetzt, dass sie sich späte
     zuschaltbar, bei Krankheit nie. Was vor dem Versand schon gelesen oder erledigt ist, kommt nicht
     mehr per E-Mail. Die Sammelmail kommt an jedem Tag, an dem es etwas Neues gibt. Bei einer Störung
     wird der Versand bis zu 7 Tage lang wiederholt.
+
+## Überstunden je Tag (0.2.78)
+
+155. **Überstunden je Tag** (Wunsch Alexander 30.12.2026): Jeder Tag zeigt gearbeitete Zeit minus
+     Tagessoll und die Summe seit Montag: auf der Startseite, beim Feierabend (Browser und
+     Uhr-Symbol), in „Meine Zeiten“ und im Arbeitszeitnachweis-PDF. Tagessoll ist die Zeit des
+     Tages laut Sollzeit, bei reinen Wochenstunden der Tagesdurchschnitt (1/5 bzw. Wochenstunden
+     durch Anzahl fester Arbeitstage). **Annahmen:** Das Konto wird weiter je Woche abgerechnet; die
+     Summe am Sonntag ist gleich „Überstunden diese Woche“. Bei reinen Wochenstunden steht an
+     freien Tagen deshalb ein Minus in Höhe des Durchschnitts. Urlaub, Krankheit, Feiertag und
+     Überstundenabbau mindern das Tagessoll. Der laufende Tag zeigt bis zum Erreichen des Solls nur
+     die offene Zeit. Fehlt das Ende, bleibt der Tag und die weitere Wochensumme leer.

@@ -21,6 +21,12 @@ function fmtSigned(m) {
   if (!m) return "0:00";
   return (m > 0 ? "+" : "") + fmtMin(m);
 }
+/** Tagesergebnis nach dem Feierabend: " Heute +0:20, diese Woche bisher +0:45." */
+function dayResultText(d) {
+  if (d.day_diff == null) return "";
+  return ` Heute ${fmtSigned(d.day_diff)} Std. gegenüber dem Tagessoll${d.week_diff == null ? ""
+    : `, diese Woche bisher ${fmtSigned(d.week_diff)}`}.`;
+}
 function signClass(m) { return m > 0 ? "pos" : m < 0 ? "neg" : ""; }
 /** "8", "7,5", "7.5", "7:30" -> Minuten */
 function parseHours(s) {
@@ -354,6 +360,18 @@ async function viewClock() {
       : saldo >= 0 ? `Soll ${fmtMin(target)} erreicht · <span class="pos">${fmtSigned(saldo)}</span>`
       : `von ${fmtMin(target)} · noch <b>${fmtMin(-saldo)}</b> offen`;
     if (target && st.week.account_begin) $("#weekSaldo").innerHTML += ` <span class="muted">(Soll ab ${esc(fmtDate(st.week.account_begin).slice(0, 6))})</span>`;
+    // Tagessoll: noch offen bzw. Überstunden heute; Wochenstand gegenüber dem Soll der Tage
+    const dayDiff = t.day_diff == null ? null : t.day_diff + extra;
+    const before = t.week_diff == null ? null : t.week_diff - t.day_diff;
+    const signed = (m) => `<span class="${signClass(m)}">${fmtSigned(m)}</span>`;
+    $("#daySaldo").innerHTML = dayDiff == null || (!t.due && !worked) ? ""
+      : !t.due ? `Heute kein Soll · ${signed(dayDiff)} Überstunden`
+      : dayDiff >= 0 ? `Tagessoll ${fmtMin(t.due)} erreicht · ${signed(dayDiff)} Überstunden heute`
+      : `Tagessoll ${fmtMin(t.due)} · noch <b>${fmtMin(-dayDiff)}</b>`;
+    const reached = dayDiff != null && dayDiff >= 0 && (t.due || worked);
+    const monday = new Date(t.date + "T12:00").getDay() === 1;
+    $("#weekSoFar").innerHTML = before == null || (monday && !reached) ? ""
+      : `Überstunden bis ${reached ? "heute" : "gestern"}: ${signed(reached ? before + dayDiff : before)}`;
     $("#weekBar").style.width = target ? `${Math.min(100, Math.round(weekWorked / target * 100))}%` : "0";
   };
   let dayInfo = "";
@@ -368,7 +386,8 @@ async function viewClock() {
         ${st.running ? `Sie arbeiten seit <b>${esc(timeOf(st.running_since))} Uhr</b>`
                      : hadWorkToday ? "Pause oder Feierabend" : "Noch nicht begonnen"} ${dayInfo}</div>
       <div class="big" id="worked">0:00</div>
-      <div class="muted small" style="margin:-.9rem 0 1rem">heute gearbeitet${t.school ? `, davon Berufsschule ${fmtMin(t.school)}` : ""}</div>
+      <div class="muted small" style="margin:-.9rem 0 1rem">heute gearbeitet${t.school ? `, davon Berufsschule ${fmtMin(t.school)}` : ""}
+        <div id="daySaldo"></div></div>
       <div class="buttons">
         ${st.running
           ? `<button class="btn-xl" data-act="stop" data-end="0" data-msg="Pause – gute Erholung!">Pause</button>
@@ -383,7 +402,8 @@ async function viewClock() {
     <div class="grid stats">
       <div class="card stat"><div class="label">Diese Woche</div><div class="value" id="weekWorked">–</div>
         <div class="bar" aria-hidden="true"><span id="weekBar"></span></div>
-        <div class="muted small" id="weekSaldo"></div></div>
+        <div class="muted small" id="weekSaldo"></div>
+        <div class="muted small" id="weekSoFar" title="Summe der Tage seit Montag, jeweils gearbeitete Zeit gegen Tagessoll"></div></div>
       <div class="card stat"><div class="label">Überstundenkonto</div>
         <div class="value ${signClass(st.balance_until_last_week)}">${fmtSigned(st.balance_until_last_week)}</div>
         <div class="muted small">Stand Ende letzter Woche</div></div>
@@ -452,7 +472,10 @@ async function viewClock() {
       if (cur.pause_fehlt) return feierabendPauseDialog(b.dataset.msg);
     }
     b.disabled = true;
-    try { await api("POST", "/api/clock/stop", { feierabend }); toast(b.dataset.msg); } catch (e) { toast(e.message, "error"); }
+    try {
+      const after = await api("POST", "/api/clock/stop", { feierabend });
+      toast(b.dataset.msg + (feierabend ? dayResultText(after.today) : ""));
+    } catch (e) { toast(e.message, "error"); }
     viewClock();
   });
   $("[data-act=add]").onclick = () => entryDialog({ date: todayIso(), userId: state.me.id, onDone: viewClock });
@@ -887,8 +910,8 @@ function feierabendPauseDialog(msg) {
       <p class="muted small">Keine Pause gemacht? Feld leer lassen und einfach weiterklicken.</p>`,
     onSubmit: async (f) => {
       const pause = pauseValue(f.pause);
-      await api("POST", "/api/clock/stop", { feierabend: true, pause });
-      toast(pause ? `${msg} (Pause ${pause} Min. eingetragen)` : msg);
+      const after = await api("POST", "/api/clock/stop", { feierabend: true, pause });
+      toast((pause ? `${msg} (Pause ${pause} Min. eingetragen)` : msg) + dayResultText(after.today));
       viewClock();
     },
   });
@@ -957,9 +980,9 @@ async function viewMonth() {
         : fmtMin(w.target)}${w.account_begin ? ` <span class="muted">ab ${esc(fmtDate(w.account_begin).slice(0, 6))} (Beginn Überstundenkonto)</span>` : ""}${w.complete ? "" : w.started ? ` · noch offen ${fmtMin(w.open)}` : ""}${w.account === "nein"
         ? ` · <span class="muted">vor Start Überstundenkonto</span>`
         : w.account === "teilweise" ? ` · <span class="muted">zählt erst teilweise fürs Überstundenkonto</span>` : ""}</td>
-      <td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td></tr>${w.complete ? overtimeRow(w) : ""}`;
+      <td class="hide-sm"></td><td class="hide-sm"></td><td class="num">${w.started ? fmtMin(w.worked) : ""}</td><td></td><td class="hide-sm"></td></tr>${w.complete ? overtimeRow(w) : ""}`;
   // Zweite Zeile je abgeschlossener Woche: Überstunden dieser Woche und Kontostand danach
-  const overtimeRow = (w) => `<tr class="weekrow overtime"><td colspan="4">Überstunden diese Woche:
+  const overtimeRow = (w) => `<tr class="weekrow overtime"><td colspan="7">Überstunden diese Woche:
       <span class="${signClass(w.diff)}">${fmtSigned(w.diff)}</span>${w.account === "teilweise"
         ? ` <span class="muted">(fürs Konto ${fmtSigned(w.account_diff)})</span>` : ""}${w.account_reduced
         ? ` · Überstundenabbau: <span class="neg">${fmtSigned(-w.account_reduced)}</span>` : ""}${w.balance_after != null
@@ -969,6 +992,9 @@ async function viewMonth() {
     const lastOfWeek = d.weekday === "So" || i === rep.days.length - 1;
     const label = d.holiday || d.special || (d.absence && d.absence.label) || "";
     const school = d.school ? `<div><span class="badge">Berufsschule ${fmtMin(d.school)}</span></div>` : "";
+    // Überstunden des Tages; heute steht bis zum Erreichen des Tagessolls die offene Zeit da
+    const rated = d.day_diff != null && (d.due || d.net);
+    const openToday = rated && d.date === today && d.day_diff < 0;
     return `<tr class="${off ? "off" : ""} ${d.date === today ? "today" : ""}">
       <td style="white-space:nowrap"><b>${d.weekday}</b> ${esc(fmtDate(d.date).slice(0, 6))}
         ${label ? `<div><span class="badge">${esc(label)}</span></div>` : ""}${school}</td>
@@ -982,7 +1008,12 @@ async function viewMonth() {
           <button class="link small" data-pause="${d.date}">${d.break_duration ? `Pause ${fmtMin(d.break_duration)} ändern` : "+ Pause"}</button>` : ""}</div>
         ${d.hints.map((h) => `<span class="hint inline">⚠ ${esc(h)}</span>`).join("")}</td>
       <td class="num hide-sm">${d.breaks ? fmtMin(d.breaks) : ""}</td>
+      <td class="num hide-sm muted">${d.due ? fmtMin(d.due) : ""}</td>
       <td class="num">${d.net ? fmtMin(d.net) : ""}</td>
+      <td class="num">${!rated ? "" : openToday ? `<span class="muted">noch ${fmtMin(-d.day_diff)}</span>`
+        : `<span class="${signClass(d.day_diff)}">${fmtSigned(d.day_diff)}</span>`}</td>
+      <td class="num hide-sm">${rated && !openToday && d.week_diff != null
+        ? `<span class="${signClass(d.week_diff)}">${fmtSigned(d.week_diff)}</span>` : ""}</td>
     </tr>${lastOfWeek ? weekRow(weekOf(d.date)) : ""}`;
   }).join("");
   app.innerHTML = `
@@ -1013,9 +1044,12 @@ async function viewMonth() {
     </div>
     <div class="card table-wrap">
       <table>
-        <thead><tr><th>Tag</th><th>Zeiten</th><th class="num hide-sm">Pause</th><th class="num">Ist</th></tr></thead>
+        <thead><tr><th>Tag</th><th style="width:50%">Zeiten</th><th class="num hide-sm">Pause</th><th class="num hide-sm">Soll</th><th class="num">Ist</th>
+          <th class="num" title="Gearbeitete Zeit gegen das Soll des Tages">+/− Tag</th><th class="num hide-sm" title="Summe der Tage seit Montag">+/− Woche</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      <p class="muted small">+/− Tag: gearbeitete Zeit gegen das Soll des Tages; sind nur Wochenstunden hinterlegt, gegen den
+        Tagesdurchschnitt. +/− Woche: Summe seit Montag. Abgerechnet wird das Überstundenkonto je Woche.</p>
     </div>`;
   const who = $("#who");
   if (who) who.onchange = () => { location.hash = link(month, +who.value); };

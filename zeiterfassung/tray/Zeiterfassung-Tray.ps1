@@ -1034,6 +1034,17 @@ function Do-Stop([bool]$feierabend) {
         Update-Ui
         $text = if ($feierabend) { 'Feierabend gebucht. Schönen Abend!' } else { 'Pause – gute Erholung!' }
         if ($pause -gt 0) { $text += " (Pause $pause Min. eingetragen)" }
+        # Tagesergebnis gegen das Tagessoll (fehlt bei älteren Servern)
+        $day = $script:Status.today
+        if ($feierabend -and (Has-Prop $day 'day_diff') -and $null -ne $day.day_diff) {
+            $plus = if ($day.day_diff -gt 0) { '+' } else { '' }
+            $text += " Heute $plus$(Format-Min $day.day_diff) Std. gegenüber dem Tagessoll"
+            if ($null -ne $day.week_diff) {
+                $plus = if ($day.week_diff -gt 0) { '+' } else { '' }
+                $text += ", diese Woche bisher $plus$(Format-Min $day.week_diff)"
+            }
+            $text += '.'
+        }
         Show-Balloon $text
         return $true
     } catch {
