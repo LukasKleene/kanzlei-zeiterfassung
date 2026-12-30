@@ -22,7 +22,7 @@ from ..notify import notify, partner_ids, resolve
 from ..pdf_vacation import absence_request_pdf, vacation_calendar_pdf, vacation_overview_pdf
 from ..timeutil import from_db, local_today, now_utc, to_db, to_local_str
 from ..vacation import ADJUSTMENT_KINDS, Person, Request, fmt_d, fmt_days, \
-    iter_dates, user_groups
+    max_two_decimals, iter_dates, user_groups
 from ..zeitfenster import (DAY, LUNCH, absence_span, covers, fmt_hm, fmt_span, fmt_spans, hm, intersect,
                           merge, open_parts, overlaps, trim_lunch)
 
@@ -1149,8 +1149,8 @@ def add_adjustment(data: AdjustmentIn, user: CurrentUser = Depends(partner_or_ad
                    db: Database = Depends(get_db)):
     if data.kind == "bereits_genommen" and data.days < 0:
         raise HTTPException(400, "Bitte die bereits genommenen Tage als positive Zahl angeben.")
-    if round(data.days * 2) != data.days * 2:
-        raise HTTPException(400, "Bitte ganze oder halbe Tage angeben.")
+    if not max_two_decimals(data.days):
+        raise HTTPException(400, "Bitte höchstens zwei Nachkommastellen angeben (z. B. 2,33).")
     with db.tx() as c:
         if not c.execute("SELECT 1 FROM users WHERE id = ?", (data.user_id,)).fetchone():
             raise HTTPException(404, "Unbekannte Person.")

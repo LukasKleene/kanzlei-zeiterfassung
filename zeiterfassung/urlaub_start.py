@@ -20,6 +20,7 @@ Erneutes Speichern ersetzt die früheren Buchungen dieser Seite (Spalte origin, 
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from datetime import date
 
@@ -27,14 +28,12 @@ from fastapi import HTTPException
 
 from . import audit
 from .timeutil import local_today, now_utc, to_db
-from .vacation import Person, fmt_days, round_up_half
+from .vacation import Person, clean, fmt_days, max_two_decimals
 
 ORIGIN_ANSPRUCH = "uebernahme_anspruch"
 ORIGIN_ABGLEICH = "uebernahme_abgleich"
-
-
-def _is_half(x: float) -> bool:
-    return round(x * 2) == x * 2
+# Eingaben haben zwei Nachkommastellen, gerechnet wird genau: Kleineres ist keine Abweichung.
+TOLERANCE = 0.005
 
 
 def employed_months(p: Person, year: int) -> int:
@@ -111,8 +110,8 @@ def apply_row(c: sqlite3.Connection, *, uid: int, year: int, days_per_year: floa
     name = u["display_name"]
     for label, v in (("Urlaubstage pro Jahr", days_per_year), ("Übertrag", carry),
                      ("Vor Start genommen", taken), ("Noch offen", open_days)):
-        if v is not None and not _is_half(v):
-            raise HTTPException(400, f"{name}: {label} bitte in ganzen oder halben Tagen.")
+        if v is not None and not max_two_decimals(v):
+            raise HTTPException(400, f"{name}: {label} bitte mit höchstens zwei Nachkommastellen.")
     p = Person(c, uid)
     sched = current_schedule(p, today)
     if sched is None:
@@ -163,7 +162,7 @@ def apply_row(c: sqlite3.Connection, *, uid: int, year: int, days_per_year: floa
 
     # 3. Jahresanspruch im Einführungsjahr angleichen, falls das Modell erst später beginnt
     months = employed_months(p, year)
-    expected = round_up_half(months * days_per_year / 12)
+    expected = clean(months * days_per_year / 12)
     base, _ = Person(c, uid).entitlement(year)
     if abs(expected - base) > 1e-9:
         add("korrektur", expected - base,
@@ -175,7 +174,7 @@ def apply_row(c: sqlite3.Connection, *, uid: int, year: int, days_per_year: floa
     acc = Person(c, uid).account(year, today=today)
     at_start = acc["carried_over"] + acc["entitlement"] - acc["already_taken_before"]
     deviation = (open_days - at_start) if open_days is not None else 0.0
-    if book_deviation and abs(deviation) > 1e-9:
+    if book_deviation and abs(deviation) >= TOLERANCE:
         add("korrektur", deviation,
             f"Abgleich mit bisherigem Stand: noch offen {fmt_days(open_days)} statt rechnerisch "
             f"{fmt_days(at_start)} (Urlaub-Start){note}", ORIGIN_ABGLEICH)
@@ -197,3 +196,60 @@ def apply_row(c: sqlite3.Connection, *, uid: int, year: int, days_per_year: floa
               new=snap(after, adj_after, days_per_year),
               reason=reason or "Urlaub-Start: Urlaubsstand bei Einführung übernommen")
     return True
+
+
+def _old_rounding(x: float) -> float:
+    """Aufrundung auf halbe Tage bis 0.2.78 (nur noch für die Umrechnung alter Buchungen)."""
+    return math.ceil(round(x * 2, 4)) / 2
+
+
+def remove_rounding(c: sqlite3.Connection, today: date | None = None) -> int:
+    """Einmalig beim Update auf 0.2.79: gespeicherte Korrekturen an den Anspruch ohne Rundung
+    anpassen. Gibt die Anzahl geänderter Korrekturen zurück.
+
+    Bis 0.2.78 wurde der Anspruch auf halbe Tage aufgerundet, und die Korrekturen des
+    Urlaub-Starts wurden gegen diesen gerundeten Wert gebucht. Ohne Anpassung ergäbe z. B.
+    28 Tage/Jahr mit Modell ab 01.12. jetzt 27,83 statt 28 Tage. Der mit „noch offen“
+    abgeglichene Stand bleibt unverändert.
+    """
+    today = today or local_today()
+    changed = 0
+    pairs = c.execute("SELECT DISTINCT user_id, year FROM vacation_adjustments "
+                      "WHERE origin IN (?, ?)", (ORIGIN_ANSPRUCH, ORIGIN_ABGLEICH)).fetchall()
+    for uid, year in [(r["user_id"], r["year"]) for r in pairs]:
+        p = Person(c, uid)
+        rows = {r["origin"]: r for r in c.execute(
+            "SELECT * FROM vacation_adjustments WHERE user_id = ? AND year = ? "
+            "AND origin IN (?, ?)", (uid, year, ORIGIN_ANSPRUCH, ORIGIN_ABGLEICH))}
+        booked = rows[ORIGIN_ANSPRUCH]["days"] if ORIGIN_ANSPRUCH in rows else 0.0
+        base, _ = p.entitlement(year)
+        sched = current_schedule(p, today)
+        exact = employed_months(p, year) * ((sched["vacation_days_per_year"] if sched else 0) or 0) / 12
+        # Gebucht wurde gegen den gerundeten Anspruch – vor dem 11.12.2026 ohne, danach mit dem
+        # Monat, in den nur die Startwoche des ersten Modells hineinreicht. Es gilt die Zählung,
+        # die zu den Urlaubstagen pro Jahr passt. Passt keine (Modell seither geändert), bleibt
+        # die bisher angezeigte Summe erhalten.
+        shown = _old_rounding(p.entitlement(year, start_week=True)[0]) + booked
+        totals = [shown, _old_rounding(base) + booked]
+        old_total = next((t for t in totals if abs(t - _old_rounding(exact)) < 1e-6), None)
+        target = exact if old_total is not None else shown
+        old_total = shown if old_total is None else old_total
+        new: dict[str, float] = {}
+        if ORIGIN_ANSPRUCH in rows:
+            new[ORIGIN_ANSPRUCH] = target - base
+        else:
+            target = base
+        if ORIGIN_ABGLEICH in rows:
+            new[ORIGIN_ABGLEICH] = old_total + rows[ORIGIN_ABGLEICH]["days"] - target
+        for origin, days in new.items():
+            r, days = rows[origin], clean(days)
+            if abs(days - r["days"]) < 1e-6:
+                continue
+            c.execute("UPDATE vacation_adjustments SET days = ?, reason = ? WHERE id = ?",
+                      (days, f"{r['reason']} – ohne Rundung neu berechnet", r["id"]))
+            audit.log(c, actor_id=None, target_user_id=uid, entity="urlaubskonto",
+                      entity_id=r["id"], action="geaendert", old={"days": r["days"]},
+                      new={"days": days},
+                      reason="Programm-Update: Urlaubsanspruch wird nicht mehr gerundet")
+            changed += 1
+    return changed

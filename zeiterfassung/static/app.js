@@ -1793,7 +1793,7 @@ async function viewAdminPerson(id) {
             return w && (s.fixed_times || evenSplit(w).some((v, i) => v !== d[i]))
               ? `<div class="muted small">${DAYKEYS.map((k, i) => d[i] ? `${DAYNAMES[i]} ${hoursText(d[i])}` : "").filter(Boolean).join(" · ")}</div>` : "";
           })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>${s.rest_auto ? `<div class="warn-text small">Bitte prüfen: ${fmtMin(s.rest_auto)} Std. davon haben keine feste Zeit</div>` : ""}` : ""}</td>
-          <td class="num">${s.vacation_days_per_year ?? "–"}</td>
+          <td class="num">${fmtDays(s.vacation_days_per_year)}</td>
           <td class="hide-sm muted small">${esc(s.note || "")}</td>
           <td style="white-space:nowrap"><button class="link" data-editsched="${s.id}">bearbeiten</button>
             <button class="link danger" data-delsched="${s.id}">entfernen</button></td></tr>`).join("")}</tbody></table></div>`
@@ -1855,7 +1855,7 @@ async function viewAdminPerson(id) {
           bitte stattdessen „+ Neues Modell ab Datum“ verwenden.</div>` : ""}
         <label>gültig ab<input type="date" name="valid_from" value="${esc(edit ? edit.valid_from : todayIso())}" required></label>
         ${weekInputs(base)}
-        <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="${esc(base.vacation_days_per_year ?? "")}"></label>
+        <label>Urlaubstage pro Jahr<input name="vacation" inputmode="decimal" value="${esc(String(base.vacation_days_per_year ?? "").replace(".", ","))}"></label>
         <label>Notiz<input name="note" value="${esc(edit ? edit.note || "" : "")}" placeholder="z. B. Teilzeit ab Oktober"></label>
         ${edit ? `<p class="muted small">Die Änderung wird mit altem und neuem Stand protokolliert.</p>` : ""}`,
       onSubmit: async (f) => {
@@ -2210,7 +2210,7 @@ const isBoss = () => state.me.role === "partner" || state.me.is_admin;
 const isPartner = () => state.me.role === "partner";
 function fmtDays(x) {
   if (x === null || x === undefined) return "–";
-  const v = Math.round(x * 100) / 100;     // stundenweise Abwesenheit: bis zu 2 Nachkommastellen
+  const v = Math.round(x * 100) / 100 || 0;     // bis zu 2 Nachkommastellen, nie „-0“
   return String(v).replace(".", ",");
 }
 function fmtHours(min) { return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} Std.`; }
@@ -2386,7 +2386,7 @@ async function viewVacPerson(uid) {
     ${acc.tracked && !acc.has_vacation_days ? `<div class="hint">Im Sollzeit-Modell sind keine Urlaubstage pro Jahr hinterlegt – bitte an die Verwaltung wenden.</div>` : ""}
     <div class="grid">
       <div class="card stat"><div class="label">Anspruch ${year}</div><div class="value">${fmtDays(acc.entitlement)}</div>
-        ${acc.entitlement !== acc.entitlement_base ? `<div class="muted small">davon laut Sollzeit ${fmtDays(acc.entitlement_base)}</div>` : ""}</div>
+        ${Math.abs(acc.entitlement - acc.entitlement_base) > 1e-5 ? `<div class="muted small">davon laut Sollzeit ${fmtDays(acc.entitlement_base)}</div>` : ""}</div>
       <div class="card stat"><div class="label">Übertrag aus ${year - 1}</div><div class="value">${fmtDays(acc.carried_over)}</div>
         ${expiry ? `<div class="muted small">${acc.carryover_expired ? `${fmtDays(acc.carryover_expired)} Tage am ${fmtDate(expiry)} verfallen`
           : acc.carryover_will_expire ? `<span class="neg">${fmtDays(acc.carryover_will_expire)} Tage verfallen am ${fmtDate(expiry)}</span>, wenn nicht genommen`
@@ -2437,7 +2437,7 @@ async function viewVacPerson(uid) {
           <option value="bereits_genommen">Vor Einführung bereits genommen</option>
           <option value="zusatz">Zusatzurlaub</option>
           <option value="korrektur">Korrektur (minus = Abzug)</option></select></label>
-        <label>Tage<input name="days" inputmode="decimal" required placeholder="z. B. 5 oder 2,5"></label></div>
+        <label>Tage<input name="days" inputmode="decimal" required placeholder="z. B. 5 oder 2,33"></label></div>
       <label>Begründung<input name="reason" required minlength="3"></label>`,
     onSubmit: async (f) => {
       const days = parseFloat(f.days.value.replace(",", "."));
@@ -3179,10 +3179,11 @@ function parseDaysInput(v, label) {
   if (!t) return null;
   const x = Number(t);
   if (!Number.isFinite(x)) throw new Error(`${label}: „${v}“ ist keine Zahl.`);
-  if (Math.round(x * 2) !== x * 2) throw new Error(`${label}: bitte ganze oder halbe Tage (z. B. 2,5).`);
+  if (Math.abs(Math.round(x * 100) / 100 - x) > 1e-9) throw new Error(`${label}: bitte höchstens zwei Nachkommastellen (z. B. 2,33).`);
   return x;
 }
-const roundUpHalf = (x) => Math.ceil(Math.round(x * 2 * 1e6) / 1e6) / 2;
+// Eingaben haben zwei Nachkommastellen, gerechnet wird genau: Kleineres ist keine Abweichung.
+const sameDays = (a, b) => Math.abs(a - b) < 0.005;
 async function viewVacStart(jahr) {
   const thisYear = new Date().getFullYear();
   const year = jahr || thisYear;
@@ -3242,7 +3243,7 @@ async function viewVacStart(jahr) {
     };
   };
   // rechnerisch offen = Übertrag + Anspruch (anteilig) + sonstige Korrekturen − genommen
-  const expected = (r, x) => x.carry + roundUpHalf(r.months * (x.dpy || 0) / 12) + r.other_adjustments - x.taken;
+  const expected = (r, x) => x.carry + r.months * (x.dpy || 0) / 12 + r.other_adjustments - x.taken;
   const check = (tr) => {
     const r = byId[tr.dataset.u], cell = $(".pruefung", tr);
     if (!r.has_schedule) { cell.innerHTML = ""; return null; }
@@ -3252,9 +3253,9 @@ async function viewVacStart(jahr) {
     const e = expected(r, x);
     const extra = r.other_adjustments ? `<div class="muted">inkl. sonstige Korrekturen ${fmtDays(r.other_adjustments)}</div>` : "";
     if (x.open === null) cell.innerHTML = `rechnerisch offen: <b>${fmtDays(e)}</b>${extra}`;
-    else if (Math.abs(x.open - e) < 1e-9) cell.innerHTML = `<span class="badge ok">stimmt</span>${extra}`;
+    else if (sameDays(x.open, e)) cell.innerHTML = `<span class="badge ok">stimmt</span>${extra}`;
     else {
-      const d = x.open - e, booked = Math.abs(d - r.deviation_booked) < 1e-9;
+      const d = x.open - e, booked = r.deviation_booked !== 0 && sameDays(d, r.deviation_booked);
       cell.innerHTML = `<span class="badge ${booked ? "ok" : "warn"}">Abweichung ${d > 0 ? "+" : "−"}${fmtDays(Math.abs(d))}</span>
         <div class="muted">rechnerisch ${fmtDays(e)}${booked ? " – als Korrektur gebucht" : ""}</div>${extra}`;
     }
@@ -3285,7 +3286,7 @@ async function viewVacStart(jahr) {
         const x = read(tr);
         if (x.dpy === null) throw new Error(`${r.display_name}: Bitte die Urlaubstage pro Jahr eintragen.`);
         const ex = expected(r, x);
-        if (x.open !== null && Math.abs(x.open - ex) > 1e-9) deviations.push({ r, x, e: ex });
+        if (x.open !== null && !sameDays(x.open, ex)) deviations.push({ r, x, e: ex });
         send.push({ user_id: r.user_id, days_per_year: x.dpy, carry: r.carry_from_program ? null : x.carry, taken: x.taken, open_days: x.open });
       }
       if (!send.length) { toast("Keine Änderungen."); return; }
