@@ -1404,33 +1404,39 @@ function weekInputs(values = {}) {
   const wd = values.workdays || [];
   const days = DAYKEYS.map((k) => values[k] || 0);
   const weekly = days.reduce((a, v) => a + v, 0);
-  // Mit festen Zeiten ergeben sich deren Tage von selbst – „verteilt“ ist nur, was davon abweicht
-  const restKeys = DAYKEYS.slice(0, 5).filter((k) => !fixed[k]);
-  const restSum = weekly - DAYKEYS.filter((k) => fixed[k]).reduce((a, k) => a + (values[k] || 0), 0);
-  const restSplit = restKeys.map((k, i) => Math.floor(restSum / restKeys.length) + (i < restSum % restKeys.length ? 1 : 0));
-  const custom = weekly > 0 && !wd.length && (Object.keys(fixed).length
-    ? DAYKEYS.some((k) => !fixed[k] && (values[k] || 0) !== (restKeys.includes(k) ? restSplit[restKeys.indexOf(k)] : 0))
-    : evenSplit(weekly).some((v, i) => v !== days[i]));
   const hasFixed = Object.keys(fixed).length > 0;
-  return `<label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
+  // Bis 0.2.76 wurde der Rest der Wochenstunden von selbst auf die übrigen Tage verteilt
+  // (rest_auto, vom Server erkannt). Das ist keine Eingabe und wird nicht übernommen.
+  const auto = values.rest_auto || 0;
+  const own = (k, i) => !auto && !wd.length && !fixed[k] && days[i] ? hoursText(days[i]) : "";
+  const custom = hasFixed ? DAYKEYS.some((k, i) => own(k, i))
+    : weekly > 0 && !wd.length && evenSplit(weekly).some((v, i) => v !== days[i]);
+  return `${auto ? `<div class="hint">Bisher gelten ${fmtMin(weekly)} Std. pro Woche. Davon haben ${fmtMin(auto)} Std. keine feste Zeit und wurden
+      automatisch auf ${esc(DAYKEYS.map((k, i) => !fixed[k] && days[i] ? DAYNAMES[i] : "").filter(Boolean).join(", "))} verteilt.
+      Beim Speichern zählen nur noch die eingetragenen Tage: <b>${fmtMin(weekly - auto)} Std.</b>
+      Arbeitet die Person auch an anderen Tagen, bitte deren Stunden unten unter „Auf Wochentage verteilen“ eintragen.</div>` : ""}
+    <label>Wöchentliche Arbeitszeit (Stunden)<input name="weekly" inputmode="decimal" required
       value="${esc(hoursText(weekly))}" placeholder="z. B. 40 oder 38,5 oder 19:30"></label>
-    <p class="muted small">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>
+    <p class="muted small" data-weeknote aria-live="polite">Abgerechnet wird je Woche: gearbeitete Stunden gegen diese Wochenstunden – egal, an welchen Tagen.</p>
     <details class="days" ${wd.length ? "open" : ""}><summary>Feste Arbeitstage, Stunden frei verteilt (freiwillig)</summary>
       <p class="muted small">Für Personen, die nur an bestimmten Tagen kommen, ihre Wochenstunden aber frei auf diese Tage verteilen
         (z. B. Mo, Di und Do, zusammen 18 Std.). Abgerechnet wird weiter je Woche. Feiertage, Urlaub und Krankheit mindern das
         Wochensoll nur an diesen Tagen, jeweils um Wochenstunden geteilt durch die Zahl der Arbeitstage. An den anderen Tagen
-        gilt die Person als nicht da. Leer lassen = keine festen Arbeitstage.</p>
+        gilt die Person als nicht da. Leer lassen = keine festen Arbeitstage.
+        Nicht zusammen mit Stunden je Tag oder festen Arbeitszeiten.</p>
       <div class="row workdays">${DAYKEYS.map((k, i) => `<label class="check"><input type="checkbox" name="wd_${k}" ${wd.includes(k) ? "checked" : ""}> ${DAYNAMES[i]}</label>`).join("")}</div>
     </details>
     <details class="days" ${custom ? "open" : ""}><summary>Auf Wochentage verteilen (freiwillig)</summary>
       <p class="muted small">Nur nötig, wenn jemand regelmäßig an bestimmten Tagen nicht arbeitet (z. B. nur Mo–Mi).
-        Dann mindern Feiertage und Urlaub nur an diesen Tagen das Wochensoll. Leer lassen = gleichmäßig Mo–Fr.</p>
+        Dann mindern Feiertage und Urlaub nur an diesen Tagen das Wochensoll. Die Wochenstunden oben ergeben sich dann
+        aus der Summe der Tage. Leer lassen = gleichmäßig Mo–Fr.</p>
       <div class="form-grid days-grid">${DAYKEYS.map((k, i) => `<label>${DAYNAMES[i]}<input name="d_${k}" inputmode="decimal"
-        value="${custom && !fixed[k] ? esc(hoursText(days[i])) : ""}" placeholder="${fixed[k] ? "fest" : "–"}"></label>`).join("")}</div>
+        value="${custom ? esc(own(k, i)) : ""}" placeholder="${fixed[k] ? "fest" : "–"}"></label>`).join("")}</div>
     </details>
     <details class="days" ${hasFixed ? "open" : ""}><summary>Feste Arbeitszeiten (freiwillig)</summary>
       <p class="muted small">Nur für Tage, an denen die Person immer zu bestimmten Zeiten arbeitet, z. B. donnerstags 8 bis 16 Uhr
-        mit 30 Minuten Pause. Die Stunden dieses Tages ergeben sich daraus. Die Vertretungsprüfung beim Urlaub achtet dann darauf,
+        mit 30 Minuten Pause. Die Wochenstunden oben werden daraus berechnet; Tage ohne Eintrag zählen nicht mit. Arbeitet die Person
+        an weiteren Tagen ohne feste Uhrzeit, deren Stunden bitte oben unter „Auf Wochentage verteilen“ eintragen. Die Vertretungsprüfung beim Urlaub achtet dann darauf,
         wer zu diesen Uhrzeiten da ist. Leer lassen = keine festen Zeiten.</p>
       <table class="fixed-times"><thead><tr><th></th><th>von</th><th>bis</th><th>Pause (Min.)</th></tr></thead><tbody>
       ${DAYKEYS.map((k, i) => `<tr><th scope="row">${DAYNAMES[i]}</th>
@@ -1439,6 +1445,53 @@ function weekInputs(values = {}) {
         <td><input type="number" name="fp_${k}" min="0" max="240" step="5" inputmode="numeric" value="${fixed[k] ? fixed[k].pause || 0 : ""}" placeholder="0" aria-label="${DAYNAMES[i]} Pause"></td></tr>`).join("")}
       </tbody></table>
     </details>`;
+}
+/** Stunden je Tag aus dem Formular: feste Zeiten (von/bis/Pause) und „Auf Wochentage verteilen“.
+    Nachsichtig bei halb ausgefüllten Feldern; die genaue Meldung kommt beim Speichern. */
+function dayMinutes(f) {
+  const out = {};
+  let hasFixed = false;
+  DAYKEYS.forEach((k) => {
+    const von = f["fv_" + k].value, bis = f["fb_" + k].value;
+    if (von || bis) {
+      hasFixed = true;
+      const m = von && bis ? fixedMinutes({ von, bis, pause: parseInt(f["fp_" + k].value || "0", 10) || 0 }) : 0;
+      if (m > 0) out[k] = m;
+      return;
+    }
+    const v = f["d_" + k].value.trim();
+    if (!v) return;
+    try { const m = parseHours(v); if (m > 0) out[k] = m; } catch { /* Meldung beim Speichern */ }
+  });
+  const filled = hasFixed || DAYKEYS.some((k) => f["d_" + k].value.trim());
+  return { days: out, hasFixed, filled, sum: Object.values(out).reduce((a, v) => a + v, 0) };
+}
+/** Nur eine Quelle für die Wochenstunden (Wunsch Alexander 30.12.2026): Sobald feste Zeiten oder
+    Stunden je Tag eingetragen sind, ist das Feld oben deren Summe und gesperrt; sonst wird es
+    von Hand ausgefüllt. */
+function wireWeek(dlg) {
+  const f = $("form", dlg), note = $("[data-weeknote]", dlg);
+  const manualNote = note.innerHTML;
+  let manual = f.weekly.readOnly ? "" : f.weekly.value;
+  const update = (e) => {
+    if (e && e.target === f.weekly) { manual = f.weekly.value; return; }
+    const d = dayMinutes(f);
+    f.weekly.readOnly = d.filled;
+    f.weekly.value = d.filled ? fmtMin(d.sum) : manual;
+    DAYKEYS.forEach((k) => {
+      const fixed = !!(f["fv_" + k].value || f["fb_" + k].value);
+      f["d_" + k].disabled = fixed;
+      f["d_" + k].placeholder = fixed ? "fest" : "–";
+      if (fixed) f["d_" + k].value = "";
+      f["wd_" + k].disabled = d.filled;
+      if (d.filled) f["wd_" + k].checked = false;
+    });
+    note.innerHTML = !d.filled ? manualNote
+      : `Wird aus den eingetragenen Tagen berechnet: ${DAYKEYS.map((k, i) => d.days[k] ? `${DAYNAMES[i]} ${fmtMin(d.days[k])}` : "").filter(Boolean).join(" + ") || "noch keine vollständige Angabe"}.
+        Zum Ändern bitte ${d.hasFixed ? "die festen Arbeitszeiten" : "die Stunden je Tag"} anpassen. Abgerechnet wird je Woche.`;
+  };
+  f.addEventListener("input", update);
+  update();
 }
 function readFixed(f) {
   const fixed = {};
@@ -1455,32 +1508,21 @@ function readFixed(f) {
   return Object.keys(fixed).length ? fixed : null;
 }
 function readWeek(f) {
-  let weekly = f.weekly.value.trim() ? parseHours(f.weekly.value) : null;
-  if (weekly !== null && weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
   const fixed = readFixed(f);
-  const filled = DAYKEYS.some((k) => f["d_" + k].value.trim());
+  if (fixed || DAYKEYS.some((k) => f["d_" + k].value.trim())) {
+    const out = { fixed_times: fixed };      // Wochenstunden = Summe der Tage
+    for (const k of DAYKEYS) {
+      const v = fixed && fixed[k] ? fixedMinutes(fixed[k]) : parseHours(f["d_" + k].value);
+      if (v < 0) throw new Error("Bitte die Stunden je Tag prüfen.");
+      out[k] = v;
+    }
+    return { ...out, weekly_minutes: DAYKEYS.reduce((a, k) => a + out[k], 0) };
+  }
+  if (!f.weekly.value.trim()) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
+  const weekly = parseHours(f.weekly.value);
+  if (weekly < 0) throw new Error("Die Wochenarbeitszeit kann nicht negativ sein.");
   const workdays = DAYKEYS.filter((k) => f["wd_" + k].checked);
-  if (workdays.length) {
-    if (filled) throw new Error("Bitte entweder feste Arbeitstage (Stunden frei verteilt) wählen oder Stunden je Tag eintragen – nicht beides.");
-    if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
-    const outside = DAYKEYS.filter((k, i) => fixed && fixed[k] && !workdays.includes(k)).map((k) => DAYNAMES[DAYKEYS.indexOf(k)]);
-    if (outside.length) throw new Error(`${outside.join(", ")}: Feste Zeiten nur an Arbeitstagen eintragen.`);
-    return { weekly_minutes: weekly, fixed_times: fixed, workdays };
-  }
-  if (!filled) {
-    if (weekly === null) throw new Error("Bitte die wöchentliche Arbeitszeit angeben.");
-    return { weekly_minutes: weekly, fixed_times: fixed };
-  }
-  const out = { fixed_times: fixed };
-  for (const k of DAYKEYS) {
-    const v = fixed && fixed[k] ? fixedMinutes(fixed[k]) : f["d_" + k].value.trim() ? parseHours(f["d_" + k].value) : 0;
-    if (v < 0) throw new Error("Bitte die Stunden je Tag prüfen.");
-    out[k] = v;
-  }
-  const sum = DAYKEYS.reduce((a, k) => a + out[k], 0);   // feste Tage eingerechnet
-  if (weekly === null) weekly = sum;
-  if (sum !== weekly) throw new Error(`Die Tage ergeben ${fmtMin(sum)} Std., die Woche hat aber ${fmtMin(weekly)} Std. Bitte angleichen oder die Tage leer lassen.`);
-  return { ...out, weekly_minutes: weekly };
+  return { weekly_minutes: weekly, fixed_times: null, ...(workdays.length ? { workdays } : {}) };
 }
 function adminTabs(active) {
   const t = [["#/verwaltung", "Personen", "personen"], ["#/verwaltung/startsalden", "Überstunden-Start", "startsalden"],
@@ -1520,7 +1562,7 @@ async function viewAdmin(parts) {
           ${others.length ? `<div class="muted small">${group ? "auch " : ""}${esc(others.join(", "))}</div>` : ""}</td>
         <td>${esc(u.username)}</td>
         <td>${u.role === "partner" ? "Partner" : "Mitarbeitende"}${u.is_admin ? ` <span class="badge">Verwaltung</span>` : ""}</td>
-        <td class="num">${u.weekly_minutes !== null ? fmtMin(u.weekly_minutes) : `<span class="badge warn">fehlt</span>`}</td>
+        <td class="num">${u.weekly_minutes !== null ? fmtMin(u.weekly_minutes) : `<span class="badge warn">fehlt</span>`}${u.weekly_check ? ` <span class="badge warn" title="Feste Zeiten und Wochenstunden stimmen nicht überein">prüfen</span>` : ""}</td>
         <td>${esc(accountStartText(u))}</td>
         <td>${u.must_change_password ? `<span class="badge">Erstanmeldung offen</span>` : ""}</td></tr>`;
   };
@@ -1589,6 +1631,7 @@ async function viewAdmin(parts) {
     });
     const f = $("form", dlg);
     bindAutoStart(f.tracking_auto, f.tracking_start);
+    wireWeek(dlg);
     const req = $("#grpreq", dlg);
     if (req) f.role.onchange = () => { req.textContent = f.role.value === "partner" ? "(optional, mehrere möglich)" : "(Pflicht, mehrere möglich)"; };
   };
@@ -1663,7 +1706,7 @@ async function viewAdminPerson(id) {
             if (s.workdays) return `<div class="muted small">Arbeitstage ${esc(workdaysText(s.workdays))} · Stunden frei verteilt</div>`;
             return w && (s.fixed_times || evenSplit(w).some((v, i) => v !== d[i]))
               ? `<div class="muted small">${DAYKEYS.map((k, i) => d[i] ? `${DAYNAMES[i]} ${hoursText(d[i])}` : "").filter(Boolean).join(" · ")}</div>` : "";
-          })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>` : ""}</td>
+          })()}${s.fixed_times ? `<div class="muted small">fest: ${esc(fixedText(s.fixed_times))}</div>${s.rest_auto ? `<div class="warn-text small">Bitte prüfen: ${fmtMin(s.rest_auto)} Std. davon haben keine feste Zeit</div>` : ""}` : ""}</td>
           <td class="num">${s.vacation_days_per_year ?? "–"}</td>
           <td class="hide-sm muted small">${esc(s.note || "")}</td>
           <td style="white-space:nowrap"><button class="link" data-editsched="${s.id}">bearbeiten</button>
@@ -1718,7 +1761,7 @@ async function viewAdminPerson(id) {
   const schedDialog = (edit) => {
     const base = edit || schedules[0] || {};
     const past = edit && edit.valid_from < todayIso();
-    openDialog({
+    const dlg = openDialog({
       title: edit ? `Sollzeit-Modell ab ${fmtDate(edit.valid_from)} bearbeiten` : "Neues Sollzeit-Modell",
       body: `${u.ausbildungsplan && !edit ? `<div class="hint">Für diese Person gilt der Plan unter „Ausbildung“. Ein neues Modell beendet ihn ab dem gewählten Datum.
           Nur die Urlaubstage ändern: bitte das bestehende Modell bearbeiten.</div>` : ""}${past ? `<div class="info">Die Änderung gilt für alle Tage ab „gültig ab“ bis zum nächsten Modell – auch rückwirkend.
@@ -1740,6 +1783,7 @@ async function viewAdminPerson(id) {
         reload();
       },
     });
+    wireWeek(dlg);
   };
   $("#addsched").onclick = () => schedDialog(null);
   $$("[data-editsched]").forEach((b) => b.onclick = () => schedDialog(schedules.find((s) => s.id === +b.dataset.editsched)));

@@ -15,7 +15,7 @@ def test_edit_schedule_changes_hours_and_is_logged(app, make_user, admin_api):
     (s,) = admin_api.get(f"/api/admin/users/{uid}/schedules").json()
     assert _target(app, uid, date(2026, 11, 26)) == 480          # Donnerstag
     r = admin_api.put(f"/api/admin/schedules/{s['id']}", {
-        "valid_from": "2020-01-01", "weekly_minutes": 30 * 60, "vacation_days_per_year": 28,
+        "valid_from": "2020-01-01", "mon": 450, "tue": 450, "wed": 450, "vacation_days_per_year": 28,
         "note": "Teilzeit", "fixed_times": {"thu": {"von": "08:00", "bis": "16:00", "pause": 30}}})
     assert r.status_code == 200, r.text
     new = r.json()

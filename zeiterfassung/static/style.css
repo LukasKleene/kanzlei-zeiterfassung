@@ -376,3 +376,6 @@ table.tplan tfoot td { background: color-mix(in srgb, var(--brand-2) 7%, transpa
 .tp-line > .tp-sum { width: 5rem; text-align: right; font-weight: 400; }
 .tp-day { border-top: 1px solid var(--line); padding-top: .5rem; }
 @media (max-width: 640px) { .tp-times { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tp-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tp-row > b { grid-column: 1 / -1; } }
+
+/* Berechnetes Feld (Wochenstunden aus den Tagen): sichtbar gesperrt */
+input[name=weekly][readonly] { background: var(--bg); color: var(--muted); border-style: dashed; cursor: not-allowed; font-weight: 600; }

@@ -70,17 +70,11 @@ def test_validation(make_user, admin_api):
     # Arbeitstage und Stunden je Tag zugleich
     r = admin_api.post(url, sched(mon=360, tue=360, thu=360) | {"valid_from": "2027-01-04"})
     assert r.status_code == 422 and "frei verteilt" in r.text
-    # feste Zeiten an einem Tag, der kein Arbeitstag ist
-    r = admin_api.post(url, sched(fixed_times={"wed": {"von": "08:00", "bis": "14:00", "pause": 0}})
-                       | {"valid_from": "2027-01-04"})
-    assert r.status_code == 422 and "Mi" in r.text
-    assert admin_api.post(url, sched(workdays=("xyz",)) | {"valid_from": "2027-01-04"}).status_code == 422
-    # feste Zeiten an einem Arbeitstag: Rest auf die übrigen Arbeitstage
+    # feste Zeiten bestimmen die Wochenstunden selbst (Wunsch 30.12.2026) – nicht kombinierbar
     r = admin_api.post(url, sched(fixed_times={"thu": {"von": "08:00", "bis": "12:00", "pause": 0}})
                        | {"valid_from": "2027-01-04"})
-    assert r.status_code == 200, r.text
-    s = next(x for x in admin_api.get(url).json() if x["valid_from"] == "2027-01-04")
-    assert (s["mon"], s["tue"], s["wed"], s["thu"], s["fri"]) == (420, 420, 0, 240, 0)
+    assert r.status_code == 422 and "nicht beides" in r.text
+    assert admin_api.post(url, sched(workdays=("xyz",)) | {"valid_from": "2027-01-04"}).status_code == 422
 
 
 def test_edit_keeps_and_clears_workdays(make_user, admin_api):
